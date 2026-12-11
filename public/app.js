@@ -1409,20 +1409,40 @@ async function loadMonetizationStatus() {
   try {
     const result = await api('/api/monetization/status');
     const i = result.inventory;
-    const live = 'Broadcast automation: ' + (result.authorizationBlocked ? 'reconnect YouTube' : result.quotaBlocked ? 'quota paused' : result.enabled ? 'enabled' : 'disabled') +
-      '. Latest live scan: ' + (result.checkedAt || 'not yet run') + '; ' + (result.alreadyOn || 0) + ' already on, ' + (result.enabledNow || 0) + ' newly enabled.';
-    if (!i || i.totalDiscovered === undefined) { summary.textContent = live + ' Channel inventory unavailable.'; return; }
-    summary.textContent = live + ' Inventory: ' + (i.inventoryComplete ? 'last full scan completed' : 'not yet complete') +
+    const access = result.authorizationBlocked ? 'Reconnect YouTube. ' : result.quotaBlocked ? 'API quota paused. ' : '';
+    if (!i || i.totalDiscovered === undefined) { summary.textContent = access + 'Channel inventory unavailable.'; return; }
+    summary.textContent = access + 'Entire channel inventory: ' + (i.inventoryComplete ? 'last full scan completed' : 'not yet complete') +
       '; ' + i.totalDiscovered + ' discovered (' + i.publicVideos + ' public, ' + i.nonpublic + ' nonpublic, ' + i.visibilityUnknown + ' visibility unknown). ' +
       i.monetized + ' verified on; ' + i.newlyMonetized + ' enabled in last 24h; ' + i.eligibleOff + ' verified eligible off; ' + i.restricted + ' explicitly ineligible; ' +
       i.unverified + ' public unverified. Eligible coverage: ' + (i.coveragePercent === null ? 'unverified' : i.coveragePercent.toFixed(1) + '%') +
       '. Last successful scan: ' + (i.lastSuccessfulScan || 'pending') + '. Shorts revenue: unverified.' +
       (i.queued ? ' Full scan requested.' : '') + (i.error ? ' Inventory retry pending.' : '');
+    await loadMonetizationQueue(0);
   } catch (error) {
     if (error.status === 401) return showLogin();
     summary.textContent = 'Monetization status unavailable.';
   }
 }
+let monetizationQueueNextOffset = null;
+async function loadMonetizationQueue(offset=0) {
+  const list=document.querySelector('#monetizationQueue'), summary=document.querySelector('#monetizationQueueSummary'),next=document.querySelector('#monetizationQueueNext');
+  if(!list||!summary||!next)return;
+  try{
+    const page=await api('/api/monetization/studio-queue?offset='+encodeURIComponent(offset)+'&limit=25');
+    list.replaceChildren();
+    summary.textContent=page.total+' discovered public videos need Studio verification or action'+(page.inventoryComplete?'.':' (inventory incomplete).')+' No unknown video is assumed eligible.';
+    for(const row of page.items){
+      const li=document.createElement('li'), link=document.createElement('a');
+      if(!/^[A-Za-z0-9_-]{11}$/.test(row.videoId))continue;
+      link.href='https://studio.youtube.com/video/'+row.videoId+'/edit';
+      link.target='_blank';link.rel='noopener noreferrer';link.textContent=row.title||row.videoId;
+      li.append(link,document.createTextNode(row.state==='verified_eligible_off'?' — eligible, ads off':' — verify status in Studio'));
+      list.append(li);
+    }
+    monetizationQueueNextOffset=page.nextOffset;next.hidden=page.nextOffset===null;
+  }catch(error){list.replaceChildren();next.hidden=true;summary.textContent='Studio action queue unavailable.';}
+}
+document.querySelector('#monetizationQueueNext')?.addEventListener('click',()=>{if(monetizationQueueNextOffset!==null)loadMonetizationQueue(monetizationQueueNextOffset);});
 document.querySelector('#monetizationRefresh')?.addEventListener('click', loadMonetizationStatus);
 document.querySelector('#monetizationScan')?.addEventListener('click', async (event) => {
   const button = event.currentTarget;

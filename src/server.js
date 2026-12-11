@@ -916,6 +916,18 @@ app.get('/api/monetization/status', admin, async (_req, res) => {
   res.json({ ...monetization.status(), inventory });
 });
 
+app.get('/api/monetization/studio-queue', admin, async (req,res,next) => {
+  try {
+    res.set('Cache-Control','no-store');
+    const offset=Number(req.query.offset||0),limit=Number(req.query.limit||25);
+    if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>50)
+      return res.status(400).json({error:'Invalid queue page'});
+    const queue=await monetization.studioQueue({offset,limit});
+    if(!queue)return res.status(503).json({error:'Channel inventory unavailable'});
+    res.json(queue);
+  } catch(error){next(error);}
+});
+
 app.post('/api/monetization/scan', admin, (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!req.is('application/json')) return res.status(415).json({ error: 'JSON required' });

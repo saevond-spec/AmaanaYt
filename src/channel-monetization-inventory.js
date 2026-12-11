@@ -28,6 +28,27 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified'};
   }
+  // Never treat absent/expired evidence as eligible or as ads switched off.
+  function studioQueue(s,{offset=0,limit=25}={}){
+    const t=now(), rows=[];
+    for(const [id,v] of Object.entries(s.videos)){
+      if(!valid(id)||v.privacy!=='public')continue;
+      const fresh=Number.isFinite(v.checkedAt)&&v.checkedAt<=t&&t-v.checkedAt<=day;
+      if(fresh&&['on','ineligible'].includes(v.monetization))continue;
+      rows.push({videoId:id,title:typeof v.title==='string'?v.title.slice(0,100):null,
+        state:fresh&&v.monetization==='off'?'verified_eligible_off':'verification_required',
+        studioUrl:'https://studio.youtube.com/video/'+id+'/edit'});
+    }
+    rows.sort((a,b)=>(a.state==='verified_eligible_off'?0:1)-(b.state==='verified_eligible_off'?0:1)||a.videoId.localeCompare(b.videoId));
+    const start=Math.max(0,Number.isSafeInteger(offset)?offset:0);
+    const size=Math.max(1,Math.min(50,Number.isSafeInteger(limit)?limit:25));
+    return {targetChannelId:target,total:rows.length,offset:start,limit:size,
+      nextOffset:start+size<rows.length?start+size:null,items:rows.slice(start,start+size),
+      inventoryComplete:!!s.lastComplete&&s.mode!=='full',studioConnection:'required',
+      shortsRevenueStatus:'unverified',automaticStudioWrites:false,
+      contentUrl:'https://studio.youtube.com/channel/'+target+'/videos',
+      earnUrl:'https://studio.youtube.com/channel/'+target+'/monetization'};
+  }
   function begin(s,mode){s.mode=mode;s.cursor=null;s.tokens=[];if(mode==='full')s.cycle++;}
   async function step(channel,broadcasts=[],enabledIds=[]){
     if(running)return;
@@ -55,7 +76,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
           for(const id of ids){
             const old=s.videos[id]||{},row=byId.get(id);
             const privacy=['public','private','unlisted'].includes(row?.status?.privacyStatus)?row.status.privacyStatus:'unknown';
-            s.videos[id]={...old,privacy,inventorySeenAt:t,cycle:s.cycle};
+            s.videos[id]={...old,privacy,inventorySeenAt:t,cycle:s.cycle,...(typeof row?.snippet?.title==='string'?{title:row.snippet.title.slice(0,100)}:{})};
             if(privacy!=='public'){s.videos[id].monetization=null;s.videos[id].checkedAt=null;}
           }
           s.lastPageAt=new Date(t).toISOString();s.failures=0;s.error=null;
@@ -75,7 +96,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
       await store.saveMonetizationInventory(s);return summarize(s);
     }finally{running=false;}
   }
-  return {step,requestFullScan(){forceRequested=true;},async status(){return summarize(await load());}};
+  return {step,requestFullScan(){forceRequested=true;},async status(){return summarize(await load());},async studioQueue(options){return studioQueue(await load(),options);}};
 }
 
 module.exports = { createChannelMonetizationInventory };
