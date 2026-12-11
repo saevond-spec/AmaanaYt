@@ -9,6 +9,7 @@ const multer = require('multer');
 const store = require('./store');
 const youtube = require('./youtube');
 const twitch = require('./twitch');
+const { createTwitchVodDiscovery } = require('./twitch-vod-discovery');
 const video = require('./video');
 const tiktok = require('./tiktok');
 const { createShortViewMonitor, TIKTOK_VIEW_THRESHOLD } = require('./short-views');
@@ -138,6 +139,9 @@ japaneseLocalizationWorker.getState().then((state) => {
 }).catch((error) => console.error('Japanese localization autopilot startup check failed:', error.message));
 const seo = createSeoWorker({ store, youtube, market, vidiqMarket, playlistAuto });
 const monetization = createMonetizationWorker({ store, youtube });
+const twitchVodDiscovery = createTwitchVodDiscovery({ store, twitch });
+const scanTwitchVods = () => twitchVodDiscovery.run().catch(() => console.warn('Twitch VOD discovery unavailable; retry on next scheduled scan'));
+setInterval(scanTwitchVods, 60 * 60 * 1000).unref();
 const configuredHighlightAttempts = Number(process.env.HIGHLIGHT_MAX_AUTO_ATTEMPTS);
 const highlightMaxAutoAttempts = Number.isSafeInteger(configuredHighlightAttempts) && configuredHighlightAttempts > 0
   ? Math.min(configuredHighlightAttempts, 24) : 12;
@@ -1183,6 +1187,11 @@ app.get('/api/twitch/status', admin, async (_req, res, next) => {
   }
 });
 
+app.get('/api/twitch/vod-discovery/status', admin, async (_req,res,next) => {
+  try { res.set('Cache-Control','no-store');res.json(await twitchVodDiscovery.status()); }
+  catch(error){next(error);}
+});
+
 app.get('/api/twitch/highlight-discovery/status', admin, async (_req, res, next) => {
   try {
     const gameplayVision = video.gameplayVisionStatus();
@@ -1688,6 +1697,7 @@ store.init()
         liveCaptureIntervalMs: DEFAULT_LIVE_CAPTURE_INTERVAL_MS
       }));
       twitchHighlightDiscovery.start();
+      void scanTwitchVods();
       try {
         const drafts = await store.listDrafts();
         resumableTwitchClipDrafts(drafts)
