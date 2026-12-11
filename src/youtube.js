@@ -487,6 +487,16 @@ async function completedBroadcastPage(pageToken = null) {
   return {items:response.data.items || [],nextPageToken:response.data.nextPageToken || null};
 }
 
+// Direct owned broadcast lookup complements chronological archive pagination.
+async function getBroadcastMonetizationBatch(ids) {
+  if(!Array.isArray(ids)||ids.length<1||ids.length>50||
+     ids.some(id=>typeof id!=='string'||! /^[A-Za-z0-9_-]{11}$/.test(id)))throw Error('Invalid broadcast ID batch');
+  const youtube=await service();
+  const response=await youtube.liveBroadcasts.list({
+    part:['snippet','status','monetizationDetails'],id:[...new Set(ids)],maxResults:50
+  });
+  return response.data.items||[];
+}
 async function getBroadcastMonetization(id) {
   if(!/^[A-Za-z0-9_-]{11}$/.test(String(id||'')))throw Error('Invalid broadcast ID');
   const youtube=await service();
@@ -647,7 +657,7 @@ async function enablePublicBroadcastAds(broadcast) {
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, ownedVideosPage, ownedVideosCursorPage,
-  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
+  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
   listPlaylistVideoIds: playlistClient.listPlaylistVideoIds,
