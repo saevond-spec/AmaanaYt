@@ -33,3 +33,24 @@ test('metadata worker rejects concurrent changes and never retries an ambiguous 
   if(writes){t+=7200000;await w.run();assert.equal(writes,1);}
  }
 });
+
+test('database read failure never overwrites durable write history',async()=>{
+ const saved={ownerId:'7',attemptedStreamId:'123',verifiedUpdates:1};
+ let writes=0,saves=0;
+ const w=createStreamMetadataAutopilot({store:{getTwitchVodDiscoveryState:async()=>({ownerId:'7'}),getTwitchStreamMetadataState:async()=>{throw Error('db read failed');},saveTwitchStreamMetadataState:async()=>{saves++;}},twitch:{updateOwnedStreamMetadata:async()=>{writes++;}},logger:{}});
+ await w.run();assert.equal(saves,0);assert.equal(writes,0);assert.equal(saved.attemptedStreamId,'123');
+});
+test('ambiguous durable reservation is not overwritten or followed by a Twitch write',async()=>{
+ let state=null,saves=0,writes=0;
+ const s=snapshot(),store={getTwitchVodDiscoveryState:async()=>({ownerId:'7'}),getTwitchStreamMetadataState:async()=>state,saveTwitchStreamMetadataState:async v=>{state=structuredClone(v);saves++;throw Error('db commit response lost');}};
+ const w=createStreamMetadataAutopilot({store,twitch:{ownedStreamMetadata:async()=>structuredClone(s),updateOwnedStreamMetadata:async()=>{writes++;}},logger:{}});
+ await w.run();assert.equal(saves,1);assert.equal(writes,0);assert.equal(state.status,'write_pending');assert.equal(state.attemptedStreamId,'123');
+});
+test('same-stream readback handles normalized tag case and rejects a changed stream',async()=>{
+ for(const replaced of [false,true]){
+  let state=null,s=snapshot();
+  const store={getTwitchVodDiscoveryState:async()=>({ownerId:'7'}),getTwitchStreamMetadataState:async()=>state,saveTwitchStreamMetadataState:async v=>{state=structuredClone(v);}};
+  const w=createStreamMetadataAutopilot({store,twitch:{ownedStreamMetadata:async()=>structuredClone(s),updateOwnedStreamMetadata:async(owner,patch)=>{Object.assign(s.channel,patch);s.channel.tags=s.channel.tags.map(t=>t.toLowerCase());if(replaced)s.stream.id='456';}},logger:{}});
+  await w.run();assert.equal(state.status,replaced?'write_unverified':'verified_updated');assert.equal(state.verifiedUpdates,replaced?0:1);
+ }
+});
