@@ -98,3 +98,23 @@ test('unblocked workers share a short negative cache instead of querying storage
   assert.equal(await getYouTubeDataApiQuotaBlock(store, now + 1000), null);
   assert.equal(reads, 2);
 });
+
+test('overlapping asynchronous quota saves preserve the later stop',async()=>{
+ const t=Date.parse('2026-12-11T18:00:00Z'),short=t+300000,long=t+3600000;
+ let release;
+ const store={saveYoutubeDataApiQuotaBlock:next=>Date.parse(next.blockedUntil)===short?new Promise(resolve=>{release=()=>resolve(next);}):Promise.resolve(next)};
+ const pending=recordYouTubeDataApiQuotaBlock(store,short,t);
+ await recordYouTubeDataApiQuotaBlock(store,long,t);
+ release();
+ assert.equal((await pending).blockedUntil,long);
+ assert.equal((await getYouTubeDataApiQuotaBlock(store,t+600000)).blockedUntil,long);
+});
+test('in-flight negative storage read cannot bypass a newly published quota block',async()=>{
+ const t=Date.parse('2026-12-11T18:00:00Z');let release,calls=0;
+ const store={getYoutubeDataApiQuotaBlock:()=>new Promise(resolve=>{release=()=>resolve(null);}),saveYoutubeDataApiQuotaBlock:async next=>next};
+ const pending=callYouTubeDataApi(store,async()=>{calls++;},t);
+ await recordYouTubeDataApiQuotaBlock(store,t+3600000,t);
+ release();
+ await assert.rejects(pending,/paused until/);
+ assert.equal(calls,0);
+});

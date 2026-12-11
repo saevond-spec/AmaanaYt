@@ -33,9 +33,10 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
   async function run(){
     if(running)return;
     running=true;
-    let prior,t=now();
+    let prior,t=now(),stateRead=false,saveInFlight=false;
     try{
       prior=await store.getTwitchVodDiscoveryState();
+      stateRead=true;
       if(prior?.nextAt>t)return;
       if(!await twitch.isConnected())throw Object.assign(Error('Twitch disconnected'),{status:401});
       const snapshot=await twitch.listRecentArchivedVods({first:100,maxPages:2,includeSnapshot:true});
@@ -81,14 +82,16 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
         clipLinkedDrafts:items.filter(v=>v.proposedChanges.description&&v.clipEvidence?.clips?.length).length,
         items};
+      saveInFlight=true;
       await store.saveTwitchVodDiscoveryState(state);
+      saveInFlight=false;
       failure=null;
       logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,automaticWrites:false}));
       return state;
     }catch(error){
       failure=error.ownerMismatch?'owner_mismatch':[401,403].includes(Number(error.status))?'authorization_blocked':Number(error.status)===429?'rate_limited':'scan_failed';
       const priorItems=Array.isArray(prior?.items)?prior.items:[];
-      await store.saveTwitchVodDiscoveryState({...prior,status:failure,lastFailureAt:t,nextAt:t+(failure==='rate_limited'?hour:retry),items:priorItems});
+      if(stateRead&&!saveInFlight)await store.saveTwitchVodDiscoveryState({...prior,status:failure,lastFailureAt:t,nextAt:t+(failure==='rate_limited'?hour:retry),items:priorItems});
       logger.warn?.('Twitch VOD discovery blocked: '+failure);
       throw error;
     }finally{running=false;}
