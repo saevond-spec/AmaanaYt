@@ -27,7 +27,7 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
  async function run(){
   if(running)return;
   running=true;
-  let state,ownerId,t=now(),stateRead=false;
+  let state,ownerId,t=now(),stateRead=false,saveInFlight=false;
   try{
    const inventory=await store.getTwitchVodDiscoveryState();
    ownerId=inventory?.ownerId;
@@ -40,7 +40,9 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
    const id=String(first.stream?.id||'');
    const report=async (status,extra={})=>{
     const record={...state,ownerId,status,checkedAt:t,nextAt:t+15*60000,...extra};
-    await store.saveTwitchStreamMetadataState(record);state=record;
+    saveInFlight=true;
+    await store.saveTwitchStreamMetadataState(record);
+    saveInFlight=false;state=record;
     logger.info?.('Twitch stream metadata autopilot: '+JSON.stringify({status,verifiedUpdates:record.verifiedUpdates||0,live:Boolean(first.stream),...('fields' in extra?{fields:extra.fields}:{})}));
     return record;
    };
@@ -63,7 +65,7 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
    return report(verified?'verified_updated':'write_unverified',{verifiedUpdates:(state.verifiedUpdates||0)+(verified?1:0),fields:Object.keys(patch)});
   }catch(error){
    const code=Number(error.status);
-   if(stateRead&&ownerId&&(!state?.ownerId||state.ownerId===ownerId)){
+   if(stateRead&&!saveInFlight&&ownerId&&(!state?.ownerId||state.ownerId===ownerId)){
     await store.saveTwitchStreamMetadataState({...state,ownerId,status:state?.status==='write_pending'?'write_unverified':'blocked',nextAt:t+60*60000,httpStatus:Number.isInteger(code)&&code>=400&&code<=599?code:null});
    }
    logger.warn?.('Twitch stream metadata autopilot blocked');
