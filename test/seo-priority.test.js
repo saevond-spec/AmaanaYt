@@ -70,7 +70,7 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   const generation = sql.find((query) => query.includes('WITH candidate AS'));
   const autoPublish = sql.find((query) => query.includes('SELECT video_id AS "videoId", status'));
   const analysis = sql.find((query) =>
-    query.includes('SELECT p.video_id AS "videoId", p.context'));
+    query.includes('FROM amaana_seo_packages p') && query.includes('LEFT JOIN amaana_video_analysis_failures f') && query.includes('p.generated_at::text AS "generatedAt"'));
   const upsert = sql.find((query) => query.includes('INSERT INTO amaana_seo_packages (video_id, source)'));
 
   assert.ok(dashboard?.includes("p.source->>'privacyStatus' = 'public' THEN 0 ELSE 1 END"));
@@ -88,4 +88,8 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   assert.ok(upsert?.includes("THEN 'queued' ELSE amaana_seo_packages.status END"));
   assert.ok(upsert?.includes('amaana_seo_packages.applied->>'));
   assert.ok(analysis?.includes("THEN (p.source->>'viewCount')::numeric"));
+  assert.ok(analysis?.includes("p.source->>'privacyStatus' = 'public'"));
+  assert.ok(analysis?.includes('a.analyzed_at > p.generated_at'));
+  assert.ok(analysis?.includes('f.retry_after <= NOW()'));
+  assert.ok(analysis?.includes('Script or key takeaways needed'));
 });
