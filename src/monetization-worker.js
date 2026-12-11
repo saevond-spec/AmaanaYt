@@ -7,8 +7,8 @@ const { callYouTubeDataApi, getYouTubeDataApiQuotaBlock,
 
 function createMonetizationWorker({ store, youtube, env = process.env, logger = console }) {
   const enabled = env.YOUTUBE_PUBLIC_LIVE_MONETIZATION === 'true';
-  const inventory = typeof store.getMonetizationInventory === 'function' &&
-    typeof store.saveMonetizationInventory === 'function' && typeof youtube.uploadsPage === 'function' &&
+  const inventory = typeof store?.getMonetizationInventory === 'function' &&
+    typeof store?.saveMonetizationInventory === 'function' && typeof youtube.uploadsPage === 'function' &&
     typeof youtube.videoMetadata === 'function' ? createChannelMonetizationInventory({ store, youtube,
       callApi: (operation) => callYouTubeDataApi(store, operation) }) : null;
   let running = false;
