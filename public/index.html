@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#090b11">
   <title>Amaana | Saevond Video Manager</title>
   <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js?v=channel-monetization-inventory-20261211" defer></script>
+  <script src="/app.js?v=channel-monetization-action-queue-20261211" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -76,7 +76,11 @@
           <button id="monetizationRefresh" class="ghost" type="button">Refresh</button>
         </div>
         <p id="monetizationSummary" class="draft-meta" role="status" aria-live="polite">Checking inventory…</p>
-        <p class="muted">Automatic ad changes are supported for eligible active and upcoming broadcasts. Regular uploads and archived videos require verification or bulk approval in YouTube Studio. Shorts revenue module status is not available through the standard API. Unknown status is not treated as off.</p>
+        <p class="muted">Goal: monetize every eligible video. Unknown status is not counted as eligible or monetized. Use the Studio action queue for regular uploads and archives; confirm the Shorts revenue module in Earn. Automatic Studio writes are not connected.</p>
+        <p><a href="https://studio.youtube.com/channel/UC8C-RJ78JgAYHcNzptz2r7w/monetization" target="_blank" rel="noopener noreferrer">Open Earn / Shorts revenue settings</a></p>
+        <p id="monetizationQueueSummary" role="status" class="draft-meta">Loading Studio action queue…</p>
+        <ul id="monetizationQueue"></ul>
+        <button id="monetizationQueueNext" type="button" class="ghost" hidden>Next page</button>
         <div class="section-heading">
           <button id="monetizationScan" class="ghost" type="button">Run full scan</button>
           <a href="https://studio.youtube.com/channel/UC8C-RJ78JgAYHcNzptz2r7w/videos" target="_blank" rel="noopener noreferrer">Open YouTube Studio</a>
