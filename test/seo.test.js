@@ -1318,3 +1318,30 @@ test('YouTube reconnect releases public SEO authorization retries before the nex
   assert.equal(state.youtubeSearchAnalyticsRunDate, null);
   assert.ok(logs.some((message) => /Requeued 3 public SEO updates/.test(message)));
 });
+
+test('a lost generation claim cannot produce a success receipt or publish stale output', async () => {
+  let claimed = 0, commits = 0;
+  const messages = [];
+  const worker = createSeoWorker({
+    store: {
+      getSeoSyncState: async () => ({ channelId: 'channel-1', recentAt: new Date().toISOString(),
+        completed: true, viewPriorityScanVersion: 1, enabled: true }),
+      saveSeoSyncState: async () => {},
+      seoCounts: async () => ({ attemptedToday: 0 }),
+      claimSeoVideo: async (channelId) => {
+        assert.equal(channelId, 'channel-1');
+        return claimed++ === 0 ? {videoId:'stale-claim', source:{...source, channelId:'channel-1'},
+          context, attempts:1, claimToken:'expired'} : null;
+      },
+      finishSeoVideo: async () => { commits++; return false; }
+    },
+    youtube: { isConnected: async () => true, ownedChannel: async () => ({id:'channel-1',title:'Owner'}) },
+    env: { SEO_AI_API_KEY:'test',SEO_AI_MODEL:'test',SEO_DAILY_LIMIT:'2' },
+    generate: async () => ({missingEvidence:[],titles:{hybrid:['Local title']},description:'Evidence'}),
+    logger: {info: (message) => messages.push(message),warn(){},error(){}}
+  });
+  await worker.run();
+  assert.equal(commits,1);
+  assert.ok(messages.some(message=>message.includes('generation discarded because the claim changed')));
+  assert.ok(!messages.some(message=>message.includes('SEO package stale-claim generated')));
+});
