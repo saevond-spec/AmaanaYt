@@ -2,6 +2,7 @@ const { normalizeSource, normalizeContext, generatePackage, createModelCircuitBr
   selectVidIQPromptRows } = require('./seo-package');
 const { analyzeVideo } = require('./video-analysis');
 const { providerPermissionPause, quotaCooldown } = require('./seo-reliability');
+const { LOCAL_PREFLIGHT_VERSION, localMetadataPreflight } = require('./seo-local-preflight');
 const { createSeoPublisher } = require('./seo-publish');
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { runYoutubeSearchAutopilot, isYoutubeAnalyticsApiDisabledError } = require('./youtube-search-autopilot');
@@ -113,7 +114,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     typeof store.listSeoAutoCandidates === 'function' && typeof youtube.updateVideoSeo === 'function';
   const publisher = autoPublishEnabled ? createSeoPublisher({ store, youtube, logger }) : null;
 
-  async function videoAnalysis(job, state) {
+  async function videoAnalysis(job, state, { skipFootage = false } = {}) {
     if (!analysisEnabled) return null;
     const id = job.videoId;
     if (job.source.privacyStatus !== 'public') {
@@ -125,6 +126,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if (cached?.analysis) {
         logger.info?.(`analysis_skipped ${id}: cached`);
         return cached.analysis;
+      }
+      if (skipFootage) {
+        logger.info?.('Local SEO preflight avoided footage request ' + id + ': substantial owner notes');
+        return null;
       }
       if (typeof store.getVideoAnalysisFailure === 'function') {
         const failure = await store.getVideoAnalysisFailure(id);
@@ -472,6 +477,25 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         });
         if (Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()) return;
       }
+      if (state.enabled !== false && typeof store.listLocalSeoPreflightCandidates === 'function' &&
+          typeof store.saveLocalSeoPreflight === 'function') {
+        try {
+          const localCandidates = await store.listLocalSeoPreflightCandidates(channel.id, LOCAL_PREFLIGHT_VERSION, 100);
+          const localStats = { inspected: 0, saved: 0, substantialText: 0, ownerEvidence: 0, needsEvidence: 0 };
+          for (const candidate of localCandidates.slice(0, 100)) {
+            if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
+            const result = localMetadataPreflight(candidate.source, candidate.context);
+            localStats.inspected++;
+            if (!await store.saveLocalSeoPreflight(candidate, result, channel.id)) continue;
+            localStats.saved++;
+            if (result.lane === 'substantial_text') localStats.substantialText++; else localStats.needsEvidence++;
+            if (result.skipFootage) localStats.ownerEvidence++;
+          }
+          if (localStats.inspected) logger.info?.('Local SEO preflight: ' + JSON.stringify(localStats));
+        } catch (error) {
+          logger.warn?.('Local SEO preflight deferred: ' + error.message);
+        }
+      }
       const gemini = (env.SEO_AI_BASE_URL || '').startsWith('https://generativelanguage.googleapis.com/');
       // Backfill footage independently: never erase a package just to attempt analysis.
       // Use a small bounded batch so old footage cannot consume the whole generation window.
@@ -548,7 +572,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             ? env.SEO_AI_SECONDARY_MODEL || 'gemini-3.1-flash-lite' : null;
           const finalNativeModel = fallbackModel
             ? env.SEO_AI_FINAL_MODEL || 'gemini-3.8-flash' : null;
-          const analysis = await videoAnalysis(job, state);
+          const localEvidence = localMetadataPreflight(job.source, context);
+          const analysis = await videoAnalysis(job, state, { skipFootage: localEvidence.skipFootage });
           let marketEvidence = Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()
             ? null : await market?.research(job.source)
             .catch((error) => { logger.warn?.(`SEO market lookup ${job.videoId} failed: ${error.message}`); }) || null;
