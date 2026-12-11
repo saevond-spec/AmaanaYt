@@ -141,7 +141,7 @@ const seo = createSeoWorker({ store, youtube, market, vidiqMarket, playlistAuto 
 const monetization = createMonetizationWorker({ store, youtube });
 const twitchVodDiscovery = createTwitchVodDiscovery({ store, twitch });
 const scanTwitchVods = () => twitchVodDiscovery.run().catch(() => console.warn('Twitch VOD discovery unavailable; retry on next scheduled scan'));
-setInterval(scanTwitchVods, 60 * 60 * 1000).unref();
+setInterval(scanTwitchVods, 5 * 60 * 1000).unref();
 const configuredHighlightAttempts = Number(process.env.HIGHLIGHT_MAX_AUTO_ATTEMPTS);
 const highlightMaxAutoAttempts = Number.isSafeInteger(configuredHighlightAttempts) && configuredHighlightAttempts > 0
   ? Math.min(configuredHighlightAttempts, 24) : 12;
