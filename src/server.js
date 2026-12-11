@@ -1276,11 +1276,18 @@ app.get('/oauth2/callback', async (req, res, next) => {
   }
 });
 
-app.get('/auth/twitch', admin, (req, res, next) => {
+app.get('/auth/twitch', admin, async (req, res, next) => {
   try {
     const state = crypto.randomBytes(24).toString('hex');
+    const connection=await twitch.connectionStatus();
+    const inventory=await store.getTwitchVodDiscoveryState();
+    if(connection.connected&&inventory?.ownerId&&connection.ownerId!==inventory.ownerId)throw Error('Twitch account mismatch; existing VOD inventory preserved');
+    const expectedOwnerId=inventory?.ownerId||connection.ownerId||null;
+    const broadcast=req.query.broadcast==='1'||connection.broadcastManagementAuthorized===true;
+    if(req.query.broadcast==='1'&&!expectedOwnerId)throw Error('Connect your Twitch account before granting broadcast management');
     req.session.twitchOauthState = state;
-    res.redirect(twitch.authorizationUrl(state));
+    req.session.twitchOauthGrant={broadcast,expectedOwnerId};
+    res.redirect(twitch.authorizationUrl(state,{broadcast}));
   } catch (error) {
     next(error);
   }
@@ -1292,8 +1299,11 @@ app.get('/oauth/twitch/callback', async (req, res, next) => {
       return res.status(400).send('Invalid Twitch OAuth state. Return to the dashboard and try connecting again.');
     }
     if (!req.query.code) return res.status(400).send('Twitch did not return an authorization code.');
-    await twitch.exchangeCode(req.query.code);
+    const grant=req.session.twitchOauthGrant;
     delete req.session.twitchOauthState;
+    delete req.session.twitchOauthGrant;
+    if(!grant)return res.status(400).send('Twitch authorization session expired. Reopen the dashboard.');
+    await twitch.exchangeCode(req.query.code,grant);
     res.redirect('/?twitch=connected');
   } catch (error) {
     next(error);

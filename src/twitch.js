@@ -9,6 +9,8 @@ const HELIX_BASE = 'https://api.twitch.tv/helix';
 // Observed in Twitch's authenticated Get Clips Download response. Keep this host exact.
 const TRUSTED_CLIP_DOWNLOAD_HOSTS = new Set(['d1ndex63qxojbr.cloudfront.net']);
 const SCOPES = ['channel:manage:clips'];
+const BROADCAST_SCOPE = 'channel:manage:broadcast';
+const requestedScopes = (broadcast = false) => broadcast ? [...SCOPES,BROADCAST_SCOPE] : [...SCOPES];
 const DEFAULT_ARCHIVED_VOD_PAGE_SIZE = 100;
 const DEFAULT_ARCHIVED_VOD_MAX_PAGES = 5;
 const MAX_ARCHIVED_VOD_PAGES = 10;
@@ -26,14 +28,14 @@ function redirectUri() {
   return new URL('/oauth/twitch/callback', process.env.BASE_URL).toString();
 }
 
-function authorizationUrl(state) {
+function authorizationUrl(state, {broadcast=false}={}) {
   requireConfigured();
   const url = new URL(`${OAUTH_BASE}/authorize`);
   url.search = new URLSearchParams({
     client_id: process.env.TWITCH_CLIENT_ID,
     redirect_uri: redirectUri(),
     response_type: 'code',
-    scope: SCOPES.join(' '),
+    scope: requestedScopes(broadcast).join(' '),
     state,
     force_verify: 'true'
   }).toString();
@@ -67,14 +69,19 @@ function withExpiry(tokens, current = {}) {
   };
 }
 
-async function exchangeCode(code) {
+async function exchangeCode(code, {broadcast=false,expectedOwnerId=null}={}) {
   const tokens = withExpiry(await tokenRequest({
     grant_type: 'authorization_code',
     code,
     redirect_uri: redirectUri()
   }));
-  await store.saveTwitchTokens(tokens);
-  return tokens;
+  const validation=await validateToken(tokens.access_token);
+  const scopes=Array.isArray(validation.scopes)?validation.scopes:[];
+  if(!validation.user_id||expectedOwnerId&&String(validation.user_id)!==String(expectedOwnerId))throw Error('Twitch authorization belongs to a different broadcaster');
+  if(requestedScopes(broadcast).some(scope=>!scopes.includes(scope)))throw Error('Twitch did not grant all requested permissions; existing connection preserved');
+  const verified={...tokens,scope:scopes,user_id:String(validation.user_id)};
+  await store.saveTwitchTokens(verified);
+  return verified;
 }
 
 async function refreshTokens(current) {
@@ -111,7 +118,7 @@ async function accessToken() {
   if (Date.now() - lastValidatedAt > 60 * 60 * 1000) {
     try {
       const validation = await validateToken(current.access_token);
-      const updated = { ...current, expires_at: Date.now() + Number(validation.expires_in || 0) * 1000 };
+      const updated = { ...current, scope:Array.isArray(validation.scopes)?validation.scopes:[],user_id:String(validation.user_id||''),expires_at: Date.now() + Number(validation.expires_in || 0) * 1000 };
       await store.saveTwitchTokens(updated);
       current = updated;
     } catch (error) {
@@ -326,7 +333,8 @@ async function connectionStatus() {
   if (!connected) return { configured, connected: false };
   try {
     const user = await currentUser();
-    return { configured, connected: true, login: user.login, displayName: user.display_name };
+    const tokens=await store.getTwitchTokens();
+    return { configured, connected: true, login: user.login, displayName: user.display_name,ownerId:String(user.id),broadcastManagementAuthorized:Array.isArray(tokens?.scope)&&tokens.scope.includes(BROADCAST_SCOPE),vodMetadataWriteSupported:false };
   } catch (error) {
     return { configured, connected: false, error: error.message };
   }
