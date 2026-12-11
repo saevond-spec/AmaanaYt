@@ -6,7 +6,7 @@ test('Twitch VOD discovery is read-only, bounded, deduplicated and measures genu
  let t=1800000000000,state=null,calls=0,views=20;
  const item={id:'123',user_id:'7',type:'archive',viewable:'public',title:'  GTA 6   stream ',description:' Original text  ',language:'en',created_at:new Date(t-48*3600000).toISOString(),view_count:views};
  const store={getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}};
- const twitch={isConnected:async()=>true,listRecentArchivedVods:async options=>{calls++;assert.deepEqual(options,{first:100,maxPages:2});const row={...item,view_count:views};return [row,row,{...row,id:'124',viewable:'private'},{...row,id:'125',type:'highlight'},{...row,id:'126',view_count:-1}];}};
+ const twitch={isConnected:async()=>true,listRecentArchivedVods:async options=>{calls++;assert.deepEqual(options,{first:100,maxPages:2,includeSnapshot:true});const row={...item,view_count:views};return {ownerId:'7',videos:[row,row,{...row,id:'124',viewable:'private'},{...row,id:'125',type:'highlight'},{...row,id:'126',view_count:-1}]};}};
  const w=createTwitchVodDiscovery({store,twitch,now:()=>t,logger:{}});
  await w.run();let s=await w.status();assert.equal(s.discovered,1);assert.equal(s.draftsReady,1);assert.equal(s.automaticWrites,false);
  assert.equal(s.items[0].recentViewsPerHour,null);assert.equal(s.items[0].viewsPerDay,10);
@@ -17,6 +17,23 @@ test('Twitch VOD discovery is read-only, bounded, deduplicated and measures genu
 });
 test('Twitch VOD scan fails closed on account changes',async()=>{
  const t=1800000000000,state={ownerId:'7',nextAt:0};let saves=0;
- const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async()=>{saves++;}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>[{user_id:'8'}]},now:()=>t});
- await assert.rejects(()=>w.run(),/owner mismatch/);assert.equal(saves,0);
+ const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{saves++;assert.equal(s.status,'owner_mismatch');}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'8',videos:[]})},now:()=>t});
+ await assert.rejects(()=>w.run(),/owner mismatch/);assert.equal(saves,1);
+});
+
+test('Twitch evidence links use only matching owned clips; no cross-owner links',async()=>{
+ let state=null,t=1800000000000,clipCalls=0;
+ const vod={id:'1',user_id:'7',type:'archive',viewable:'public',title:'Gameplay',description:'Existing',created_at:new Date(t-3600000).toISOString(),view_count:2};
+ const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos:[vod]}),listClipsForVod:async()=>{clipCalls++;return [{id:'OwnedClip',video_id:'1',broadcaster_id:'7',view_count:3},{id:'Foreign',video_id:'1',broadcaster_id:'9',view_count:99},{id:'WrongVod',video_id:'2',broadcaster_id:'7',view_count:99},{id:'../bad',video_id:'1',broadcaster_id:'7',view_count:99}];}},now:()=>t,logger:{}});
+ await w.run();assert.equal(state.clipLinkedDrafts,1);assert.equal(state.items[0].proposedChanges.description,'Existing\nClips from this broadcast:\nhttps://clips.twitch.tv/OwnedClip');assert.equal(state.items[0].metadataApplied,false);
+ t+=3600000;await w.run();assert.equal(clipCalls,1);
+});
+test('Twitch throttling persists backoff, hides stale results and recovers after restart',async()=>{
+ let t=1800000000000,state={ownerId:'7',status:'scanned',sampleAt:t-3600000,items:[{id:'1'}],nextAt:0},calls=0,fail=true;
+ const store={getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}};
+ const twitch={isConnected:async()=>true,listRecentArchivedVods:async()=>{calls++;if(fail)throw Object.assign(Error('rate limited'),{status:429});return {ownerId:'7',videos:[]};}};
+ let w=createTwitchVodDiscovery({store,twitch,now:()=>t,logger:{}});
+ await assert.rejects(()=>w.run(),/rate limited/);assert.equal(state.status,'rate_limited');assert.equal(state.items.length,1);assert.equal((await w.status()).items.length,0);
+ w=createTwitchVodDiscovery({store,twitch,now:()=>t,logger:{}});await w.run();assert.equal(calls,1);
+ t+=3600000;fail=false;await w.run();assert.equal(state.status,'scanned');assert.equal(state.discovered,0);
 });

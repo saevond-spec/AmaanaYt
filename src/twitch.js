@@ -164,7 +164,7 @@ async function getVod(vodId) {
 }
 
 async function listRecentArchivedVods({ first = DEFAULT_ARCHIVED_VOD_PAGE_SIZE,
-  maxPages = DEFAULT_ARCHIVED_VOD_MAX_PAGES } = {}) {
+  maxPages = DEFAULT_ARCHIVED_VOD_MAX_PAGES, includeSnapshot = false } = {}) {
   const user = await currentUser();
   const requestedFirst = Math.floor(Number(first));
   const pageSize = Number.isFinite(requestedFirst) && requestedFirst > 0
@@ -205,7 +205,7 @@ async function listRecentArchivedVods({ first = DEFAULT_ARCHIVED_VOD_PAGE_SIZE,
 
   const activeStreamIds = new Set((streamsPayload.data || [])
     .map((stream) => String(stream.id || '')).filter(Boolean));
-  return videos
+  const archives = videos
     .filter((vod) => vod && vod.type === 'archive' && String(vod.user_id || '') === String(user.id))
     .filter((vod) => !activeStreamIds.has(String(vod.stream_id || '')) &&
       !activeStreamIds.has(String(vod.id || '')))
@@ -214,6 +214,7 @@ async function listRecentArchivedVods({ first = DEFAULT_ARCHIVED_VOD_PAGE_SIZE,
       catch { return null; }
     })
     .filter(Boolean);
+  return includeSnapshot ? {ownerId:String(user.id),videos:archives} : archives;
 }
 
 async function getLiveBroadcast() {
