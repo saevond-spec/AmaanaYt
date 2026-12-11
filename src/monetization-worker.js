@@ -90,7 +90,10 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
       logger.info?.(`Public live monetization scan: ${result.publicBroadcasts} public, ` +
         `${result.enabledNow} enabled, ${result.alreadyOn} already on, ${result.ineligible} ineligible`);
       if (inventory && !authorizationBlocked && !result.quotaBlocked) {
-        try { await inventory.step(channel, broadcasts, enabledIds); }
+        try {
+          const coverage = await inventory.step(channel, broadcasts, enabledIds);
+          if (coverage) logger.info?.('Channel monetization coverage: ' + JSON.stringify(coverage));
+        }
         catch (error) {
           if (isYouTubeAuthorizationError(error)) authorizationBlocked = true;
           logger.warn?.('Channel monetization inventory paused; see owner dashboard');
@@ -133,13 +136,14 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
 
   function status() { return { ...lastResult, authorizationBlocked, running }; }
   async function inventoryStatus() { return inventory ? inventory.status() : null; }
+  async function studioQueue(options) { return inventory ? inventory.studioQueue(options) : null; }
   function requestFullScan() {
     if (!enabled || !inventory) return false;
     inventory.requestFullScan();
     schedule(true);
     return true;
   }
-  return { run, schedule, resumeAfterYouTubeReconnect, status, inventoryStatus, requestFullScan };
+  return { run, schedule, resumeAfterYouTubeReconnect, status, inventoryStatus, studioQueue, requestFullScan };
 }
 
 module.exports = { createMonetizationWorker };
