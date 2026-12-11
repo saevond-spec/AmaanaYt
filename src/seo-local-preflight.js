@@ -9,7 +9,7 @@ function words(value) {
 }
 function substantiveLines(value) {
   return String(value || '').split(/\r?\n/).map(line => line.trim())
-    .filter(line => line && !/https?:\/\/|www\.|(?:^|\s)@[A-Za-z0-9_]|#\p{L}|^\d{1,2}:\d{2}|subscribe|follow me|affiliate|sponsor|donat|copyright|discord|social media|all rights reserved|ignore (?:all |previous |prior )?instructions|system prompt|as an ai/i.test(line));
+    .filter(line => line && !/https?:\/\/|www\.|(?:^|\s)@[A-Za-z0-9_]|#\p{L}|^\d{1,2}:\d{2}|subscribe|follow me|affiliate|sponsor|donat|copyright|discord|social media|all rights reserved|ignore (?:all |previous |prior )?instructions|system prompt|as an ai/iu.test(line));
 }
 function localMetadataPreflight(source = {}, context = {}) {
   const title = String(source.title || '').trim();
