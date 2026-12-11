@@ -63,6 +63,13 @@ function init() {
       ALTER TABLE amaana_seo_packages ADD COLUMN IF NOT EXISTS applied JSONB;
       ALTER TABLE amaana_seo_packages ADD COLUMN IF NOT EXISTS auto_result JSONB;
       ALTER TABLE amaana_seo_packages ADD COLUMN IF NOT EXISTS playlist_result JSONB;
+      CREATE TABLE IF NOT EXISTS amaana_seo_local_preflight (
+        video_id TEXT PRIMARY KEY REFERENCES amaana_seo_packages(video_id) ON DELETE CASCADE,
+        fingerprint TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        result JSONB NOT NULL,
+        checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
       CREATE TABLE IF NOT EXISTS amaana_video_analysis (
         video_id TEXT PRIMARY KEY REFERENCES amaana_seo_packages(video_id) ON DELETE CASCADE,
         analysis JSONB NOT NULL,
@@ -1180,6 +1187,38 @@ async function markVideoAnalysisFailure(videoId, failure) {
     String(failure.message || '').slice(0, 240), retryAfter.toISOString()]);
 }
 
+// Views and other volatile counters are deliberately not part of this audit fingerprint.
+const localPreflightFingerprint = `md5(jsonb_build_array(p.source->'title', p.source->'description',
+  p.source->'tags', p.source->'channelId', p.source->'privacyStatus',
+  p.source->'durationSeconds', p.context)::text)`;
+
+async function listLocalSeoPreflightCandidates(channelId, version, limit = 100) {
+  await init();
+  const bounded = Math.max(1, Math.min(100, Number.isSafeInteger(limit) ? limit : 100));
+  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context,
+      ${localPreflightFingerprint} AS fingerprint
+    FROM amaana_seo_packages p LEFT JOIN amaana_seo_local_preflight a ON a.video_id = p.video_id
+    WHERE p.source->>'channelId' = $1 AND p.source->>'privacyStatus' = 'public'
+      AND p.status IN ('queued','retry')
+      AND (a.fingerprint IS DISTINCT FROM ${localPreflightFingerprint} OR a.version IS DISTINCT FROM $2)
+    ORDER BY p.created_at ASC, p.video_id ASC LIMIT $3`, [channelId, version, bounded]);
+  return result.rows;
+}
+
+async function saveLocalSeoPreflight(candidate, result, channelId) {
+  await init();
+  const saved = await pool.query(`INSERT INTO amaana_seo_local_preflight
+    (video_id, fingerprint, version, result)
+    SELECT p.video_id, $2, $3, $4::jsonb FROM amaana_seo_packages p
+    WHERE p.video_id = $1 AND p.source->>'channelId' = $5
+      AND p.source->>'privacyStatus' = 'public' AND p.status IN ('queued','retry')
+      AND ${localPreflightFingerprint} = $2
+    ON CONFLICT (video_id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint,
+      version = EXCLUDED.version, result = EXCLUDED.result, checked_at = NOW()`,
+    [candidate.videoId, candidate.fingerprint, result.version, JSON.stringify(result), channelId]);
+  return saved.rowCount === 1;
+}
+
 async function seoCounts() {
   await init();
   const results = await Promise.all([
@@ -1463,6 +1502,8 @@ module.exports = {
   stageSeoEvidenceRefresh,
   markVideoAnalysisFailure,
   seoCounts,
+  listLocalSeoPreflightCandidates,
+  saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
   updateSeoContext,
   claimSeoVideo,
