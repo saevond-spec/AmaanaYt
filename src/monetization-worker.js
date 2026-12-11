@@ -1,11 +1,16 @@
 'use strict';
 
 const { isYouTubeAuthorizationError } = require('./channel-tags');
+const { createChannelMonetizationInventory } = require('./channel-monetization-inventory');
 const { callYouTubeDataApi, getYouTubeDataApiQuotaBlock,
   isYouTubeQuotaError, recordYouTubeDataApiQuotaBlock } = require('./youtube-quota');
 
 function createMonetizationWorker({ store, youtube, env = process.env, logger = console }) {
   const enabled = env.YOUTUBE_PUBLIC_LIVE_MONETIZATION === 'true';
+  const inventory = typeof store?.getMonetizationInventory === 'function' &&
+    typeof store?.saveMonetizationInventory === 'function' && typeof youtube.uploadsPage === 'function' &&
+    typeof youtube.videoMetadata === 'function' ? createChannelMonetizationInventory({ store, youtube,
+      callApi: (operation) => callYouTubeDataApi(store, operation) }) : null;
   let running = false;
   let lastRun = 0;
   let authorizationBlocked = false;
@@ -15,17 +20,21 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
 
   async function run() {
     if (!enabled || running || authorizationBlocked) return { ...lastResult, authorizationBlocked };
-    const existingBlock = await getYouTubeDataApiQuotaBlock(store);
+    running = true;
+    let existingBlock;
+    try { existingBlock = await getYouTubeDataApiQuotaBlock(store); }
+    catch (error) { running = false; throw error; }
     if (existingBlock) {
+      running = false;
       lastResult = { ...lastResult, quotaBlocked: true,
         quotaBlockedUntil: new Date(existingBlock.blockedUntil).toISOString() };
       return { ...lastResult };
     }
-    running = true;
     lastRun = Date.now();
     const result = { enabled, checkedAt: new Date().toISOString(), publicBroadcasts: 0,
       enabledNow: 0, ineligible: 0, alreadyOn: 0, authorizationBlocked: false,
       quotaBlocked: false, quotaBlockedUntil: null, errors: [] };
+    const enabledIds = [];
     try {
       if (!await youtube.isConnected()) {
         authorizationBlocked = true;
@@ -52,6 +61,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
         try {
           await callYouTubeDataApi(store, () => youtube.enablePublicBroadcastAds(broadcast));
           result.enabledNow += 1;
+          enabledIds.push(broadcast.id);
           logger.info?.(`Ads enabled for eligible public YouTube broadcast ${broadcast.id}`);
         } catch (error) {
           const apiError = error.response?.data?.error;
@@ -79,6 +89,13 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
       }
       logger.info?.(`Public live monetization scan: ${result.publicBroadcasts} public, ` +
         `${result.enabledNow} enabled, ${result.alreadyOn} already on, ${result.ineligible} ineligible`);
+      if (inventory && !authorizationBlocked && !result.quotaBlocked) {
+        try { await inventory.step(channel, broadcasts, enabledIds); }
+        catch (error) {
+          if (isYouTubeAuthorizationError(error)) authorizationBlocked = true;
+          logger.warn?.('Channel monetization inventory paused; see owner dashboard');
+        }
+      }
       return result;
     } catch (error) {
       result.errors.push(String(error.message).slice(0, 180));
@@ -115,7 +132,14 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
   }
 
   function status() { return { ...lastResult, authorizationBlocked, running }; }
-  return { run, schedule, resumeAfterYouTubeReconnect, status };
+  async function inventoryStatus() { return inventory ? inventory.status() : null; }
+  function requestFullScan() {
+    if (!enabled || !inventory) return false;
+    inventory.requestFullScan();
+    schedule(true);
+    return true;
+  }
+  return { run, schedule, resumeAfterYouTubeReconnect, status, inventoryStatus, requestFullScan };
 }
 
 module.exports = { createMonetizationWorker };

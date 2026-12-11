@@ -908,9 +908,19 @@ app.get('/api/seo/status', admin, async (_req, res, next) => {
   catch (error) { next(error); }
 });
 
-app.get('/api/monetization/status', admin, (_req, res) => {
+app.get('/api/monetization/status', admin, async (_req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(monetization.status());
+  let inventory = null;
+  try { inventory = await monetization.inventoryStatus(); }
+  catch { inventory = { error: 'inventory_unavailable' }; }
+  res.json({ ...monetization.status(), inventory });
+});
+
+app.post('/api/monetization/scan', admin, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.is('application/json')) return res.status(415).json({ error: 'JSON required' });
+  if (!monetization.requestFullScan()) return res.status(409).json({ error: 'Monetization inventory is disabled' });
+  res.status(202).json({ queued: true, authorizationBlocked: monetization.status().authorizationBlocked });
 });
 
 app.get('/api/seo/market', admin, async (req, res, next) => {

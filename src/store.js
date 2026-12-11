@@ -165,6 +165,9 @@ async function getEncryptedState(stateKey) {
   return decrypt(result.rows[0]?.value || null);
 }
 
+const saveMonetizationInventory = (state) => saveEncryptedState('channel_monetization_inventory_v1', state);
+const getMonetizationInventory = () => getEncryptedState('channel_monetization_inventory_v1');
+
 const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
 const saveTwitchTokens = (tokens) => saveEncryptedState('twitch_tokens', tokens);
@@ -1354,6 +1357,8 @@ module.exports = {
   ping,
   saveTokens,
   getTokens,
+  saveMonetizationInventory,
+  getMonetizationInventory,
   saveTwitchTokens,
   getTwitchTokens,
   saveTikTokTokens,

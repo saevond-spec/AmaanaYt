@@ -1403,9 +1403,41 @@ async function loadDrafts() {
   }
 }
 
+async function loadMonetizationStatus() {
+  const summary = document.querySelector('#monetizationSummary');
+  if (!summary) return;
+  try {
+    const result = await api('/api/monetization/status');
+    const i = result.inventory;
+    const live = 'Broadcast automation: ' + (result.authorizationBlocked ? 'reconnect YouTube' : result.quotaBlocked ? 'quota paused' : result.enabled ? 'enabled' : 'disabled') +
+      '. Latest live scan: ' + (result.checkedAt || 'not yet run') + '; ' + (result.alreadyOn || 0) + ' already on, ' + (result.enabledNow || 0) + ' newly enabled.';
+    if (!i || i.totalDiscovered === undefined) { summary.textContent = live + ' Channel inventory unavailable.'; return; }
+    summary.textContent = live + ' Inventory: ' + (i.inventoryComplete ? 'last full scan completed' : 'not yet complete') +
+      '; ' + i.totalDiscovered + ' discovered (' + i.publicVideos + ' public, ' + i.nonpublic + ' nonpublic, ' + i.visibilityUnknown + ' visibility unknown). ' +
+      i.monetized + ' verified on; ' + i.newlyMonetized + ' enabled in last 24h; ' + i.eligibleOff + ' verified eligible off; ' + i.restricted + ' explicitly ineligible; ' +
+      i.unverified + ' public unverified. Eligible coverage: ' + (i.coveragePercent === null ? 'unverified' : i.coveragePercent.toFixed(1) + '%') +
+      '. Last successful scan: ' + (i.lastSuccessfulScan || 'pending') + '. Shorts revenue: unverified.' +
+      (i.queued ? ' Full scan requested.' : '') + (i.error ? ' Inventory retry pending.' : '');
+  } catch (error) {
+    if (error.status === 401) return showLogin();
+    summary.textContent = 'Monetization status unavailable.';
+  }
+}
+document.querySelector('#monetizationRefresh')?.addEventListener('click', loadMonetizationStatus);
+document.querySelector('#monetizationScan')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api('/api/monetization/scan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    await loadMonetizationStatus();
+    showNotice(result.authorizationBlocked ? 'Scan requested. Reconnect YouTube to resume.' : 'Full inventory scan requested. Refresh to see progress.');
+  } catch (error) { if (error.status === 401) showLogin(); else showNotice(error.message, true); }
+  finally { button.disabled = false; }
+});
+
 async function refreshDashboard() {
   try {
-    await Promise.all([refreshConnection(), refreshTwitchConnection(), refreshTikTokConnection(), loadPlaylists()]);
+    await Promise.all([refreshConnection(), refreshTwitchConnection(), refreshTikTokConnection(), loadPlaylists(), loadMonetizationStatus()]);
     await loadDrafts();
     await loadSeo();
     await loadChannelSeo();
