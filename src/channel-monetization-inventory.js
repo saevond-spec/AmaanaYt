@@ -26,7 +26,8 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
       if(Number.isFinite(v.enabledAt)&&t-v.enabledAt<=day)c.newlyMonetized++;
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
-    const archive=s.archiveScan||null;
+    const a=s.archiveScan;
+    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt}:null;
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
@@ -72,7 +73,8 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
     try{
       const page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
       const next=page.nextPageToken||null;
-      if(next&&(typeof next!=='string'||next===a.cursor))throw Error('Repeated archive cursor');
+      if(next&&(typeof next!=='string'||next===a.cursor||(a.tokens||[]).includes(next)))throw Error('Repeated archive cursor');
+      a.tokens=next?[...(a.tokens||[]),next]:[];
       for(const b of page.items||[])recordArchive(s,b,t);
       a.pages++;a.checked+=(page.items||[]).length;
       a.cursor=next;a.lastError=null;
@@ -92,6 +94,10 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
       }
       recordArchive(s,fresh,t);
       if(s.videos[id].privacy!=='public'||s.videos[id].monetization!=='off')return;
+      // Keep the evidence unknown during the write/readback window, including
+      // if a transport error leaves the actual outcome indeterminate.
+      s.videos[id].monetization=null;s.videos[id].checkedAt=null;
+      await store.saveMonetizationInventory(s);
       await callApi(()=>youtube.enableArchivedBroadcastAds(fresh,target));
       const verified=await callApi(()=>youtube.getBroadcastMonetization(id));
       if(verified?.id!==id||verified.snippet?.channelId!==target||verified.status?.lifeCycleStatus!=='complete'){
