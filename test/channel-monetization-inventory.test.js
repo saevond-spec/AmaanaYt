@@ -197,3 +197,18 @@ test('regular video compatibility probe is read-only, one-shot and never infers 
   t+=3600001;await make().step(channel);assert.equal(calls,1);
  }
 });
+
+test('GTA title audit separates existing monetization from new verified activations',async()=>{
+ const t=1800000000000,target='UC8C-RJ78JgAYHcNzptz2r7w';
+ const state={version:1,channelId:target,mode:'idle',videos:{
+ aaaaaaaaaaa:{title:'GTA 6 livestream',privacy:'public',archived:true,monetization:'on',checkedAt:t},
+ bbbbbbbbbbb:{title:'Grand Theft Auto VI clip',privacy:'public',contentKind:'nonbroadcast'},
+ ccccccccccc:{title:'GTA VI archive',privacy:'public',archived:true,monetization:'on',checkedAt:t,enabledAt:t},
+ ddddddddddd:{title:'GTA 6 private',privacy:'private'},
+ eeeeeeeeeee:{title:'GTA 60 unrelated',privacy:'public',monetization:'on',checkedAt:t},
+ fffffffffff:{title:'GTA 6 expired',privacy:'public',monetization:'on',checkedAt:t-86400001,enabledAt:t-86400001},
+ ggggggggggg:{title:'GTA 6 restricted',privacy:'public',monetization:'ineligible',checkedAt:t}
+ }};
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state},youtube:{},callApi:f=>f(),now:()=>t});
+ assert.deepEqual((await w.status()).gtaTitleAudit,{titleMatches:6,public:5,nonpublic:1,visibilityUnknown:0,verifiedOn:2,verifiedOff:0,restricted:1,unverified:2,archived:2,nonbroadcast:1,unknownType:2,newlyActivated:1});
+});
