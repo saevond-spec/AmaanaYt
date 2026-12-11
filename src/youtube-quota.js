@@ -99,9 +99,11 @@ async function getYouTubeDataApiQuotaBlock(store, timestamp = Date.now()) {
   if (Number.isFinite(checkedAt) && timestamp >= checkedAt &&
       timestamp - checkedAt < EMPTY_CACHE_TTL_MS) return null;
   const persisted = normalizedQuotaBlock(await readStoredQuotaBlock(store), timestamp);
+  // A sibling may have published a quota stop while storage was being read.
+  const effective = laterQuotaBlock(persisted, normalizedQuotaBlock(quotaBlockCache.get(store), timestamp));
   quotaBlockCheckedAt.set(store, timestamp);
-  if (persisted) quotaBlockCache.set(store, persisted);
-  return persisted;
+  if (effective) quotaBlockCache.set(store, effective);
+  return effective;
 }
 
 async function isYouTubeDataApiBlocked(store, timestamp = Date.now()) {
@@ -160,6 +162,8 @@ async function recordYouTubeDataApiQuotaBlock(store, errorOrRetryAt, timestamp =
     persistenceError = error;
   }
   if (store && (typeof store === 'object' || typeof store === 'function')) {
+    // A slower short-rate-limit save must never replace a newer daily stop.
+    block = laterQuotaBlock(block, normalizedQuotaBlock(quotaBlockCache.get(store), timestamp));
     quotaBlockCache.set(store, block);
     quotaBlockCheckedAt.set(store, timestamp);
   }
