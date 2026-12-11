@@ -45,7 +45,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
       if(prior?.ownerId&&prior.ownerId!==ownerId||rows.some(v=>String(v?.user_id||'')!==ownerId))throw Object.assign(Error('Twitch VOD owner mismatch'),{ownerMismatch:true});
       // Round-robin a bounded subset of public archives to enrich descriptions with
       // source-associated clip links. No clip creation or media download.
-      const previousEvidence=new Map((prior?.items||[]).map(v=>[v.id,v.clipEvidence]));
+      const previousEvidence=new Map((prior?.items||[]).map(v=>[v.id,v.clipEvidence?.windowVersion===2?v.clipEvidence:null]));
       const candidates=rows.filter(v=>v.type==='archive'&&v.viewable==='public'&&/^\d+$/.test(String(v.id||'')));
       const evidenceTargets=[...new Map(candidates.map(v=>[String(v.id),v])).values()].filter(v=>{
         const old=previousEvidence.get(String(v.id));return !old||t-old.checkedAt>=day;
@@ -56,8 +56,8 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
           const result=await twitch.listClipsForVod(v,{maxPages:1});
           if(!Array.isArray(result))throw Error('invalid clip list');
           const clips=[...new Map(result.filter(c=>String(c?.video_id||'')===String(v.id)&&String(c.broadcaster_id||'')===ownerId&&/^[A-Za-z0-9_-]{1,100}$/.test(String(c.id||''))&&Number.isSafeInteger(c.view_count)&&c.view_count>=0).map(c=>[c.id,{id:c.id,views:c.view_count}])).values()].sort((a,b)=>b.views-a.views||a.id.localeCompare(b.id)).slice(0,3);
-          previousEvidence.set(String(v.id),{checkedAt:t,clips});
-        }catch(error){if([401,403,429].includes(Number(error.status)))throw error;previousEvidence.set(String(v.id),{checkedAt:t,clips:[],unavailable:true});}
+          previousEvidence.set(String(v.id),{checkedAt:t,clips,windowVersion:2});
+        }catch(error){if([401,403,429].includes(Number(error.status)))throw error;previousEvidence.set(String(v.id),{checkedAt:t,clips:[],unavailable:true,windowVersion:2});}
       }
       const seen=new Set(),previous=new Map((prior?.items||[]).map(v=>[v.id,v]));
       const items=[];
@@ -70,7 +70,14 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         const old=previous.get(id),elapsed=old?(t-old.sampleAt)/hour:0;
         const cached=previousEvidence.get(id);const clipEvidence=cached&&cached.checkedAt<=t&&t-cached.checkedAt<day?cached:null;
         const gain=old&&Number.isSafeInteger(old.views)&&elapsed>=0.5&&views>=old.views?(views-old.views)/elapsed:null;
-        items.push({id,title:typeof v.title==='string'?v.title.slice(0,500):'',language:typeof v.language==='string'?v.language:null,
+        // Reconcile exact public metadata against the previous evidence-backed draft.
+        // This proves a matching saved value, not who made the change.
+        const priorDraft=old?.proposedChanges;
+        const fields=Object.keys(priorDraft||{}).filter(k=>['title','description'].includes(k));
+        const matched=fields.length>0&&fields.every(k=>typeof priorDraft[k]==='string'&&v[k]===priorDraft[k]);
+        const receipt=matched?{observedAt:t,fields,values:Object.fromEntries(fields.map(k=>[k,v[k]])),source:'public_api_readback',automatedWrite:false}:old?.editReceipt;
+        const editReceipt=receipt?.fields?.every(k=>['title','description'].includes(k)&&v[k]===receipt.values?.[k])?receipt:null;
+        items.push({id,editReceipt,title:typeof v.title==='string'?v.title.slice(0,500):'',language:typeof v.language==='string'?v.language:null,
           videoUrl:'https://www.twitch.tv/videos/'+id,views,createdAt:new Date(created).toISOString(),
           sampleAt:t,ageHours:(t-created)/hour,viewsPerDay:24*views/Math.max(24,(t-created)/hour),
           recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence)});
@@ -80,13 +87,14 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         scanLimit:200,coverageComplete:false,discovered:items.length,draftsReady:items.filter(v=>v.state==='draft_ready').length,
         evidenceNeeded:items.filter(v=>v.state==='content_evidence_needed').length,measuredVelocity:items.filter(v=>v.recentViewsPerHour!==null).length,
         clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
+        observedMatchingEdits:items.filter(v=>v.editReceipt).length,
         clipLinkedDrafts:items.filter(v=>v.proposedChanges.description&&v.clipEvidence?.clips?.length).length,
         items};
       saveInFlight=true;
       await store.saveTwitchVodDiscoveryState(state);
       saveInFlight=false;
       failure=null;
-      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,automaticWrites:false}));
+      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,observedMatchingEdits:state.observedMatchingEdits,automaticWrites:false}));
       return state;
     }catch(error){
       failure=error.ownerMismatch?'owner_mismatch':[401,403].includes(Number(error.status))?'authorization_blocked':Number(error.status)===429?'rate_limited':'scan_failed';
