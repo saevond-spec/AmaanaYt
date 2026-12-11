@@ -27,12 +27,13 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
  async function run(){
   if(running)return;
   running=true;
-  let state,ownerId,t=now();
+  let state,ownerId,t=now(),stateRead=false;
   try{
    const inventory=await store.getTwitchVodDiscoveryState();
    ownerId=inventory?.ownerId;
    if(!/^\d+$/.test(String(ownerId||''))||inventory.status==='owner_mismatch')return;
    state=await store.getTwitchStreamMetadataState();
+   stateRead=true;
    if(state?.ownerId&&state.ownerId!==ownerId)return;
    if(state?.nextAt>t)return;
    const first=await twitch.ownedStreamMetadata(ownerId);
@@ -43,6 +44,7 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
     logger.info?.('Twitch stream metadata autopilot: '+JSON.stringify({status,verifiedUpdates:record.verifiedUpdates||0,live:Boolean(first.stream),...('fields' in extra?{fields:extra.fields}:{})}));
     return record;
    };
+   if(String(first.channel?.broadcaster_id)!==ownerId)return report('owner_mismatch');
    if(!first.stream)return report('offline');
    if(String(first.stream.user_id)!==ownerId||String(first.channel?.broadcaster_id)!==ownerId)return report('owner_mismatch');
    if(state?.attemptedStreamId===id)return report('already_attempted');
@@ -54,14 +56,14 @@ function createStreamMetadataAutopilot({store,twitch,now=Date.now,logger=console
    await report('write_pending',{attemptedStreamId:id,fields:Object.keys(patch)});
    await twitch.updateOwnedStreamMetadata(ownerId,patch);
    const after=await twitch.ownedStreamMetadata(ownerId);
-   const verified=String(after.channel?.broadcaster_id)===ownerId&&
+   const verified=String(after.channel?.broadcaster_id)===ownerId&&String(after.stream?.id||'')===id&&String(after.stream?.user_id||'')===ownerId&&
      Object.entries(patch).every(([key,value])=>key==='tags'?
-       Array.isArray(after.channel.tags)&&after.channel.tags.length===value.length&&value.every(v=>after.channel.tags.includes(v)):
+       Array.isArray(after.channel.tags)&&after.channel.tags.length===value.length&&value.every(v=>after.channel.tags.some(tag=>typeof tag==='string'&&tag.toLowerCase()===v.toLowerCase())):
        after.channel[key]===value);
    return report(verified?'verified_updated':'write_unverified',{verifiedUpdates:(state.verifiedUpdates||0)+(verified?1:0),fields:Object.keys(patch)});
   }catch(error){
    const code=Number(error.status);
-   if(ownerId&&(!state?.ownerId||state.ownerId===ownerId)){
+   if(stateRead&&ownerId&&(!state?.ownerId||state.ownerId===ownerId)){
     await store.saveTwitchStreamMetadataState({...state,ownerId,status:state?.status==='write_pending'?'write_unverified':'blocked',nextAt:t+60*60000,httpStatus:Number.isInteger(code)&&code>=400&&code<=599?code:null});
    }
    logger.warn?.('Twitch stream metadata autopilot blocked');
