@@ -372,6 +372,16 @@ async function uploadsPage(playlistId, pageToken) {
     totalResults: Number(response.data.pageInfo?.totalResults) || 0 };
 }
 
+// Narrow metadata projection for monetization routing. Do not infer ad status
+// from a videos.list response or infer Shorts from duration.
+async function monetizationVideoMetadata(ids) {
+  if(!Array.isArray(ids)||ids.length>50||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(id)))throw Error('Invalid monetization metadata batch');
+  if(!ids.length)return [];
+  const youtube=await service();
+  const response=await youtube.videos.list({part:['snippet','status','liveStreamingDetails'],id:ids,
+    fields:'items(id,snippet(channelId,title,liveBroadcastContent),status(privacyStatus),liveStreamingDetails(actualStartTime,actualEndTime,scheduledStartTime))'});
+  return response.data.items||[];
+}
 async function videoMetadata(ids) {
   if (!Array.isArray(ids) || ids.length > 50) throw new Error('Request metadata for up to 50 videos');
   if (!ids.length) return [];
@@ -657,7 +667,7 @@ async function enablePublicBroadcastAds(broadcast) {
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, ownedVideosPage, ownedVideosCursorPage,
-  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
+  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
   listPlaylistVideoIds: playlistClient.listPlaylistVideoIds,
