@@ -19,7 +19,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       if(['private','unlisted'].includes(v.privacy)){c.nonpublic++;continue;}
       if(v.privacy!=='public'){c.visibilityUnknown++;continue;}
       c.publicVideos++;
-      if(!Number.isFinite(v.checkedAt)||t-v.checkedAt>day)c.unverified++;
+      if(!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day)c.unverified++;
       else if(v.monetization==='on')c.monetized++;
       else if(v.monetization==='ineligible')c.restricted++;
       else if(v.monetization==='off')c.eligibleOff++;
@@ -28,7 +28,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
-    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt}:null;
+    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0}:null;
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
@@ -90,10 +90,30 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           if(!next)break;
         }
       }
+      // Probe known public, unverified uploads directly by broadcast ID.
+      // No returned record does NOT establish eligibility or ad status.
+      if(typeof youtube.getBroadcastMonetizationBatch==='function'){
+        const ids=Object.entries(s.videos).filter(([id,v])=>valid(id)&&v.privacy==='public'&&
+          (!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day||!['on','off','ineligible'].includes(v.monetization))&&
+          (!Number.isFinite(v.directProbeAt)||v.directProbeAt>t||t-v.directProbeAt>=day))
+          .sort(([,a],[,b])=>(a.directProbeAt||0)-(b.directProbeAt||0)).slice(0,50).map(([id])=>id);
+        if(ids.length){
+          const rows=await callApi(()=>youtube.getBroadcastMonetizationBatch(ids));
+          const requested=new Set(ids),seen=new Set();
+          for(const b of rows||[]){
+            if(!requested.has(b?.id)||seen.has(b.id)||b.snippet?.channelId!==target||b.status?.lifeCycleStatus!=='complete')continue;
+            seen.add(b.id);recordArchive(s,b,t);
+          }
+          for(const id of ids)s.videos[id].directProbeAt=t;
+          a.directProbed=(a.directProbed||0)+ids.length;
+          a.directMatches=(a.directMatches||0)+seen.size;
+          await store.saveMonetizationInventory(s);
+        }
+      }
       // At most one archive mutation each worker cycle. Retry held videos no
       // sooner than 24h; no bypass of quota or explicit eligibility.
       const candidate=Object.entries(s.videos).find(([id,v])=>valid(id)&&v.archived&&v.privacy==='public'&&
-        v.monetization==='off'&&t-v.checkedAt<=day&&(!v.archiveAttemptAt||t-v.archiveAttemptAt>=day));
+        v.monetization==='off'&&Number.isFinite(v.checkedAt)&&v.checkedAt<=t&&t-v.checkedAt<=day&&(!v.archiveAttemptAt||t-v.archiveAttemptAt>=day));
       if(!candidate)return;
       const [id,v]=candidate;
       v.archiveAttemptAt=t;a.attempts++;
