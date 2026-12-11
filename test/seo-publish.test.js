@@ -414,6 +414,9 @@ test('publisher does not change an active public livestream', async () => {
   await publisher.publishVideo(row.videoId);
   assert.equal(updated, false);
   assert.equal(outcome.state, 'retry');
+  assert.ok(Date.parse(outcome.liveRetryAfter) > Date.now() + 5 * 60 * 60 * 1000);
+  row.autoResult = outcome;
+  assert.equal(await publisher.publishVideo(row.videoId), outcome);
 });
 
 test('publisher rejects a wrong channel, changed metadata, and exhausted daily budget', async () => {

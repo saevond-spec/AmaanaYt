@@ -8,6 +8,7 @@ const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = 
 const { findMetadataConflicts } = require('./metadata-uniqueness');
 const SEO_AUTOPILOT_VERSION = require('./seo-autopilot-version');
 const { isYouTubeQuotaError, youtubeQuotaRetryAt } = require('./youtube-quota');
+const { activeLiveRetryAt } = require('./seo-reliability');
 
 function problem(message, status = 400) {
   const error = new Error(message);
@@ -387,7 +388,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
   const dailyLimit = Number.isSafeInteger(configuredLimit) && configuredLimit > 0 ? configuredLimit : 15;
   const legacyContextBlock = 'Video analysis or owner supplied video context is required for automatic publishing';
 
-  async function recordResult(videoId, generation, metadata, thumbnail, prior = {}) {
+  async function recordResult(videoId, generation, metadata, thumbnail, prior = {}, liveRetryAfter = null) {
     const at = new Date().toISOString();
     const result = {
       ...(metadata || { state: 'skipped', reason: 'Metadata update was not eligible' }),
@@ -395,6 +396,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       packageGeneratedAt: generation,
       autopilotVersion: SEO_AUTOPILOT_VERSION
     };
+    if (liveRetryAfter) result.liveRetryAfter = liveRetryAfter;
     if (thumbnail) {
       result.thumbnailState = thumbnail.state;
       if (thumbnail.reason) result.thumbnailReason = thumbnail.reason;
@@ -414,7 +416,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
   }
 
   async function recordFailure(videoId, generation, metadata, thumbnail, prior, error) {
-    const result = await recordResult(videoId, generation, metadata, thumbnail, prior);
+    const result = await recordResult(videoId, generation, metadata, thumbnail, prior, activeLiveRetryAt(error));
     return isYouTubeQuotaError(error)
       ? { ...result, quotaBlocked: true, quotaRetryAt: youtubeQuotaRetryAt(error) }
       : result;
@@ -430,6 +432,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     const generation = new Date(item.generatedAt).toISOString();
     const prior = item.autoResult || {};
     const sameGeneration = prior.packageGeneratedAt === generation;
+    if (sameGeneration && Date.parse(prior.liveRetryAfter || '') > Date.now()) return prior;
     const legacyContextSkip = sameGeneration && prior.state === 'skipped' && prior.reason === legacyContextBlock;
     const recoverableReviewHold = sameGeneration && prior.state === 'skipped' &&
       isSelfRecoveringReviewHold(prior.reason);

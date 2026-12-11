@@ -1,6 +1,7 @@
 const { normalizeSource, normalizeContext, generatePackage, createModelCircuitBreaker,
   selectVidIQPromptRows } = require('./seo-package');
 const { analyzeVideo } = require('./video-analysis');
+const { providerPermissionPause, quotaCooldown } = require('./seo-reliability');
 const { createSeoPublisher } = require('./seo-publish');
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { runYoutubeSearchAutopilot, isYoutubeAnalyticsApiDisabledError } = require('./youtube-search-autopilot');
@@ -151,6 +152,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if (state.videoAnalysisBlockedUntil || state.consecutiveAnalysis503s) {
         state.videoAnalysisBlockedUntil = null;
         state.consecutiveAnalysis503s = 0;
+        state.videoAnalysisProviderError = null;
         await store.saveSeoSyncState(state);
       }
       return analysis;
@@ -161,7 +163,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if ([429, 503].includes(error.status)) {
         state.consecutiveAnalysis503s = error.status === 503 ? (state.consecutiveAnalysis503s || 0) + 1 : 0;
         const pauseMs = error.status === 429
-          ? error.retryAfterPresent ? error.retryAfterMs : 60 * 60 * 1000
+          ? quotaCooldown(error)
           : Math.min(120, 15 * 2 ** state.consecutiveAnalysis503s) * 60 * 1000;
         state.videoAnalysisBlockedUntil = new Date(Date.now() + pauseMs).toISOString();
         await store.saveSeoSyncState(state);
@@ -175,6 +177,13 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           retryAfter
         }).catch((saveError) => logger.error?.('Failed to persist video-analysis failure for ' + id +
           ': ' + saveError.message));
+      }
+      const permissionPause = providerPermissionPause(error);
+      if (permissionPause) {
+        state.videoAnalysisBlockedUntil = new Date(Math.max(
+          Date.parse(state.videoAnalysisBlockedUntil || '') || 0, Date.now() + permissionPause)).toISOString();
+        state.videoAnalysisProviderError = 'Video analysis provider returned HTTP ' + Number(error.status);
+        await store.saveSeoSyncState(state);
       }
       if (error.status === 429 && analysisSharesSeoQuota) {
         // Both calls spend against the same Gemini project/key; don't issue a second request in this run.
@@ -433,6 +442,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           logger.warn?.('YouTube video quality autopilot failed:', error.message);
         }
       }
+      if (typeof store.recoverStaleSeoClaims === 'function') {
+        const recovered = await store.recoverStaleSeoClaims();
+        if (recovered) logger.info?.('Recovered ' + recovered + ' expired SEO processing claims; existing queued jobs unchanged');
+      }
       await assignCatalogPlaylists(state);
       if (Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()) return;
       const coverageAudit = await auditPlaylistCoverage(state);
@@ -584,18 +597,19 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           const balanceBlocked = error.status === 402;
           const transientProviderError = [408, 429, 500, 502, 503, 504].includes(error.status);
           const sharedProviderBlock = error.sharedProviderRateLimit === true;
+          const permissionPause = providerPermissionPause(error);
           await store.finishSeoVideo(job.videoId, job.claimToken, null, {
             message: String(error.message).slice(0, 300), attempts: job.attempts,
-            retry: balanceBlocked || transientProviderError || sharedProviderBlock || job.attempts < 3
+            retry: balanceBlocked || transientProviderError || sharedProviderBlock || Boolean(permissionPause) || job.attempts < 3
           });
-          if (balanceBlocked || transientProviderError || sharedProviderBlock) {
+          if (balanceBlocked || transientProviderError || sharedProviderBlock || permissionPause) {
             state.consecutive503s = error.status === 503 ? (state.consecutive503s || 0) + 1 : 0;
-            const pauseMs = balanceBlocked ? 120 * 60 * 1000 : error.status === 429
-              ? error.retryAfterPresent ? error.retryAfterMs : 60 * 60 * 1000
+            const pauseMs = permissionPause || (balanceBlocked ? 120 * 60 * 1000 : error.status === 429
+              ? quotaCooldown(error)
               : error.status === 503 ? Math.min(120, 15 * 2 ** state.consecutive503s) * 60 * 1000
-                : 15 * 60 * 1000;
+                : 15 * 60 * 1000);
             state.providerBlockedUntil = new Date(Date.now() + pauseMs).toISOString();
-            state.providerError = balanceBlocked ? 'AI provider balance is insufficient (HTTP 402)' :
+            state.providerError = permissionPause ? 'AI provider authorization requires attention (HTTP ' + Number(error.status) + ')' : balanceBlocked ? 'AI provider balance is insufficient (HTTP 402)' :
               `AI provider temporarily unavailable (HTTP ${error.status}); queued videos will retry`;
             await store.saveSeoSyncState(state);
             break;
