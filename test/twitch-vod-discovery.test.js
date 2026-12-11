@@ -50,3 +50,22 @@ test('ambiguous VOD snapshot commit is not overwritten by stale prior state',asy
  await assert.rejects(()=>w.run(),/ambiguous commit/);
  assert.equal(saves,1);assert.equal(state.status,'scanned');
 });
+
+test('existing VOD exact saved metadata readback is distinct from automated writes',async()=>{
+ let state=null,t=1800000000000;
+ const vod={id:'1',user_id:'7',type:'archive',viewable:'public',title:'  My stream  ',description:'Existing',created_at:new Date(t-14*86400000).toISOString(),view_count:2};
+ const store={getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}};
+ const w=createTwitchVodDiscovery({store,twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos:[vod]})},now:()=>t,logger:{}});
+ await w.run();assert.equal(state.observedMatchingEdits,0);assert.equal(state.items[0].proposedChanges.title,'My stream');
+ vod.title='My stream';t+=3600000;await w.run();assert.equal(state.observedMatchingEdits,1);
+ assert.equal(state.items[0].editReceipt.automatedWrite,false);assert.equal(state.items[0].metadataApplied,false);
+ t+=3600000;await w.run();assert.equal(state.observedMatchingEdits,1);
+ vod.title='Another title';t+=3600000;await w.run();assert.equal(state.observedMatchingEdits,0);
+});
+test('legacy recent-only clip evidence is refreshed for an older VOD',async()=>{
+ let t=1800000000000,calls=0,state={ownerId:'7',nextAt:0,items:[{id:'1',clipEvidence:{checkedAt:t,clips:[]}}]};
+ const vod={id:'1',user_id:'7',type:'archive',viewable:'public',title:'Gameplay',description:'',created_at:new Date(t-14*86400000).toISOString(),view_count:3};
+ const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos:[vod]}),listClipsForVod:async()=>{calls++;return [{id:'OlderClip',video_id:'1',broadcaster_id:'7',view_count:2}];}},now:()=>t,logger:{}});
+ await w.run();assert.equal(calls,1);assert.equal(state.clipLinkedDrafts,1);assert.equal(state.items[0].clipEvidence.windowVersion,2);
+ t+=3600000;await w.run();assert.equal(calls,1);
+});
