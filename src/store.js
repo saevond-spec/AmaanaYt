@@ -1158,7 +1158,7 @@ async function stageSeoEvidenceRefresh(candidate) {
       AND p.source = $2::jsonb AND p.context = $3::jsonb
       AND p.generated_at = $4::timestamptz AND p.package IS NOT NULL
       AND p.source->>'privacyStatus' = 'public'
-      AND EXISTS (SELECT 1 FROM amaana_video_analysis a WHERE a.video_id = p.video_id)
+      AND EXISTS (SELECT 1 FROM amaana_video_analysis a WHERE a.video_id = p.video_id AND a.analyzed_at > p.generated_at)
       AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
         CASE WHEN jsonb_typeof(p.package->'missingEvidence') = 'array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
       ) AS warnings(warning) WHERE warning ILIKE '%Script or key takeaways needed%')`,
@@ -1377,13 +1377,13 @@ async function listSeoNeedsAnalysis(limit = 20) {
   const requestedLimit = Number(limit);
   const safeLimit = Number.isSafeInteger(requestedLimit)
     ? Math.max(1, Math.min(50, requestedLimit)) : 20;
-  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at AS "generatedAt"
+  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at::text AS "generatedAt"
     FROM amaana_seo_packages p
     LEFT JOIN amaana_video_analysis a ON a.video_id = p.video_id
     LEFT JOIN amaana_video_analysis_failures f ON f.video_id = p.video_id
     WHERE p.status IN ('ready', 'needs_review')
       AND p.source->>'privacyStatus' = 'public'
-      AND a.video_id IS NULL
+      AND (a.video_id IS NULL OR a.analyzed_at > p.generated_at)
       AND (f.video_id IS NULL OR f.retry_after <= NOW())
       AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
         CASE WHEN jsonb_typeof(p.package->'missingEvidence') = 'array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
