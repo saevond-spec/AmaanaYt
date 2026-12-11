@@ -19,3 +19,12 @@ async function exerciseGta6(assert,make,match,general){
 }
 
 test('GTA 6 exact aliases, owned public playlist, fresh privacy checks and idempotence',()=>exerciseGta6(assert,createGta6PlaylistWorker,isGta6Title,isGeneralGta6Playlist));
+
+test('generic playlist routing keeps GTA V and GTA VI separate', () => {
+  const { chooseAutoPlaylist } = require('../src/youtube-playlists');
+  const playlists = [{ id: 'gta6', title: 'GTA 6', privacyStatus: 'public' },
+    { id: 'gta5', title: 'GTA 5', privacyStatus: 'public' }];
+  const result = chooseAutoPlaylist({ title: 'GTA 5 gameplay', tags: ['GTA 6'], privacyStatus: 'public' }, playlists);
+  assert.notEqual(result.playlist?.id, 'gta6');
+  assert.equal(chooseAutoPlaylist({ title: 'GTA 6 gameplay', privacyStatus: 'public' }, playlists).playlist?.id, 'gta6');
+});
