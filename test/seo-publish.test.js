@@ -627,15 +627,19 @@ test('channel keywords derive from analyzed public videos and retain existing de
   assert.deepEqual(saved, edit);
 });
 
-test('worker requeues one older public package for footage analysis when Gemini is available', async () => {
-  let queued = 0;
+test('worker independently analyzes older public package and respects provider cooldown', async () => {
+  let staged = 0, saved = 0, calls = 0;
   const state = { channelId: 'channel-1', recentAt: new Date().toISOString(),
     completed: true, viewPriorityScanVersion: 1, enabled: true };
   const store = {
     getSeoSyncState: async () => state,
     saveSeoSyncState: async () => {},
-    listSeoNeedsAnalysis: async () => [{ videoId: 'abcdefghijk', context: {} }],
-    updateSeoContext: async () => { queued += 1; },
+    listSeoNeedsAnalysis: async () => [{ videoId: 'abcdefghijk',
+      source: { channelId: 'channel-1', privacyStatus: 'public', durationSeconds: 60 }, context: {} }],
+    getVideoAnalysis: async () => null,
+    saveVideoAnalysis: async () => { saved += 1; },
+    stageSeoEvidenceRefresh: async () => { staged += 1; return true; },
+    updateSeoContext: async () => assert.fail('Do not erase the existing package'),
     seoCounts: async () => ({ attemptedToday: 1 })
   };
   const youtube = {
@@ -645,13 +649,16 @@ test('worker requeues one older public package for footage analysis when Gemini 
   const worker = createSeoWorker({ store, youtube, env: {
     ENABLE_VIDEO_ANALYSIS: 'true', SEO_AI_API_KEY: 'test', SEO_AI_MODEL: 'gemini-model',
     SEO_AI_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    SEO_DAILY_LIMIT: '1'
-  }, logger: { info() {}, error() {} } });
+    SEO_DAILY_LIMIT: '1', SEO_AI_MIN_INTERVAL_MS: '0'
+  }, analyze: async () => { calls += 1; return { model: 'gemini-model' }; },
+  logger: { info() {}, warn() {}, error() {} } });
   await worker.run();
-  assert.equal(queued, 1);
+  assert.equal(staged, 1);
+  assert.equal(saved, 1);
   state.videoAnalysisBlockedUntil = new Date(Date.now() + 3600000).toISOString();
   await worker.run();
-  assert.equal(queued, 1);
+  assert.equal(staged, 1);
+  assert.equal(calls, 1);
 });
 
 test('automatic publishing requires the explicit owner-approved setting', async () => {

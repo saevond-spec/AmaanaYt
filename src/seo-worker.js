@@ -126,6 +126,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         logger.info?.(`analysis_skipped ${id}: cached`);
         return cached.analysis;
       }
+      if (typeof store.getVideoAnalysisFailure === 'function') {
+        const failure = await store.getVideoAnalysisFailure(id);
+        if (Date.parse(failure?.retryAfter || '') > Date.now()) return null;
+      }
       if (Date.parse(state.videoAnalysisBlockedUntil) > Date.now()) {
         logger.info?.(`analysis_skipped ${id}: provider cooling down`);
         return null;
@@ -469,16 +473,43 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         if (Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()) return;
       }
       const gemini = (env.SEO_AI_BASE_URL || '').startsWith('https://generativelanguage.googleapis.com/');
+      // Backfill footage independently: never erase a package just to attempt analysis.
+      // Use a small bounded batch so old footage cannot consume the whole generation window.
       if (state.enabled !== false && analysisEnabled && env.SEO_AI_API_KEY && env.SEO_AI_MODEL &&
           (env.VIDEO_ANALYSIS_API_KEY || gemini) &&
           !(Date.parse(state.videoAnalysisBlockedUntil) > Date.now()) &&
-          typeof store.listSeoNeedsAnalysis === 'function') {
-        const candidates = await store.listSeoNeedsAnalysis(analysisBatchSize);
-        let requeued = 0;
-        for (const candidate of candidates || []) {
-          if (await store.updateSeoContext(candidate.videoId, candidate.context)) requeued += 1;
+          !(analysisSharesSeoQuota && Date.parse(state.providerBlockedUntil) > Date.now()) &&
+          typeof store.listSeoNeedsAnalysis === 'function' &&
+          typeof store.stageSeoEvidenceRefresh === 'function') {
+        const limit = Math.min(analysisBatchSize, analysisSharesSeoQuota ? 1 : 2);
+        const candidates = await store.listSeoNeedsAnalysis(limit);
+        let analyzed = 0;
+        let staged = 0;
+        for (const candidate of (candidates || []).slice(0, limit)) {
+          if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
+          try {
+            if (typeof youtube.getVideo === 'function') {
+              const live = await callYouTubeDataApi(store, () => youtube.getVideo(candidate.videoId));
+              if (live?.snippet?.channelId !== channel.id || live?.status?.privacyStatus !== 'public') continue;
+              if (live.snippet.liveBroadcastContent && live.snippet.liveBroadcastContent !== 'none') continue;
+            }
+            const analysis = await videoAnalysis(candidate, state);
+            if (analysis) {
+              analyzed += 1;
+              if (await store.stageSeoEvidenceRefresh(candidate)) staged += 1;
+            }
+          } catch (error) {
+            if (!error.sharedProviderRateLimit) throw error;
+            state.providerBlockedUntil = state.videoAnalysisBlockedUntil ||
+              new Date(Date.now() + quotaCooldown(error)).toISOString();
+            state.providerError = 'Shared AI quota exhausted during independent footage analysis';
+            await store.saveSeoSyncState(state);
+            return; // Do not probe the same shared quota again in this run.
+          }
+          if (Date.parse(state.videoAnalysisBlockedUntil) > Date.now()) break;
         }
-        if (requeued) logger.info?.('Requeued ' + requeued + ' public videos for footage analysis');
+        if (analyzed || staged) logger.info?.('Independent footage analysis: analyzed=' + analyzed +
+          '; evidence refresh staged=' + staged + '; existing packages retained');
       }
       if (!env.SEO_AI_API_KEY || !env.SEO_AI_MODEL || state.enabled === false) return;
       if (!legacyTagRecoveryChecked && typeof store.requeueLegacySeoTagFailures === 'function') {

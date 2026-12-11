@@ -1142,6 +1142,30 @@ async function saveVideoAnalysis(videoId, analysis, model) {
   await pool.query('DELETE FROM amaana_video_analysis_failures WHERE video_id = $1', [videoId]);
 }
 
+async function getVideoAnalysisFailure(videoId) {
+  await init();
+  const result = await pool.query('SELECT retry_after AS "retryAfter" FROM amaana_video_analysis_failures WHERE video_id = $1', [videoId]);
+  return result.rows[0] || null;
+}
+
+// Stage regeneration only after successful new evidence, and only for the same package.
+// Preserve the old package while retrying. A real metadata/context edit still invalidates it.
+async function stageSeoEvidenceRefresh(candidate) {
+  await init();
+  const result = await pool.query(`UPDATE amaana_seo_packages p
+    SET status = 'retry', next_attempt_at = NOW(), updated_at = NOW()
+    WHERE p.video_id = $1 AND p.status IN ('ready','needs_review')
+      AND p.source = $2::jsonb AND p.context = $3::jsonb
+      AND p.generated_at = $4::timestamptz AND p.package IS NOT NULL
+      AND p.source->>'privacyStatus' = 'public'
+      AND EXISTS (SELECT 1 FROM amaana_video_analysis a WHERE a.video_id = p.video_id AND a.analyzed_at > p.generated_at)
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(p.package->'missingEvidence') = 'array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
+      ) AS warnings(warning) WHERE warning ILIKE '%Script or key takeaways needed%')`,
+    [candidate.videoId, JSON.stringify(candidate.source), JSON.stringify(candidate.context || {}), candidate.generatedAt]);
+  return result.rowCount === 1;
+}
+
 async function markVideoAnalysisFailure(videoId, failure) {
   await init();
   const retryAfter = new Date(failure?.retryAfter);
@@ -1258,7 +1282,7 @@ async function finishSeoVideo(videoId, claimToken, generated, error) {
   const status = generated ? (generated.missingEvidence.length ? 'needs_review' : 'ready') :
     (error.retry ? 'retry' : 'failed');
   const next = error?.retry ? new Date(Date.now() + Math.min(24, 2 ** error.attempts) * 60 * 60 * 1000) : null;
-  await pool.query(`UPDATE amaana_seo_packages SET package = $3::jsonb, status = $4,
+  await pool.query(`UPDATE amaana_seo_packages SET package = COALESCE($3::jsonb, package), status = $4,
     generated_at = CASE WHEN $3::jsonb IS NOT NULL THEN NOW() ELSE generated_at END,
     next_attempt_at = $5, error = $6, claim_token = NULL, claimed_at = NULL, updated_at = NOW()
     WHERE video_id = $1 AND claim_token = $2`,
@@ -1353,14 +1377,17 @@ async function listSeoNeedsAnalysis(limit = 20) {
   const requestedLimit = Number(limit);
   const safeLimit = Number.isSafeInteger(requestedLimit)
     ? Math.max(1, Math.min(50, requestedLimit)) : 20;
-  const result = await pool.query(`SELECT p.video_id AS "videoId", p.context
+  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at::text AS "generatedAt"
     FROM amaana_seo_packages p
     LEFT JOIN amaana_video_analysis a ON a.video_id = p.video_id
     LEFT JOIN amaana_video_analysis_failures f ON f.video_id = p.video_id
     WHERE p.status IN ('ready', 'needs_review')
       AND p.source->>'privacyStatus' = 'public'
-      AND a.video_id IS NULL
-      AND (f.video_id IS NULL OR f.updated_at < p.generated_at OR f.retry_after <= NOW())
+      AND (a.video_id IS NULL OR a.analyzed_at > p.generated_at)
+      AND (f.video_id IS NULL OR f.retry_after <= NOW())
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(p.package->'missingEvidence') = 'array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
+      ) AS warnings(warning) WHERE warning ILIKE '%Script or key takeaways needed%')
       AND COALESCE(p.context->>'takeaways', '') = ''
       AND p.generated_at < NOW() - INTERVAL '6 hours'
     ORDER BY CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
@@ -1432,6 +1459,8 @@ module.exports = {
   requeueSeoPlaylistAuthorizationFailures,
   getVideoAnalysis,
   saveVideoAnalysis,
+  getVideoAnalysisFailure,
+  stageSeoEvidenceRefresh,
   markVideoAnalysisFailure,
   seoCounts,
   requeueLegacySeoTagFailures,
