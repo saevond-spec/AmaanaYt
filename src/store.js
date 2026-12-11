@@ -187,6 +187,8 @@ const getTwitchHighlightDiscoveryState = () =>
   getEncryptedState('twitch_highlight_discovery');
 const getTwitchVodDiscoveryState = () => getEncryptedState('twitch_vod_discovery_v1');
 const saveTwitchVodDiscoveryState = (state) => saveEncryptedState('twitch_vod_discovery_v1',state);
+const getTwitchStreamMetadataState=()=>getEncryptedState('twitch_stream_metadata_v1');
+const saveTwitchStreamMetadataState=state=>saveEncryptedState('twitch_stream_metadata_v1',state);
 
 async function getJapaneseLocalizationAutopilotState() {
   return await getEncryptedState('japanese_localization_autopilot') || {
@@ -1487,6 +1489,8 @@ module.exports = {
   getTwitchHighlightDiscoveryState,
   getTwitchVodDiscoveryState,
   saveTwitchVodDiscoveryState,
+  getTwitchStreamMetadataState,
+  saveTwitchStreamMetadataState,
   getJapaneseLocalizationAutopilotState,
   saveJapaneseLocalizationAutopilotState,
   listDrafts,
