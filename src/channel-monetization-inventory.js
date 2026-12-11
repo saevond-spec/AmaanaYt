@@ -26,7 +26,8 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
       if(Number.isFinite(v.enabledAt)&&t-v.enabledAt<=day)c.newlyMonetized++;
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
-    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified'};
+    const archive=s.archiveScan||null;
+    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
   function studioQueue(s,{offset=0,limit=25}={}){
@@ -48,6 +49,66 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
       shortsRevenueStatus:'unverified',automaticStudioWrites:false,
       contentUrl:'https://studio.youtube.com/channel/'+target+'/videos',
       earnUrl:'https://studio.youtube.com/channel/'+target+'/monetization'};
+  }
+  function recordArchive(s,b,t){
+    if(!valid(b?.id)||b.snippet?.channelId!==target||b.status?.lifeCycleStatus!=='complete')return;
+    const v=s.videos[b.id]||{},privacy=b.status?.privacyStatus;
+    if(!['public','private','unlisted'].includes(privacy))return;
+    const m=b.monetizationDetails||{};
+    const monetization=privacy!=='public'?null:m.adsMonetizationStatus==='on'?'on':
+      m.eligibleForAdsMonetization===false?'ineligible':
+      m.eligibleForAdsMonetization===true&&m.adsMonetizationStatus==='off'?'off':null;
+    s.videos[b.id]={...v,privacy,archived:true,broadcastSeenAt:t,monetization,
+      checkedAt:privacy==='public'?t:null,...(typeof b.snippet.title==='string'?{title:b.snippet.title.slice(0,100)}:{})};
+  }
+  async function archiveStep(s,t){
+    if(typeof youtube.completedBroadcastPage!=='function'||typeof youtube.getBroadcastMonetization!=='function'||
+      typeof youtube.enableArchivedBroadcastAds!=='function')return;
+    const a=s.archiveScan ||= {cursor:null,nextAt:0,pages:0,checked:0,attempts:0,verifiedEnabled:0,errors:0};
+    if(t<a.nextAt)return;
+    // Persist the cadence before calls, including across process restarts.
+    a.nextAt=t+5*minute;
+    await store.saveMonetizationInventory(s);
+    try{
+      const page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
+      const next=page.nextPageToken||null;
+      if(next&&(typeof next!=='string'||next===a.cursor))throw Error('Repeated archive cursor');
+      for(const b of page.items||[])recordArchive(s,b,t);
+      a.pages++;a.checked+=(page.items||[]).length;
+      a.cursor=next;a.lastError=null;
+      if(!next)a.lastComplete=new Date(t).toISOString();
+      await store.saveMonetizationInventory(s);
+      // At most one archive mutation each worker cycle. Retry held videos no
+      // sooner than 24h; no bypass of quota or explicit eligibility.
+      const candidate=Object.entries(s.videos).find(([id,v])=>valid(id)&&v.archived&&v.privacy==='public'&&
+        v.monetization==='off'&&t-v.checkedAt<=day&&(!v.archiveAttemptAt||t-v.archiveAttemptAt>=day));
+      if(!candidate)return;
+      const [id,v]=candidate;
+      v.archiveAttemptAt=t;a.attempts++;
+      await store.saveMonetizationInventory(s);
+      const fresh=await callApi(()=>youtube.getBroadcastMonetization(id));
+      if(fresh?.id!==id||fresh.snippet?.channelId!==target||fresh.status?.lifeCycleStatus!=='complete'){
+        v.monetization=null;v.checkedAt=null;return;
+      }
+      recordArchive(s,fresh,t);
+      if(s.videos[id].privacy!=='public'||s.videos[id].monetization!=='off')return;
+      await callApi(()=>youtube.enableArchivedBroadcastAds(fresh,target));
+      const verified=await callApi(()=>youtube.getBroadcastMonetization(id));
+      if(verified?.id!==id||verified.snippet?.channelId!==target||verified.status?.lifeCycleStatus!=='complete'){
+        s.videos[id].monetization=null;s.videos[id].checkedAt=null;
+        throw Error('Archived ads readback missing');
+      }
+      recordArchive(s,verified,t);
+      if(s.videos[id].privacy!=='public'||s.videos[id].monetization!=='on')throw Error('Archived ads not confirmed on');
+      s.videos[id].enabledAt=t;a.verifiedEnabled++;
+    }catch(error){
+      a.errors++;a.lastError=String(error.response?.data?.error?.errors?.[0]?.reason||error.code||error.message||'archive_error').slice(0,120);
+      if(error.youtubeDataApiQuotaBlock){
+        a.nextAt=Math.max(a.nextAt,error.youtubeDataApiQuotaBlock.blockedUntil||0);
+        await store.saveMonetizationInventory(s);throw error;
+      }
+      if(Number(error.response?.status||error.status)===401){await store.saveMonetizationInventory(s);throw error;}
+    }finally{await store.saveMonetizationInventory(s);}
   }
   function begin(s,mode){s.mode=mode;s.cursor=null;s.tokens=[];if(mode==='full')s.cycle++;}
   async function step(channel,broadcasts=[],enabledIds=[]){
@@ -93,7 +154,9 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
           s.error='inventory_page_failed';await store.saveMonetizationInventory(s);throw error;
         }
       }
-      await store.saveMonetizationInventory(s);return summarize(s);
+      await store.saveMonetizationInventory(s);
+      await archiveStep(s,t);
+      return summarize(s);
     }finally{running=false;}
   }
   return {step,requestFullScan(){forceRequested=true;},async status(){return summarize(await load());},async studioQueue(options){return studioQueue(await load(),options);}};
