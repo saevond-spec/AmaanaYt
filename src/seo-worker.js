@@ -626,16 +626,18 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
                 generated.missingEvidence.push('Public metadata catalog is incomplete; owner review is required before automatic edits');
               }
             }
-            metadataPeers = metadataPeers.filter((peer) => String(peer.videoId) !== String(job.videoId));
-            metadataPeers.unshift({ videoId: job.videoId,
-              title: generated.titles?.hybrid?.[0] || generated.titles?.search?.[0] || '',
-              description: generated.description || '' });
-            if (metadataPeers.length > metadataPeerLimit) metadataPeers.pop();
           }
           const committed = await store.finishSeoVideo(job.videoId, job.claimToken, generated, null);
           if (committed === false) {
             logger.info?.('SEO generation discarded because the claim changed: ' + job.videoId);
             continue;
+          }
+          if (job.source.privacyStatus === 'public') {
+            metadataPeers = metadataPeers.filter((peer) => String(peer.videoId) !== String(job.videoId));
+            metadataPeers.unshift({ videoId: job.videoId,
+              title: generated.titles?.hybrid?.[0] || generated.titles?.search?.[0] || '',
+              description: generated.description || '' });
+            if (metadataPeers.length > metadataPeerLimit) metadataPeers.pop();
           }
           logger.info?.(`SEO package ${job.videoId} generated: ${generated.missingEvidence.length ? 'needs_review' : 'ready'}`);
           if (publisher && !(Date.parse(state.youtubeDataApiBlockedUntil) > Date.now())) {
