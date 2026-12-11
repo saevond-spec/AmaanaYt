@@ -1,6 +1,7 @@
 'use strict';
 
-function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}) {
+function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,archivePagesPerCycle=3}) {
+  const archiveBatch=Number.isSafeInteger(archivePagesPerCycle)?Math.max(1,Math.min(3,archivePagesPerCycle)):1;
   const target='UC8C-RJ78JgAYHcNzptz2r7w', minute=60_000,day=1440*minute;
   const valid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{11}$/.test(id);
   const initial=()=>({version:1,channelId:target,mode:'full',cursor:null,cycle:1,tokens:[],videos:{},lastComplete:null,lastPageAt:null,lastSuccess:null,nextAt:0,failures:0,error:null});
@@ -71,15 +72,24 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now}
     a.nextAt=t+5*minute;
     await store.saveMonetizationInventory(s);
     try{
-      const page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
-      const next=page.nextPageToken||null;
-      if(next&&(typeof next!=='string'||next===a.cursor||(a.tokens||[]).includes(next)))throw Error('Repeated archive cursor');
-      a.tokens=next?[...(a.tokens||[]),next]:[];
-      for(const b of page.items||[])recordArchive(s,b,t);
-      a.pages++;a.checked+=(page.items||[]).length;
-      a.cursor=next;a.lastError=null;
-      if(!next)a.lastComplete=new Date(t).toISOString();
-      await store.saveMonetizationInventory(s);
+      // First pass: up to three read-only pages per cycle. Later full passes
+      // refresh at half the evidence TTL, without repeatedly reading page one.
+      const scanDue=a.cursor||!a.lastComplete||t-Date.parse(a.lastComplete)>=12*60*minute;
+      if(scanDue){
+        for(let i=0;i<archiveBatch;i++){
+          const page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
+          const next=page.nextPageToken||null;
+          if(next&&(typeof next!=='string'||next===a.cursor||(a.tokens||[]).includes(next)))throw Error('Repeated archive cursor');
+          a.tokens=next?[...(a.tokens||[]),next]:[];
+          for(const b of page.items||[])recordArchive(s,b,t);
+          a.pages++;a.checked+=(page.items||[]).length;
+          a.cursor=next;a.lastError=null;
+          if(!next)a.lastComplete=new Date(t).toISOString();
+          // Checkpoint each page before making another API request.
+          await store.saveMonetizationInventory(s);
+          if(!next)break;
+        }
+      }
       // At most one archive mutation each worker cycle. Retry held videos no
       // sooner than 24h; no bypass of quota or explicit eligibility.
       const candidate=Object.entries(s.videos).find(([id,v])=>valid(id)&&v.archived&&v.privacy==='public'&&
