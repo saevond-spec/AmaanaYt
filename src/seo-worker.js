@@ -552,6 +552,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       }
       const counts = await store.seoCounts();
       logger.info?.(`SEO queue statuses: ${JSON.stringify(counts.statuses || {})}; attemptedToday=${counts.attemptedToday}`);
+      if (typeof store.seoQueueEligibility === 'function') {
+        const eligibility = await store.seoQueueEligibility(channel.id);
+        if (eligibility) logger.info?.('SEO queue eligibility: ' + JSON.stringify(eligibility));
+      }
       const probeTag = gemini ? `final:${env.SEO_AI_FINAL_MODEL || 'gemini-3.8-flash'}` : null;
       if (Date.parse(state.providerBlockedUntil) > Date.now()) {
         // A newly configured model gets one probe; subsequent starts respect the pause.
@@ -565,7 +569,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       const remaining = Math.max(0, dailyLimit - counts.attemptedToday);
       let channelUpdatedAfterPublish = false;
       for (let index = 0; index < remaining; index += 1) {
-        const job = await store.claimSeoVideo();
+        const job = await store.claimSeoVideo(channel.id);
         if (!job) break;
         try {
           // Catalog rows start with an empty JSON context; normalize it before reading markers.
@@ -628,7 +632,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
               description: generated.description || '' });
             if (metadataPeers.length > metadataPeerLimit) metadataPeers.pop();
           }
-          await store.finishSeoVideo(job.videoId, job.claimToken, generated, null);
+          const committed = await store.finishSeoVideo(job.videoId, job.claimToken, generated, null);
+          if (committed === false) {
+            logger.info?.('SEO generation discarded because the claim changed: ' + job.videoId);
+            continue;
+          }
           logger.info?.(`SEO package ${job.videoId} generated: ${generated.missingEvidence.length ? 'needs_review' : 'ready'}`);
           if (publisher && !(Date.parse(state.youtubeDataApiBlockedUntil) > Date.now())) {
             const outcome = await publisher.publishVideo(job.videoId, metadataPeers,
