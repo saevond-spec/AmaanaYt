@@ -19,6 +19,8 @@ const twitchConnectionDot = document.querySelector('#twitchConnectionDot');
 const twitchConnectionText = document.querySelector('#twitchConnectionText');
 const twitchConnectionHelp = document.querySelector('#twitchConnectionHelp');
 const twitchConnectButton = document.querySelector('#twitchConnectButton');
+const twitchBroadcastConsentButton=document.querySelector('#twitchBroadcastConsentButton');
+const twitchBroadcastConsentStatus=document.querySelector('#twitchBroadcastConsentStatus');
 const tiktokConnectionDot = document.querySelector('#tiktokConnectionDot');
 const tiktokConnectionText = document.querySelector('#tiktokConnectionText');
 const tiktokConnectionHelp = document.querySelector('#tiktokConnectionHelp');
@@ -402,6 +404,9 @@ async function refreshTwitchConnection() {
   const status = await api('/api/twitch/status');
   const highlightStatus = await api('/api/twitch/highlight-discovery/status').catch(() => null);
   twitchConnected = status.connected === true;
+  twitchBroadcastConsentButton.disabled=!status.connected||status.broadcastManagementAuthorized===true;
+  twitchBroadcastConsentButton.textContent=status.broadcastManagementAuthorized?'Future stream permission granted':'Authorize future Twitch stream metadata';
+  twitchBroadcastConsentStatus.textContent=(status.broadcastManagementAuthorized?'Broadcast metadata permission granted. ':'Optional permission for future stream titles, categories and tags. ')+'Existing VOD metadata editing is not supported by the Twitch API.';
   liveGameplayScreeningEnabled = highlightStatus?.gameplayScreeningEnabled === true;
   twitchConnectionDot.classList.toggle('connected', status.connected);
   twitchConnectionText.textContent = status.connected
@@ -1604,6 +1609,7 @@ markRareLootButton.addEventListener('click', () => markLiveMoment('rare_loot', m
 
 connectButton.addEventListener('click', () => window.location.assign('/auth/google'));
 twitchConnectButton.addEventListener('click', () => window.location.assign('/auth/twitch'));
+twitchBroadcastConsentButton.addEventListener('click',()=>window.location.assign('/auth/twitch?broadcast=1'));
 tiktokConnectButton.addEventListener('click', () => window.location.assign('/auth/tiktok'));
 document.querySelector('#refreshButton').addEventListener('click', refreshDashboard);
 document.querySelector('#seoRefresh').addEventListener('click', () => {
