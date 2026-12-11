@@ -1212,6 +1212,18 @@ async function updateSeoContext(videoId, context) {
   return Boolean(result.rowCount);
 }
 
+// Reclaim only expired generating leases; do not modify queued rows or their priority.
+async function recoverStaleSeoClaims() {
+  await init();
+  const result = await pool.query(`UPDATE amaana_seo_packages
+    SET status = 'retry', claim_token = NULL, claimed_at = NULL,
+      next_attempt_at = NOW() + INTERVAL '1 hour',
+      error = 'Previous processing lease expired; retry scheduled', updated_at = NOW()
+    WHERE status = 'generating'
+      AND COALESCE(claimed_at, last_attempt_at, updated_at, created_at) < NOW() - INTERVAL '20 minutes'`);
+  return result.rowCount;
+}
+
 async function claimSeoVideo() {
   await init();
   const token = crypto.randomUUID();
@@ -1311,6 +1323,8 @@ async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILO
     WHERE status IN ('ready', 'needs_review')
       AND source->>'privacyStatus' = 'public'
       AND generated_at IS NOT NULL
+      AND NOT COALESCE((auto_result->>'packageGeneratedAt')::timestamptz = generated_at
+        AND (auto_result->>'liveRetryAfter')::timestamptz > NOW(), false)
       AND (auto_result IS NULL
         OR auto_result->>'autopilotVersion' IS DISTINCT FROM $1
         OR (auto_result->>'packageGeneratedAt')::timestamptz IS DISTINCT FROM generated_at
@@ -1423,6 +1437,7 @@ module.exports = {
   requeueLegacySeoTagFailures,
   updateSeoContext,
   claimSeoVideo,
+  recoverStaleSeoClaims,
   finishSeoVideo,
   markSeoApplied,
   markSeoAutoResult,
