@@ -10,6 +10,7 @@ const store = require('./store');
 const youtube = require('./youtube');
 const twitch = require('./twitch');
 const { createTwitchVodDiscovery } = require('./twitch-vod-discovery');
+const { createStreamMetadataAutopilot } = require('./twitch-stream-metadata');
 const video = require('./video');
 const tiktok = require('./tiktok');
 const { createShortViewMonitor, TIKTOK_VIEW_THRESHOLD } = require('./short-views');
@@ -140,6 +141,9 @@ japaneseLocalizationWorker.getState().then((state) => {
 const seo = createSeoWorker({ store, youtube, market, vidiqMarket, playlistAuto });
 const monetization = createMonetizationWorker({ store, youtube });
 const twitchVodDiscovery = createTwitchVodDiscovery({ store, twitch });
+const streamMetadataAutopilot=createStreamMetadataAutopilot({store,twitch});
+const optimizeTwitchStream=()=>streamMetadataAutopilot.run().catch(()=>console.warn('Twitch stream metadata worker unavailable'));
+setInterval(optimizeTwitchStream,5*60*1000).unref();
 const probeTwitchMetadata = async () => {
   const inventory=await store.getTwitchVodDiscoveryState();
   const result=await twitch.probeMetadataCapabilities(inventory?.ownerId);
@@ -1193,6 +1197,10 @@ app.get('/api/twitch/status', admin, async (_req, res, next) => {
   }
 });
 
+app.get('/api/twitch/stream-metadata/status',admin,async (_req,res,next)=>{
+ try{res.set('Cache-Control','no-store');const state=await streamMetadataAutopilot.status();res.json({status:state?.status||'not_checked',checkedAt:state?.checkedAt||null,verifiedUpdates:state?.verifiedUpdates||0,fields:state?.fields||[],vodMetadataWriteSupported:false});}catch(error){next(error);}
+});
+
 app.get('/api/twitch/vod-discovery/status', admin, async (_req,res,next) => {
   try { res.set('Cache-Control','no-store');res.json(await twitchVodDiscovery.status()); }
   catch(error){next(error);}
@@ -1715,6 +1723,7 @@ store.init()
       }));
       twitchHighlightDiscovery.start();
       void scanTwitchVods();
+      void optimizeTwitchStream();
       void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
       try {
         const drafts = await store.listDrafts();
