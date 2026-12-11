@@ -60,7 +60,8 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   await store.listSeoVideos();
   await store.upsertSeoVideo('video-1', { title: 'Updated title', description: 'Updated description',
     tags: ['ARC Raiders'], privacyStatus: 'public', channelId: 'channel-1', durationSeconds: 180 });
-  await store.claimSeoVideo();
+  await store.claimSeoVideo('channel-1');
+  await store.seoQueueEligibility('channel-1');
   await store.listSeoAutoCandidates();
   await store.listSeoNeedsAnalysis();
 
@@ -80,6 +81,12 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   assert.ok(generation?.includes("source->>'privacyStatus' = 'public' OR"));
   assert.ok(generation?.includes("INTERVAL '14 days'"));
   assert.ok(generation?.includes("THEN (source->>'viewCount')::numeric"));
+  assert.ok(generation?.includes("source->>'channelId' = $2"));
+  assert.ok(generation?.includes("CASE WHEN last_attempt_at >= date_trunc('day'"));
+  const eligibility = sql.find(query => query.includes('WITH active AS') && query.includes('"runnableNow"'));
+  assert.ok(eligibility?.includes('eligible IS NOT TRUE'));
+  assert.ok(eligibility?.includes('"notAttemptedToday"'));
+  assert.ok(eligibility?.includes('"retryDeferred"'));
   assert.ok(autoPublish?.includes('AS "viewCount"'));
   assert.ok(autoPublish?.includes('AS "publishedAt"'));
   assert.ok(autoPublish?.includes("INTERVAL '24 hours'"));
