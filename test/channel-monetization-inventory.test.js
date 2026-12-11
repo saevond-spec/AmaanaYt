@@ -26,3 +26,28 @@ async function exerciseInventory(assert,create){
 }
 
 test('inventory resumes, deduplicates, backs off and expires evidence',()=>exerciseInventory(assert,createChannelMonetizationInventory));
+
+test('Studio action queue separates verified off from unknown and excludes confirmed on, restricted and nonpublic',async()=>{
+ const t=1800000000000,target='UC8C-RJ78JgAYHcNzptz2r7w';
+ const state={version:1,channelId:target,mode:'idle',lastComplete:new Date(t).toISOString(),videos:{
+ aaaaaaaaaaa:{privacy:'public',monetization:'off',checkedAt:t,title:'Eligible'},
+ bbbbbbbbbbb:{privacy:'public',monetization:'on',checkedAt:t},
+ ccccccccccc:{privacy:'public',monetization:'ineligible',checkedAt:t},
+ ddddddddddd:{privacy:'public',monetization:'on',checkedAt:t-86400001},
+ eeeeeeeeeee:{privacy:'public'},
+ fffffffffff:{privacy:'private',monetization:'off',checkedAt:t},
+ ggggggggggg:{privacy:'unlisted'},
+ hhhhhhhhhhh:{privacy:'unknown'}
+ }};
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state},youtube:{},callApi:f=>f(),now:()=>t});
+ const first=await w.studioQueue({limit:1});
+ assert.equal(first.total,3);assert.equal(first.nextOffset,1);
+ assert.equal(first.items[0].state,'verified_eligible_off');
+ assert.equal(first.items[0].studioUrl,'https://studio.youtube.com/video/aaaaaaaaaaa/edit');
+ assert.equal(first.automaticStudioWrites,false);
+ const rest=await w.studioQueue({offset:1,limit:50});
+ assert.equal(rest.nextOffset,null);
+ assert.deepEqual(rest.items.map(x=>x.state),['verification_required','verification_required']);
+ assert.equal(rest.shortsRevenueStatus,'unverified');
+ assert.equal((await w.status()).coveragePercent,null);
+});
