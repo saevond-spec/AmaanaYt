@@ -16,8 +16,16 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     if(s.version!==1||s.channelId!==target||!s.videos||!['full','head','idle'].includes(s.mode))throw Error('Unexpected inventory state');
     return s;
   }
+  function contentKind(row){
+    if(!row)return null;
+    if(row.liveStreamingDetails?.actualEndTime)return 'completed_broadcast';
+    if(row.liveStreamingDetails||['live','upcoming'].includes(row.snippet?.liveBroadcastContent))return 'broadcast';
+    if(row.snippet?.liveBroadcastContent==='none')return 'nonbroadcast';
+    return null;
+  }
   function summarize(s){
     const t=now(),c={totalDiscovered:0,publicVideos:0,monetized:0,restricted:0,eligibleOff:0,unverified:0,nonpublic:0,visibilityUnknown:0,newlyMonetized:0};
+    const unresolved={broadcast:0,nonbroadcast:0,unknown:0,unmatchedBroadcast:0};
     for(const v of Object.values(s.videos)){
       c.totalDiscovered++;
       if(['private','unlisted'].includes(v.privacy)){c.nonpublic++;continue;}
@@ -28,12 +36,19 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       else if(v.monetization==='ineligible')c.restricted++;
       else if(v.monetization==='off')c.eligibleOff++;
       else c.unverified++;
+      if(!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day||!['on','off','ineligible'].includes(v.monetization)){
+        if(v.archived||['broadcast','completed_broadcast'].includes(v.contentKind)){
+          unresolved.broadcast++;
+          if(v.directProbeMatched===false)unresolved.unmatchedBroadcast++;
+        }else if(v.contentKind==='nonbroadcast')unresolved.nonbroadcast++;
+        else unresolved.unknown++;
+      }
       if(Number.isFinite(v.enabledAt)&&v.enabledAt<=t&&t-v.enabledAt<=day)c.newlyMonetized++;
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
     const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null,scanError:a.scanError||null,scanRetryAt:a.scanRetryAt||null}:null;
-    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
+    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
   function studioQueue(s,{offset=0,limit=25}={}){
@@ -107,11 +122,40 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       }
       // Probe known public, unverified uploads directly by broadcast ID.
       // No returned record does NOT establish eligibility or ad status.
+      // Classify older inventory rows in one bounded read, without claiming
+      // that a nonbroadcast video is ineligible or has monetization disabled.
+      if(typeof youtube.monetizationVideoMetadata==='function'&&t>=(a.classifyRetryAt||0)){
+        const ids=Object.entries(s.videos).filter(([id,v])=>valid(id)&&v.privacy==='public'&&!v.archived&&!v.contentKind&&
+          (!Number.isFinite(v.classifyAt)||t-v.classifyAt>=day)).slice(0,50).map(([id])=>id);
+        if(ids.length){
+          try{
+            const rows=await callApi(()=>youtube.monetizationVideoMetadata(ids)),requested=new Set(ids);
+            for(const id of ids)s.videos[id].classifyAt=t;
+            for(const row of rows||[]){
+              if(!requested.has(row?.id)||row.snippet?.channelId!==target)continue;
+              const v=s.videos[row.id],privacy=row.status?.privacyStatus;
+              if(['public','private','unlisted'].includes(privacy)){
+                v.privacy=privacy;
+                if(privacy!=='public'){v.monetization=null;v.checkedAt=null;}
+              }
+              const kind=contentKind(row);if(kind)v.contentKind=kind;
+            }
+            a.classifyRetryAt=0;
+          }catch(error){
+            if(globalStop(error))throw error;
+            a.classifyRetryAt=t+60*minute;
+          }
+          await store.saveMonetizationInventory(s);
+        }
+      }
       if(typeof youtube.getBroadcastMonetizationBatch==='function'){
         const ids=Object.entries(s.videos).filter(([id,v])=>valid(id)&&v.privacy==='public'&&
           (!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day||!['on','off','ineligible'].includes(v.monetization))&&
           (!Number.isFinite(v.directProbeAt)||v.directProbeAt>t||t-v.directProbeAt>=day))
-          .sort(([,a],[,b])=>(a.directProbeAt||0)-(b.directProbeAt||0)).slice(0,50).map(([id])=>id);
+          .sort(([,a],[,b])=>{
+            const rank=v=>v.archived||['broadcast','completed_broadcast'].includes(v.contentKind)?0:v.contentKind==='nonbroadcast'?2:1;
+            return rank(a)-rank(b)||(a.directProbeAt||0)-(b.directProbeAt||0);
+          }).slice(0,50).map(([id])=>id);
         if(ids.length&&t>=(a.directRetryAt||0)){
           try{
           const rows=await callApi(()=>youtube.getBroadcastMonetizationBatch(ids));
@@ -120,7 +164,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
             if(!requested.has(b?.id)||seen.has(b.id)||b.snippet?.channelId!==target||b.status?.lifeCycleStatus!=='complete')continue;
             seen.add(b.id);recordArchive(s,b,t);
           }
-          for(const id of ids)s.videos[id].directProbeAt=t;
+          for(const id of ids){s.videos[id].directProbeAt=t;s.videos[id].directProbeMatched=seen.has(id);}
           a.directProbed=(a.directProbed||0)+ids.length;
           a.directMatches=(a.directMatches||0)+seen.size;
           a.directRetryAt=0;a.directError=null;
@@ -190,14 +234,14 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           const page=await callApi(()=>youtube.uploadsPage(channel.uploads,s.cursor));
           const ids=[...new Set((page.ids||[]).filter(valid))];
           const previouslyKnown=ids.some(id=>Object.hasOwn(s.videos,id)&&Number.isFinite(s.videos[id].inventorySeenAt));
-          const rows=ids.length?await callApi(()=>youtube.videoMetadata(ids)):[];
+          const rows=ids.length?await callApi(()=>typeof youtube.monetizationVideoMetadata==='function'?youtube.monetizationVideoMetadata(ids):youtube.videoMetadata(ids)):[];
           const byId=new Map(rows.filter(v=>valid(v.id)&&v.snippet?.channelId===target).map(v=>[v.id,v]));
           const next=page.nextPageToken||null;
           if(next&&(typeof next!=='string'||next===s.cursor||s.tokens.includes(next)))throw Error('Repeated inventory cursor');
           for(const id of ids){
             const old=s.videos[id]||{},row=byId.get(id);
             const privacy=['public','private','unlisted'].includes(row?.status?.privacyStatus)?row.status.privacyStatus:'unknown';
-            s.videos[id]={...old,privacy,inventorySeenAt:t,cycle:s.cycle,...(typeof row?.snippet?.title==='string'?{title:row.snippet.title.slice(0,100)}:{})};
+            s.videos[id]={...old,privacy,inventorySeenAt:t,cycle:s.cycle,...(contentKind(row)?{contentKind:contentKind(row),classifyAt:t}:{}),...(typeof row?.snippet?.title==='string'?{title:row.snippet.title.slice(0,100)}:{})};
             if(privacy!=='public'){s.videos[id].monetization=null;s.videos[id].checkedAt=null;}
           }
           s.lastPageAt=new Date(t).toISOString();s.failures=0;s.error=null;

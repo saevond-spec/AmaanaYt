@@ -151,3 +151,22 @@ test('known eligible archive activation survives local discovery failures, but r
   if(mode==='archive_failure'||mode==='both_failure')assert.equal(state.archiveScan.scanError,'archive_page_failed');
  }
 });
+
+test('authoritative video type routes archive probes first without treating unmatched records as ineligible',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',t=1800000000000,channel={id:target,uploads:'UU-test'};
+ const regular='aaaaaaaaaaa',archived='bbbbbbbbbbb',unknown='ccccccccccc';
+ let state=null,probed=[],writes=0;
+ const metadata=[
+ {id:regular,snippet:{channelId:target,liveBroadcastContent:'none'},status:{privacyStatus:'public'}},
+ {id:archived,snippet:{channelId:target,liveBroadcastContent:'none'},status:{privacyStatus:'public'},liveStreamingDetails:{actualEndTime:'2026-01-01T00:00:00Z'}},
+ {id:unknown,snippet:{channelId:target},status:{privacyStatus:'public'}}];
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state,saveMonetizationInventory:async s=>{state=s;}},now:()=>t,callApi:f=>f(),youtube:{
+ uploadsPage:async()=>({ids:[regular,archived,unknown]}),videoMetadata:async()=>{throw Error('unexpected legacy metadata');},
+ monetizationVideoMetadata:async ids=>metadata.filter(x=>ids.includes(x.id)),completedBroadcastPage:async()=>({items:[]}),
+ getBroadcastMonetizationBatch:async ids=>{probed=ids;return [];},getBroadcastMonetization:async()=>null,enableArchivedBroadcastAds:async()=>{writes++;}
+ }});
+ await w.step(channel);const s=await w.status();
+ assert.deepEqual(probed,[archived,unknown,regular]);
+ assert.deepEqual(s.unverifiedContentTypes,{broadcast:1,nonbroadcast:1,unknown:1,unmatchedBroadcast:1});
+ assert.equal(s.unverified,3);assert.equal(s.restricted,0);assert.equal(writes,0);
+});
