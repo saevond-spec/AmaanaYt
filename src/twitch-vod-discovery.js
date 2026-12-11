@@ -3,10 +3,11 @@
 // Twitch-only, read-only VOD discovery. The Helix video API does not expose
 // metadata updates. Drafts must never be represented as applied changes.
 function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
-  const hour=3600000,day=24*hour;
+  const hour=3600000,day=24*hour,retry=15*60000;
+  let failure=null;
   let running=false;
   const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
-  function draft(v){
+  function draft(v,evidence){
     const original=typeof v.title==='string'?v.title:'',title=clean(original);
     const description=typeof v.description==='string'?v.description:'';
     // Preserve source language and factual claims; no invented gameplay,
@@ -15,25 +16,48 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
     if(title&&title!==original&&title.length<=140)changes.title=title;
     const normalizedDescription=description.split('\n').map(line=>line.trimEnd()).join('\n').trim();
     if(normalizedDescription!==description&&normalizedDescription.length<=2000)changes.description=normalizedDescription;
+    // Add only links to actual associated clips; never infer unseen gameplay from titles.
+    const links=(evidence?.clips||[]).map(c=>'https://clips.twitch.tv/'+c.id).filter(url=>!description.includes(url));
+    if(links.length){
+      const appended=[normalizedDescription,'Clips from this broadcast:',...links].filter(Boolean).join('\n');
+      if(appended.length<=2000)changes.description=appended;
+    }
     return {state:Object.keys(changes).length?'draft_ready':'content_evidence_needed',
       proposedChanges:changes,metadataApplied:false,gameplayVerified:false,marketVerified:false};
   }
   async function status(){
     const state=await store.getTwitchVodDiscoveryState();
-    return state?{...state,running,automaticWrites:false,writeRoute:'video_producer_required'}:
+    return state?{...state,running,stale:state.status!=='scanned'||now()-state.sampleAt>2*hour,automaticWrites:false,writeRoute:'video_producer_required',...(failure?{status:failure,statusDetail:'last scan failed',stale:true}:{}),...(failure==='owner_mismatch'||state.status==='owner_mismatch'?{items:[],discovered:null,draftsReady:null,evidenceNeeded:null,measuredVelocity:null}: {})}:
       {status:'not_scanned',running,automaticWrites:false,writeRoute:'video_producer_required',items:[]};
   }
   async function run(){
     if(running)return;
     running=true;
+    let prior,t=now();
     try{
-      const prior=await store.getTwitchVodDiscoveryState(),t=now();
+      prior=await store.getTwitchVodDiscoveryState();
       if(prior?.nextAt>t)return;
-      if(!await twitch.isConnected())return;
-      const rows=await twitch.listRecentArchivedVods({first:100,maxPages:2});
-      const owners=new Set(rows.map(v=>String(v.user_id||'')).filter(Boolean));
-      if(owners.size>1||prior?.ownerId&&owners.size&& !owners.has(prior.ownerId))throw Error('Twitch VOD owner mismatch');
-      const ownerId=prior?.ownerId||[...owners][0]||null;
+      if(!await twitch.isConnected())throw Object.assign(Error('Twitch disconnected'),{status:401});
+      const snapshot=await twitch.listRecentArchivedVods({first:100,maxPages:2,includeSnapshot:true});
+      const ownerId=String(snapshot?.ownerId||''),rows=snapshot?.videos;
+      if(!/^\d+$/.test(ownerId)||!Array.isArray(rows))throw Error('Twitch VOD snapshot invalid');
+      if(prior?.ownerId&&prior.ownerId!==ownerId||rows.some(v=>String(v?.user_id||'')!==ownerId))throw Object.assign(Error('Twitch VOD owner mismatch'),{ownerMismatch:true});
+      // Round-robin a bounded subset of public archives to enrich descriptions with
+      // source-associated clip links. No clip creation or media download.
+      const previousEvidence=new Map((prior?.items||[]).map(v=>[v.id,v.clipEvidence]));
+      const candidates=rows.filter(v=>v.type==='archive'&&v.viewable==='public'&&/^\d+$/.test(String(v.id||'')));
+      const evidenceTargets=[...new Map(candidates.map(v=>[String(v.id),v])).values()].filter(v=>{
+        const old=previousEvidence.get(String(v.id));return !old||t-old.checkedAt>=day;
+      }).sort((a,b)=>(previousEvidence.get(String(a.id))?.checkedAt||0)-(previousEvidence.get(String(b.id))?.checkedAt||0)).slice(0,3);
+      for(const v of evidenceTargets){
+        if(typeof twitch.listClipsForVod!=='function')break;
+        try{
+          const result=await twitch.listClipsForVod(v,{maxPages:1});
+          if(!Array.isArray(result))throw Error('invalid clip list');
+          const clips=[...new Map(result.filter(c=>String(c?.video_id||'')===String(v.id)&&String(c.broadcaster_id||'')===ownerId&&/^[A-Za-z0-9_-]{1,100}$/.test(String(c.id||''))&&Number.isSafeInteger(c.view_count)&&c.view_count>=0).map(c=>[c.id,{id:c.id,views:c.view_count}])).values()].sort((a,b)=>b.views-a.views||a.id.localeCompare(b.id)).slice(0,3);
+          previousEvidence.set(String(v.id),{checkedAt:t,clips});
+        }catch(error){if([401,403,429].includes(Number(error.status)))throw error;previousEvidence.set(String(v.id),{checkedAt:t,clips:[],unavailable:true});}
+      }
       const seen=new Set(),previous=new Map((prior?.items||[]).map(v=>[v.id,v]));
       const items=[];
       for(const v of rows){
@@ -43,20 +67,30 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         if(!Number.isFinite(created)||created>t||!Number.isSafeInteger(views)||views<0)continue;
         seen.add(id);
         const old=previous.get(id),elapsed=old?(t-old.sampleAt)/hour:0;
+        const cached=previousEvidence.get(id);const clipEvidence=cached&&cached.checkedAt<=t&&t-cached.checkedAt<day?cached:null;
         const gain=old&&Number.isSafeInteger(old.views)&&elapsed>=0.5&&views>=old.views?(views-old.views)/elapsed:null;
         items.push({id,title:typeof v.title==='string'?v.title.slice(0,500):'',language:typeof v.language==='string'?v.language:null,
           videoUrl:'https://www.twitch.tv/videos/'+id,views,createdAt:new Date(created).toISOString(),
           sampleAt:t,ageHours:(t-created)/hour,viewsPerDay:24*views/Math.max(24,(t-created)/hour),
-          recentViewsPerHour:gain,...draft(v)});
+          recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence)});
       }
       items.sort((a,b)=>a.viewsPerDay-b.viewsPerDay||b.ageHours-a.ageHours||a.id.localeCompare(b.id));
       const state={version:1,ownerId,status:'scanned',sampleAt:t,nextAt:t+hour,
         scanLimit:200,coverageComplete:false,discovered:items.length,draftsReady:items.filter(v=>v.state==='draft_ready').length,
         evidenceNeeded:items.filter(v=>v.state==='content_evidence_needed').length,measuredVelocity:items.filter(v=>v.recentViewsPerHour!==null).length,
+        clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
+        clipLinkedDrafts:items.filter(v=>v.proposedChanges.description&&v.clipEvidence?.clips?.length).length,
         items};
       await store.saveTwitchVodDiscoveryState(state);
-      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,automaticWrites:false}));
+      failure=null;
+      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,automaticWrites:false}));
       return state;
+    }catch(error){
+      failure=error.ownerMismatch?'owner_mismatch':[401,403].includes(Number(error.status))?'authorization_blocked':Number(error.status)===429?'rate_limited':'scan_failed';
+      const priorItems=Array.isArray(prior?.items)?prior.items:[];
+      await store.saveTwitchVodDiscoveryState({...prior,status:failure,lastFailureAt:t,nextAt:t+(failure==='rate_limited'?hour:retry),items:priorItems});
+      logger.warn?.('Twitch VOD discovery blocked: '+failure);
+      throw error;
     }finally{running=false;}
   }
   return {run,status};
