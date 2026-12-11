@@ -1,0 +1,21 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { isGta6Title, isGeneralGta6Playlist, createGta6PlaylistWorker } = require('../src/gta6-playlist');
+
+async function exerciseGta6(assert,make,match,general){
+  assert.equal(match('GTA6 PS5'),true);assert.equal(match('Grand Theft Auto VI trailer'),true);assert.equal(match('GTA-VI'),true);
+  for(const title of ['GTA 5','GTA Online','GTA VII','GTA 60','NotGTA6'])assert.equal(match(title),false);
+  assert.equal(general('Grand Theft Auto VI'),true);assert.equal(general('GTA 6 Shorts'),false);
+  const target='UC8C-RJ78JgAYHcNzptz2r7w',a='aaaaaaaaaaa',b='bbbbbbbbbbb',c='ccccccccccc',d='ddddddddddd';
+  let lists=[{id:'old',title:'GTA 5',channelId:target,privacyStatus:'public'},{id:'hidden',title:'GTA 6',channelId:target,privacyStatus:'private'}],members=new Set(),creates=0,adds=0,slots=0;
+  const store={async listPublicGta6Candidates(){return[a,b,c,d,a];},async reservePlaylistAutoSlot(){slots++;return{allowed:true};},async markSeoPlaylistResult(id,result){assert.equal(id,a);assert.equal(result.route,'gta6_exact_title');}};
+  const youtube={async ownedChannel(){return{id:target};},async listOwnedPlaylists(){return lists;},async listPlaylistVideoIds(){return [...members];},async videoMetadata(){return[{id:a,snippet:{channelId:target,title:'GTA VI gameplay'},status:{privacyStatus:'public'}},{id:b,snippet:{channelId:target,title:'GTA 6 private'},status:{privacyStatus:'private'}},{id:c,snippet:{channelId:'another',title:'GTA 6'},status:{privacyStatus:'public'}},{id:d,snippet:{channelId:target,title:'GTA 5'},status:{privacyStatus:'public'}}];},async createPlaylist(p){creates++;const created={...p,id:'new',channelId:target};lists.push(created);return created;},async addVideoToPlaylist({playlistId,videoId}){assert.equal(playlistId,'new');assert.equal(videoId,a);adds++;members.add(videoId);return{alreadyAdded:false};}};
+  const worker=make({store,youtube,callApi:f=>f(),quotaDate:()=> '2026-12-11',nextQuotaReset:()=>Infinity});
+  let r=await worker.run();assert.equal(r.newlyAdded,1);assert.equal(r.covered,1);assert.equal(creates,1);assert.equal(adds,1);assert.equal(slots,2);
+  r=await worker.run();assert.equal(r.newlyAdded,0);assert.equal(creates,1);assert.equal(adds,1);
+  const wrong=make({store,youtube:{...youtube,ownedChannel:async()=>({id:'wrong'})},callApi:f=>f(),quotaDate:()=>'',nextQuotaReset:()=>Infinity});
+  await assert.rejects(()=>wrong.run(),/mismatch/);assert.equal(adds,1);
+}
+
+test('GTA 6 exact aliases, owned public playlist, fresh privacy checks and idempotence',()=>exerciseGta6(assert,createGta6PlaylistWorker,isGta6Title,isGeneralGta6Playlist));
