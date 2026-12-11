@@ -2,7 +2,7 @@
 const { youtubeTagCharacters } = require('./channel-tags');
 const { descriptionChapters } = require('./seo-package');
 
-const LOCAL_PREFLIGHT_VERSION = 1;
+const LOCAL_PREFLIGHT_VERSION = 2;
 const STOP = new Set('a an and are as at be by for from in is it of on or that the this to was with you your video gameplay gaming channel live stream full watch subscribe follow like share welcome thanks thank official part episode match clips clip'.split(' '));
 function words(value) {
   return String(value || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
