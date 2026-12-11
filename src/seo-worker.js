@@ -488,6 +488,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         for (const candidate of (candidates || []).slice(0, limit)) {
           if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
           try {
+            if (typeof youtube.getVideo === 'function') {
+              const live = await callYouTubeDataApi(store, () => youtube.getVideo(candidate.videoId));
+              if (live?.snippet?.channelId !== channel.id || live?.status?.privacyStatus !== 'public') continue;
+              if (live.snippet.liveBroadcastContent && live.snippet.liveBroadcastContent !== 'none') continue;
+            }
             const analysis = await videoAnalysis(candidate, state);
             if (analysis) {
               analyzed += 1;
@@ -499,7 +504,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
               new Date(Date.now() + quotaCooldown(error)).toISOString();
             state.providerError = 'Shared AI quota exhausted during independent footage analysis';
             await store.saveSeoSyncState(state);
-            break;
+            return; // Do not probe the same shared quota again in this run.
           }
           if (Date.parse(state.videoAnalysisBlockedUntil) > Date.now()) break;
         }
