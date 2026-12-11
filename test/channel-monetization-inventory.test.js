@@ -51,3 +51,30 @@ test('Studio action queue separates verified off from unknown and excludes confi
  assert.equal(rest.shortsRevenueStatus,'unverified');
  assert.equal((await w.status()).coveragePercent,null);
 });
+
+test('archived broadcast activation is owned, eligible, public, bounded and read back',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',channel={id:target,uploads:'UU-test'};
+ let t=1800000000000,state=null,writes=0,reads=0,confirmed=false;
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const b=(id,privacy='public',eligible=true,owner=target)=>({id,etag:'version',snippet:{channelId:owner,title:'Archive'},status:{privacyStatus:privacy,lifeCycleStatus:'complete'},monetizationDetails:{eligibleForAdsMonetization:eligible,adsMonetizationStatus:'off'}});
+ const a=b('aaaaaaaaaaa'),d=b('ddddddddddd'),p=b('ppppppppppp','private'),q=b('qqqqqqqqqqq','public',false),x=b('xxxxxxxxxxx','public',true,'other');
+ const store={getMonetizationInventory:async()=>state&&clone(state),saveMonetizationInventory:async s=>{state=clone(s);}};
+ const youtube={uploadsPage:async()=>({ids:[a.id,d.id,p.id,q.id]}),videoMetadata:async ids=>ids.map(id=>({id,snippet:{channelId:target},status:{privacyStatus:id===p.id?'private':'public'}})),
+ completedBroadcastPage:async()=>({items:[a,d,p,q,x]}),
+ getBroadcastMonetization:async id=>{reads++;const row=id===a.id?a:d;return {...row,monetizationDetails:{...row.monetizationDetails,adsMonetizationStatus:confirmed&&id===a.id?'on':'off'}};},
+ enableArchivedBroadcastAds:async (row,owner)=>{assert.equal(owner,target);assert.equal(row.id,a.id);writes++;confirmed=true;}};
+ const w=createChannelMonetizationInventory({store,youtube,callApi:f=>f(),now:()=>t});
+ await w.step(channel);let s=await w.status();
+ assert.equal(writes,1);assert.equal(reads,2);assert.equal(s.archiveScan.verifiedEnabled,1);
+ assert.equal(s.newlyMonetized,1);assert.equal(s.eligibleOff,1);assert.equal(s.restricted,1);
+ assert.equal(state.videos[x.id],undefined);
+ await w.step(channel);assert.equal(writes,1);
+});
+test('archive write without positive readback is not a monetization receipt',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',channel={id:target,uploads:'UU-test'},id='aaaaaaaaaaa',t=1800000000000;
+ let state=null,writes=0;
+ const b={id,etag:'v',snippet:{channelId:target},status:{privacyStatus:'public',lifeCycleStatus:'complete'},monetizationDetails:{eligibleForAdsMonetization:true,adsMonetizationStatus:'off'}};
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state,saveMonetizationInventory:async s=>{state=s;}},now:()=>t,callApi:f=>f(),youtube:{uploadsPage:async()=>({ids:[id]}),videoMetadata:async()=>[b],completedBroadcastPage:async()=>({items:[b]}),getBroadcastMonetization:async()=>b,enableArchivedBroadcastAds:async()=>{writes++;}}});
+ await w.step(channel);
+ const s=await w.status();assert.equal(writes,1);assert.equal(s.archiveScan.verifiedEnabled,0);assert.equal(s.newlyMonetized,0);assert.equal(s.eligibleOff,1);assert.equal(s.archiveScan.errors,1);
+});
