@@ -1219,6 +1219,30 @@ async function saveLocalSeoPreflight(candidate, result, channelId) {
   return saved.rowCount === 1;
 }
 
+// Report actual scheduling eligibility separately from raw historical queue status.
+async function seoQueueEligibility(channelId) {
+  await init();
+  const result = await pool.query(`WITH active AS (
+    SELECT status, next_attempt_at, claimed_at, last_attempt_at,
+      (source->>'channelId' = $1 AND source->>'privacyStatus' IN ('public','private','unlisted')
+        AND (source->>'privacyStatus' = 'public' OR
+          ((source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
+            AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'))) AS eligible
+    FROM amaana_seo_packages WHERE status IN ('queued','retry','generating')
+  ) SELECT COUNT(*)::integer AS total,
+    COUNT(*) FILTER (WHERE eligible IS NOT TRUE)::integer AS excluded,
+    COUNT(*) FILTER (WHERE eligible AND status IN ('queued','retry')
+      AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()))::integer AS "runnableNow",
+    COUNT(*) FILTER (WHERE eligible AND status IN ('queued','retry')
+      AND next_attempt_at > NOW())::integer AS "retryDeferred",
+    COUNT(*) FILTER (WHERE eligible AND status = 'generating')::integer AS generating,
+    COUNT(*) FILTER (WHERE eligible AND status IN ('queued','retry')
+      AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+      AND (last_attempt_at IS NULL OR last_attempt_at < date_trunc('day',NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'))::integer AS "notAttemptedToday"
+    FROM active`, [channelId]);
+  return result.rows[0] || null;
+}
+
 async function seoCounts() {
   await init();
   const results = await Promise.all([
@@ -1287,12 +1311,13 @@ async function recoverStaleSeoClaims() {
   return result.rowCount;
 }
 
-async function claimSeoVideo() {
+async function claimSeoVideo(channelId = null) {
   await init();
   const token = crypto.randomUUID();
   const result = await pool.query(`WITH candidate AS (
       SELECT video_id FROM amaana_seo_packages
-      WHERE source->>'privacyStatus' IN ('public', 'private', 'unlisted')
+      WHERE ($2::text IS NULL OR source->>'channelId' = $2)
+        AND source->>'privacyStatus' IN ('public', 'private', 'unlisted')
         AND (source->>'privacyStatus' = 'public' OR
           ((source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
             AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'))
@@ -1300,6 +1325,7 @@ async function claimSeoVideo() {
         OR (status = 'generating' AND claimed_at < NOW() - INTERVAL '20 minutes'))
       ORDER BY CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day' THEN 0 ELSE 1 END,
+        CASE WHEN last_attempt_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN 1 ELSE 0 END,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'
           THEN (source->>'publishedAt')::timestamptz END DESC NULLS LAST,
@@ -1312,7 +1338,7 @@ async function claimSeoVideo() {
     UPDATE amaana_seo_packages p SET status = 'generating', claim_token = $1,
       claimed_at = NOW(), last_attempt_at = NOW(), attempts = attempts + 1, updated_at = NOW()
     FROM candidate WHERE p.video_id = candidate.video_id
-    RETURNING p.video_id AS "videoId", p.source, p.context, p.attempts`, [token]);
+    RETURNING p.video_id AS "videoId", p.source, p.context, p.attempts`, [token, channelId]);
   return result.rows[0] ? { ...result.rows[0], claimToken: token } : null;
 }
 
@@ -1321,11 +1347,12 @@ async function finishSeoVideo(videoId, claimToken, generated, error) {
   const status = generated ? (generated.missingEvidence.length ? 'needs_review' : 'ready') :
     (error.retry ? 'retry' : 'failed');
   const next = error?.retry ? new Date(Date.now() + Math.min(24, 2 ** error.attempts) * 60 * 60 * 1000) : null;
-  await pool.query(`UPDATE amaana_seo_packages SET package = COALESCE($3::jsonb, package), status = $4,
+  const result = await pool.query(`UPDATE amaana_seo_packages SET package = COALESCE($3::jsonb, package), status = $4,
     generated_at = CASE WHEN $3::jsonb IS NOT NULL THEN NOW() ELSE generated_at END,
     next_attempt_at = $5, error = $6, claim_token = NULL, claimed_at = NULL, updated_at = NOW()
     WHERE video_id = $1 AND claim_token = $2`,
   [videoId, claimToken, generated ? JSON.stringify(generated) : null, status, next, error?.message || null]);
+  return result.rowCount === 1;
 }
 
 async function markSeoApplied(videoId, applied) {
@@ -1502,6 +1529,7 @@ module.exports = {
   stageSeoEvidenceRefresh,
   markVideoAnalysisFailure,
   seoCounts,
+  seoQueueEligibility,
   listLocalSeoPreflightCandidates,
   saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
