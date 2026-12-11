@@ -4,8 +4,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-function fixture({owner='7',scopes=['channel:manage:clips','channel:manage:broadcast']}={}){
- const previous={access_token:'old-test-token',scope:['channel:manage:clips']};
+function fixture({owner='7',scopes=['channel:manage:clips','channel:manage:broadcast'],channelOwner=owner}={}){
+ const previous={access_token:'old-test-token',scope:['channel:manage:clips'],expires_at:Date.now()+3600000};
  let saved=previous,calls=0;
  const source=fs.readFileSync(path.join(__dirname,'../src/twitch.js'),'utf8');
  const module={exports:{}};
@@ -15,6 +15,7 @@ function fixture({owner='7',scopes=['channel:manage:clips','channel:manage:broad
  URL,URLSearchParams,AbortSignal,Date,
  fetch:async url=>({ok:true,json:async()=>String(url).endsWith('/token')?
  {access_token:'new-test-token',refresh_token:'new-test-refresh',expires_in:3600}:
+ String(url).includes('/helix/channels?')?{data:[{broadcaster_id:channelOwner,title:'test',tags:[]}]}:
  {client_id:'test-client',user_id:owner,scopes,expires_in:3600}})};
  vm.runInNewContext(source,context);
  return {api:module.exports,previous,getSaved:()=>saved,getCalls:()=>calls};
@@ -41,4 +42,22 @@ test('verified same-account consent preserves clips and grants broadcast scope',
  assert.equal(f.getCalls(),1);
  assert.equal(f.getSaved().user_id,'7');
  assert.equal(f.getSaved().scope.join(' '),'channel:manage:clips channel:manage:broadcast');
+});
+
+test('metadata probe verifies live token scope and owner without claiming VOD write access',async()=>{
+ for(const [options,expected] of [
+ [{},'broadcast_scope_verified'],
+ [{scopes:['channel:manage:clips']},'broadcast_scope_missing'],
+ [{owner:'8'},'owner_mismatch'],
+ [{channelOwner:'8'},'channel_read_unverified']
+ ]){
+   const f=fixture(options);
+   const r=await f.api.probeMetadataCapabilities('7');
+   assert.equal(r.state,expected);
+   assert.equal(r.vodMetadataWriteSupported,false);
+   assert.equal(r.tokenValidated,true);
+ }
+ const f=fixture();
+ assert.equal((await f.api.probeMetadataCapabilities(null)).state,'owner_unverified');
+ assert.equal(f.getCalls(),0);
 });
