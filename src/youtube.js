@@ -476,6 +476,52 @@ async function listOwnedBroadcasts() {
   return broadcasts;
 }
 
+// Completed broadcasts are discovered separately to bound quota and avoid
+// changing the already working active/upcoming broadcast route.
+async function completedBroadcastPage(pageToken = null) {
+  const youtube = await service();
+  const response = await youtube.liveBroadcasts.list({
+    part: ['snippet','status','monetizationDetails'], broadcastStatus:'completed',
+    broadcastType:'all', maxResults:50, ...(pageToken ? {pageToken}: {})
+  });
+  return {items:response.data.items || [],nextPageToken:response.data.nextPageToken || null};
+}
+
+async function getBroadcastMonetization(id) {
+  if(!/^[A-Za-z0-9_-]{11}$/.test(String(id||'')))throw Error('Invalid broadcast ID');
+  const youtube=await service();
+  const response=await youtube.liveBroadcasts.list({
+    part:['snippet','status','monetizationDetails'],id:[id]
+  });
+  return (response.data.items||[]).find(b=>b.id===id)||null;
+}
+
+function archivedMonetizationRequest(broadcast, channelId) {
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w' || broadcast?.snippet?.channelId!==channelId ||
+    !/^[A-Za-z0-9_-]{11}$/.test(String(broadcast?.id||'')) || !broadcast.etag ||
+    broadcast.status?.privacyStatus!=='public'||broadcast.status?.lifeCycleStatus!=='complete'||
+    broadcast.monetizationDetails?.eligibleForAdsMonetization!==true||
+    broadcast.monetizationDetails?.adsMonetizationStatus!=='off')throw Error('Archived broadcast is not verified eligible and off');
+  const prior=broadcast.monetizationDetails.cuepointSchedule;
+  if(prior?.pauseAdsUntil)throw Error('Archived broadcast has a pause schedule requiring review');
+  if(prior&&typeof prior.enabled!=='boolean')throw Error('Unknown existing cuepoint schedule');
+  const cuepointSchedule={enabled:prior?.enabled===true};
+  if(cuepointSchedule.enabled){
+    if(prior.ytOptimizedCuepointConfig!=null)cuepointSchedule.ytOptimizedCuepointConfig=prior.ytOptimizedCuepointConfig;
+    if(prior.creatorCuepointConfig!=null)cuepointSchedule.creatorCuepointConfig=prior.creatorCuepointConfig;
+  }
+  return {id:broadcast.id,monetizationDetails:{adsMonetizationStatus:'on',cuepointSchedule}};
+}
+async function enableArchivedBroadcastAds(broadcast,channelId) {
+  const requestBody=archivedMonetizationRequest(broadcast,channelId);
+  const youtube=await service();
+  // Only monetizationDetails is writable here. Never resend completed event
+  // scheduling, privacy or stream configuration.
+  await youtube.liveBroadcasts.update({part:['monetizationDetails'],requestBody},
+    {headers:{'If-Match':broadcast.etag}});
+  // A successful HTTP write is not sufficient evidence; caller rereads by ID.
+}
+
 const RECENT_GAME_VIDEO_WINDOW_DAYS = 7;
 const RECENT_GAME_VIDEO_SEARCH_ORDERS = Object.freeze(['date', 'viewCount']);
 const RECENT_GAME_VIDEO_RESULTS_PER_ORDER = 25;
@@ -601,7 +647,7 @@ async function enablePublicBroadcastAds(broadcast) {
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, ownedVideosPage, ownedVideosCursorPage,
-  listOwnedBroadcasts, enablePublicBroadcastAds, recentGameVideos,
+  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
   listPlaylistVideoIds: playlistClient.listPlaylistVideoIds,
