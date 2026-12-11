@@ -284,9 +284,12 @@ async function listClipsForVod(vod, { maxPages = 10 } = {}) {
   const archive = requireArchivedTwitchVod(vod, vod && vod.id, user.id);
   const now = Date.now();
   const createdAt = Date.parse(archive.created_at || '');
-  const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
-  const startedAt = Math.max(Number.isFinite(createdAt) ? createdAt - 24 * 60 * 60 * 1000 : weekAgo, weekAgo);
-  if (startedAt >= now) return [];
+  const week = 7 * 24 * 60 * 60 * 1000;
+  // Search the archived broadcast's own historical window, not only recent clips.
+  // Keep the window bounded and fail closed on invalid timestamps.
+  if (!Number.isFinite(createdAt) || createdAt >= now) return [];
+  const startedAt = createdAt;
+  const endedAt = Math.min(now, startedAt + week);
   const pageLimitValue = Math.floor(Number(maxPages));
   const pageLimit = Number.isFinite(pageLimitValue) && pageLimitValue > 0
     ? Math.min(10, pageLimitValue) : 10;
@@ -298,7 +301,7 @@ async function listClipsForVod(vod, { maxPages = 10 } = {}) {
       query: {
         broadcaster_id: user.id,
         started_at: new Date(startedAt).toISOString(),
-        ended_at: new Date(now).toISOString(),
+        ended_at: new Date(endedAt).toISOString(),
         first: 100,
         after
       }
