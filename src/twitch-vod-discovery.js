@@ -27,7 +27,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
   }
   async function status(){
     const state=await store.getTwitchVodDiscoveryState();
-    return state?{...state,running,stale:state.status!=='scanned'||now()-state.sampleAt>2*hour,automaticWrites:false,writeRoute:'video_producer_required',...(failure?{status:failure,statusDetail:'last scan failed',stale:true}:{}),...(failure==='owner_mismatch'||state.status==='owner_mismatch'?{items:[],discovered:null,draftsReady:null,evidenceNeeded:null,measuredVelocity:null}: {})}:
+    return state?{...state,running,stale:state.status!=='scanned'||now()-state.sampleAt>2*hour,automaticWrites:false,writeRoute:'video_producer_required',...(failure?{status:failure,statusDetail:'last scan failed',stale:true}:{}),...(failure||state.status!=='scanned'?{items:[],discovered:null,draftsReady:null,evidenceNeeded:null,measuredVelocity:null}: {})}:
       {status:'not_scanned',running,automaticWrites:false,writeRoute:'video_producer_required',items:[]};
   }
   async function run(){
