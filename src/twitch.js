@@ -130,7 +130,7 @@ async function accessToken() {
   return current.access_token;
 }
 
-async function helix(pathname, { method = 'GET', query } = {}) {
+async function helix(pathname, { method = 'GET', query, body } = {}) {
   const url = new URL(`${HELIX_BASE}${pathname}`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
@@ -142,8 +142,10 @@ async function helix(pathname, { method = 'GET', query } = {}) {
     method,
     headers: {
       authorization: `Bearer ${await accessToken()}`,
-      'client-id': process.env.TWITCH_CLIENT_ID
+      'client-id': process.env.TWITCH_CLIENT_ID,
+      ...(body===undefined?{}:{'content-type':'application/json'})
     },
+    ...(body===undefined?{}:{body:JSON.stringify(body)}),
     signal: AbortSignal.timeout(30000)
   });
   const payload = await response.json().catch(() => ({}));
@@ -363,6 +365,24 @@ async function probeMetadataCapabilities(expectedOwnerId) {
   }
 }
 
+async function ownedStreamMetadata(ownerId) {
+  const validation=await validateToken(await accessToken());
+  if(!/^\d+$/.test(String(ownerId||''))||String(validation.user_id)!==String(ownerId)||!validation.scopes?.includes(BROADCAST_SCOPE))throw Object.assign(Error('Twitch metadata permission or owner mismatch'),{status:403});
+  const [channels,streams]=await Promise.all([helix('/channels',{query:{broadcaster_id:ownerId}}),helix('/streams',{query:{user_id:ownerId,first:1}})]);
+  const channel=channels.data?.find(v=>String(v.broadcaster_id)===String(ownerId));
+  if(!channel)throw Error('Owned channel metadata unavailable');
+  const stream=streams.data?.find(v=>String(v.user_id)===String(ownerId)&&v.type==='live');
+  return {channel,stream:stream||null};
+}
+async function updateOwnedStreamMetadata(ownerId,patch) {
+  const validation=await validateToken(await accessToken());
+  if(!/^\d+$/.test(String(ownerId||''))||String(validation.user_id)!==String(ownerId)||!validation.scopes?.includes(BROADCAST_SCOPE))throw Object.assign(Error('Twitch metadata permission or owner mismatch'),{status:403});
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['title','tags'].includes(k)))throw Error('Unsupported metadata patch');
+  if('title' in patch&&(typeof patch.title!=='string'||!patch.title.trim()||Array.from(patch.title).length>140))throw Error('Invalid title');
+  if('tags' in patch&&(!Array.isArray(patch.tags)||!patch.tags.length||patch.tags.length>10||patch.tags.some(t=>typeof t!=='string'||!/^\p{L}[\p{L}\p{N}]{0,24}$/u.test(t))))throw Error('Invalid tags');
+  await helix('/channels',{method:'PATCH',query:{broadcaster_id:ownerId},body:patch});
+}
+
 async function createClipFromVod({ vodId, vodOffset, duration, title }) {
   const user = await currentUser();
   const payload = await helix('/videos/clips', {
@@ -441,6 +461,8 @@ module.exports = {
   isConnected,
   connectionStatus,
   probeMetadataCapabilities,
+  ownedStreamMetadata,
+  updateOwnedStreamMetadata,
   authorizationUrl,
   exchangeCode,
   createClipFromVod,
