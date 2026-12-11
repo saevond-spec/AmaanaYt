@@ -23,6 +23,28 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     if(row.snippet?.liveBroadcastContent==='none')return 'nonbroadcast';
     return null;
   }
+  // Compare GTA-labelled public content with the same evidence TTL as the
+  // channel-wide report; title matching is not a claim about actual footage.
+  function gtaAudit(s,t){
+    const out={titleMatches:0,public:0,nonpublic:0,visibilityUnknown:0,verifiedOn:0,verifiedOff:0,restricted:0,unverified:0,archived:0,nonbroadcast:0,unknownType:0,newlyActivated:0};
+    for(const v of Object.values(s.videos)){
+      if(typeof v.title!=='string'||!/(?:\bgta\s*[-:]?\s*(?:6|vi)\b|\bgrand\s+theft\s+auto\s*(?:6|vi)\b)/i.test(v.title))continue;
+      out.titleMatches++;
+      if(['private','unlisted'].includes(v.privacy)){out.nonpublic++;continue;}
+      if(v.privacy!=='public'){out.visibilityUnknown++;continue;}
+      out.public++;
+      if(v.archived||['broadcast','completed_broadcast'].includes(v.contentKind))out.archived++;
+      else if(v.contentKind==='nonbroadcast')out.nonbroadcast++;
+      else out.unknownType++;
+      const fresh=Number.isFinite(v.checkedAt)&&v.checkedAt<=t&&t-v.checkedAt<=day;
+      if(fresh&&v.monetization==='on')out.verifiedOn++;
+      else if(fresh&&v.monetization==='off')out.verifiedOff++;
+      else if(fresh&&v.monetization==='ineligible')out.restricted++;
+      else out.unverified++;
+      if(fresh&&v.monetization==='on'&&Number.isFinite(v.enabledAt)&&v.enabledAt<=t&&t-v.enabledAt<=day)out.newlyActivated++;
+    }
+    return out;
+  }
   function summarize(s){
     const t=now(),c={totalDiscovered:0,publicVideos:0,monetized:0,restricted:0,eligibleOff:0,unverified:0,nonpublic:0,visibilityUnknown:0,newlyMonetized:0};
     const unresolved={broadcast:0,nonbroadcast:0,unknown:0,unmatchedBroadcast:0};
@@ -48,7 +70,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
     const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null,scanError:a.scanError||null,scanRetryAt:a.scanRetryAt||null}:null;
-    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,regularCapabilityProbe:s.regularCapabilityProbe||null,archiveScan:archive};
+    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,gtaTitleAudit:gtaAudit(s,t),regularCapabilityProbe:s.regularCapabilityProbe||null,archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
   function studioQueue(s,{offset=0,limit=25}={}){
@@ -247,7 +269,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
         if(!valid(b.id)||b.snippet?.channelId!==target||b.status?.privacyStatus!=='public')continue;
         const m=b.monetizationDetails||{},v=s.videos[b.id]||{};
         const monetization=enabled.has(b.id)||m.adsMonetizationStatus==='on'?'on':m.eligibleForAdsMonetization===false?'ineligible':m.eligibleForAdsMonetization===true&&m.adsMonetizationStatus==='off'?'off':null;
-        s.videos[b.id]={...v,privacy:'public',broadcastSeenAt:t,monetization,checkedAt:t,...(enabled.has(b.id)?{enabledAt:t}:{})};
+        s.videos[b.id]={...v,privacy:'public',broadcastSeenAt:t,monetization,checkedAt:t,...(typeof b.snippet.title==='string'?{title:b.snippet.title.slice(0,100)}:{}),...(enabled.has(b.id)?{enabledAt:t}:{})};
       }
       if(forceRequested){begin(s,'full');s.nextAt=0;forceRequested=false;}
       if(s.mode==='idle'&&t>=s.nextAt)begin(s,!s.lastComplete||t-Date.parse(s.lastComplete)>=7*day?'full':'head');
