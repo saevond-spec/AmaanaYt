@@ -957,18 +957,23 @@ test('a new fallback gets one probe during cooldown, then respects the pause', a
   }
 });
 
-test('analysis backfill queues a bounded batch of public videos in one run', async () => {
+test('independent analysis backfill preserves existing packages and stages only successful evidence', async () => {
   const candidates = Array.from({ length: 8 }, (_value, index) => ({
-    videoId: 'public-' + index, context: { takeaways: '' }
+    videoId: 'public-' + index, source: { ...source, channelId: 'channel-1', privacyStatus: 'public' },
+    context: { takeaways: '' }, generatedAt: '2026-10-01T00:00:00Z'
   }));
-  const queued = [];
+  const staged = [], saved = [];
   let requestedLimit = 0;
   const store = {
     getSeoSyncState: async () => ({ channelId: 'channel-1', recentAt: new Date().toISOString(),
       completed: true, viewPriorityScanVersion: 1, enabled: true }),
     seoCounts: async () => ({ attemptedToday: 0 }),
-    listSeoNeedsAnalysis: async (limit) => { requestedLimit = limit; return candidates.slice(0, limit); },
-    updateSeoContext: async (id) => { queued.push(id); return true; },
+    listSeoNeedsAnalysis: async (limit) => { requestedLimit = limit; return candidates; },
+    getVideoAnalysis: async () => null,
+    saveVideoAnalysis: async (id) => { saved.push(id); },
+    markVideoAnalysisFailure: async () => {},
+    stageSeoEvidenceRefresh: async (candidate) => { staged.push(candidate.videoId); return true; },
+    updateSeoContext: async () => assert.fail('Existing package must not be erased'),
     claimSeoVideo: async () => null
   };
   const youtube = { isConnected: async () => true,
@@ -976,11 +981,15 @@ test('analysis backfill queues a bounded batch of public videos in one run', asy
   const worker = createSeoWorker({ store, youtube, env: {
     SEO_AI_API_KEY: 'test-key', SEO_AI_MODEL: 'batch-analysis',
     ENABLE_VIDEO_ANALYSIS: 'true', VIDEO_ANALYSIS_API_KEY: 'test-video-key',
-    SEO_ANALYSIS_BATCH_SIZE: '5'
-  }, logger: { info() {}, error() {} } });
+    SEO_ANALYSIS_BATCH_SIZE: '5', SEO_AI_MIN_INTERVAL_MS: '0'
+  }, analyze: async (url) => {
+    if (url.endsWith('public-1')) throw Object.assign(new Error('Video unavailable'), { status: 404 });
+    return { model: 'test-model', summary: 'Verified footage' };
+  }, logger: { info() {}, warn() {}, error() {} } });
   await worker.run();
-  assert.equal(requestedLimit, 5);
-  assert.deepEqual(queued, ['public-0', 'public-1', 'public-2', 'public-3', 'public-4']);
+  assert.equal(requestedLimit, 2);
+  assert.deepEqual(saved, ['public-0']);
+  assert.deepEqual(staged, ['public-0']);
 });
 
 test('five-year queue simulation drains the active backlog and requeues only legacy tag failures once', async () => {
