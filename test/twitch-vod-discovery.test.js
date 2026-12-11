@@ -37,3 +37,16 @@ test('Twitch throttling persists backoff, hides stale results and recovers after
  w=createTwitchVodDiscovery({store,twitch,now:()=>t,logger:{}});await w.run();assert.equal(calls,1);
  t+=3600000;fail=false;await w.run();assert.equal(state.status,'scanned');assert.equal(state.discovered,0);
 });
+
+test('VOD state read failure cannot erase prior inventory',async()=>{
+ let saves=0,reads=0;
+ const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>{throw Error('database read failed');},saveTwitchVodDiscoveryState:async()=>{saves++;}},twitch:{isConnected:async()=>{reads++;return true;}},logger:{}});
+ await assert.rejects(()=>w.run(),/database read failed/);
+ assert.equal(saves,0);assert.equal(reads,0);
+});
+test('ambiguous VOD snapshot commit is not overwritten by stale prior state',async()=>{
+ let saves=0,state={ownerId:'7',nextAt:0,items:[]};
+ const w=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async next=>{saves++;state=next;throw Error('ambiguous commit');}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos:[]})},logger:{}});
+ await assert.rejects(()=>w.run(),/ambiguous commit/);
+ assert.equal(saves,1);assert.equal(state.status,'scanned');
+});
