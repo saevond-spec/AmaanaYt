@@ -43,6 +43,7 @@ const { createPlaylistAutoAssigner } = require('./playlist-auto');
 const { analyzeGameplayFrames } = require('./video-analysis');
 const { gameplayEventLabel } = require('./gameplay-vision');
 const { planScreenCaptureShort, MAX_CAPTURE_SEGMENTS } = require('./live-screen-capture');
+const { createNativeClips } = require('./native-clips-shadow');
 
 for (const name of ['BASE_URL', 'DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET', 'TOKEN_ENCRYPTION_KEY', 'AGENT_KEY', 'ADMIN_KEY']) {
   if (!process.env[name]) throw new Error(`Missing required environment variable: ${name}`);
@@ -53,6 +54,7 @@ const adminLoginProtection = createAdminLoginProtection();
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || './uploads');
 const publicDir = path.resolve(__dirname, '../public');
 fs.mkdirSync(uploadDir, { recursive: true });
+const nativeClips = createNativeClips({ root: uploadDir, video, binary: require('ffmpeg-static'), verifyExisting: isVerifiedGameplayResult });
 
 const upload = multer({
   dest: uploadDir,
@@ -447,6 +449,8 @@ async function processTwitchClipDraft(id) {
         });
       }
     }
+    // Isolated shadow output is discarded; the existing upload path is unchanged.
+    await nativeClips.shadow({ draft, input: sourcePath }).catch(() => console.warn('Native Clips shadow unavailable'));
     await store.updateDraft(id, { status: 'formatting_vertical_short' });
     await video.convertLandscapeToShort(sourcePath, shortPath);
     if (typeof video.validateShort !== 'function') {
@@ -736,6 +740,8 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
     next(error);
   }
 });
+
+app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.status()));
 
 app.get('/api/live-gameplay/status', admin, (_req, res) => {
   const vision = video.gameplayVisionStatus();
@@ -1706,6 +1712,7 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
+      void nativeClips.probe().catch(() => console.warn('Native Clips readiness unavailable'));
       scheduleShortViewCheck();
       seo.schedule();
       channelTagWorker.schedule();
