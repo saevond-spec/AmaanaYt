@@ -3,6 +3,7 @@ const { normalizeSource, normalizeContext, generatePackage, createModelCircuitBr
 const { analyzeVideo } = require('./video-analysis');
 const { providerPermissionPause, quotaCooldown } = require('./seo-reliability');
 const { LOCAL_PREFLIGHT_VERSION, localMetadataPreflight } = require('./seo-local-preflight');
+const { localMetadataDraft } = require('./seo-local-draft');
 const { createSeoPublisher } = require('./seo-publish');
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { runYoutubeSearchAutopilot, isYoutubeAnalyticsApiDisabledError } = require('./youtube-search-autopilot');
@@ -481,15 +482,19 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           typeof store.saveLocalSeoPreflight === 'function') {
         try {
           const localCandidates = await store.listLocalSeoPreflightCandidates(channel.id, LOCAL_PREFLIGHT_VERSION, 100);
-          const localStats = { inspected: 0, saved: 0, substantialText: 0, ownerEvidence: 0, needsEvidence: 0 };
+          const localStats = { inspected: 0, saved: 0, substantialText: 0, ownerEvidence: 0, needsEvidence: 0, draftsReady: 0, draftsNoChange: 0, draftsHeld: 0 };
           for (const candidate of localCandidates.slice(0, 100)) {
             if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
             const result = localMetadataPreflight(candidate.source, candidate.context);
+            result.localDraft = localMetadataDraft(candidate.source, candidate.context);
             localStats.inspected++;
             if (!await store.saveLocalSeoPreflight(candidate, result, channel.id)) continue;
             localStats.saved++;
             if (result.lane === 'substantial_text') localStats.substantialText++; else localStats.needsEvidence++;
             if (result.skipFootage) localStats.ownerEvidence++;
+            if (result.localDraft.state === 'draft_ready') localStats.draftsReady++;
+            else if (result.localDraft.state === 'no_change') localStats.draftsNoChange++;
+            else localStats.draftsHeld++;
           }
           if (localStats.inspected) logger.info?.('Local SEO preflight: ' + JSON.stringify(localStats));
         } catch (error) {
