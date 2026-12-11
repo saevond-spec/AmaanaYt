@@ -1059,6 +1059,17 @@ async function listSeoChannelCandidates(limit = 100) {
   return result.rows;
 }
 
+// Separate GTA 6 coverage from generic playlist_result, including previously matched videos.
+async function listPublicGta6Candidates(channelId) {
+  await init();
+  const pattern = '(^|[^[:alnum:]_])(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)[[:space:]_.-]*(6|vi)([^[:alnum:]_]|$)';
+  const result = await pool.query(`SELECT video_id FROM amaana_seo_packages
+    WHERE source->>'channelId' = $1 AND source->>'privacyStatus' = 'public'
+      AND COALESCE(source->>'title','') ~* $2
+    ORDER BY source->>'publishedAt' DESC NULLS LAST, video_id LIMIT 5001`, [channelId, pattern]);
+  return result.rows.map(row => row.video_id);
+}
+
 async function listSeoNeedsPlaylist(limit = 20, privacyGroup = 'all') {
   await init();
   const requestedLimit = Number(limit);
@@ -1400,6 +1411,7 @@ module.exports = {
   saveGoogleSearchSnapshots,
   listSeoChannelCandidates,
   listSeoNeedsPlaylist,
+  listPublicGta6Candidates,
   markSeoPlaylistResult,
   resetSeoPlaylistResults,
   requeueSeoPlaylistResults,
