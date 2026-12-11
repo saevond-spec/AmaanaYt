@@ -95,3 +95,21 @@ test('archive discovery batches three pages, checkpoints cursor and avoids repea
  t+=300000;await make().step(channel);assert.equal(calls.length,5);
  t+=12*60*60000;await make().step(channel);assert.equal(calls.length,8);assert.equal(state.archiveScan.cursor,'p4');
 });
+
+test('direct unknown broadcast lookup enables a verified eligible archive before chronological scan reaches it',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',channel={id:target,uploads:'UU-test'},id='aaaaaaaaaaa',missing='bbbbbbbbbbb',foreign='ccccccccccc';
+ let state=null,t=1800000000000,writes=0,reads=0,calls=0,enabled=false;
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const row={id,etag:'v',snippet:{channelId:target},status:{privacyStatus:'public',lifeCycleStatus:'complete'},monetizationDetails:{eligibleForAdsMonetization:true,adsMonetizationStatus:'off'}};
+ const store={getMonetizationInventory:async()=>state&&clone(state),saveMonetizationInventory:async s=>{state=clone(s);}};
+ const youtube={uploadsPage:async()=>({ids:[id,missing,foreign]}),videoMetadata:async ids=>ids.map(id=>({id,snippet:{channelId:target},status:{privacyStatus:'public'}})),
+ completedBroadcastPage:async()=>({items:[]}),getBroadcastMonetizationBatch:async ids=>{calls++;assert.deepEqual(ids,[id,missing,foreign]);return [row,{...row,id:foreign,snippet:{channelId:'other'}},{...row,id:'zzzzzzzzzzz'}];},
+ getBroadcastMonetization:async()=>{reads++;return {...row,monetizationDetails:{...row.monetizationDetails,adsMonetizationStatus:enabled?'on':'off'}};},
+ enableArchivedBroadcastAds:async b=>{assert.equal(b.id,id);writes++;enabled=true;}};
+ const w=createChannelMonetizationInventory({store,youtube,callApi:f=>f(),now:()=>t});
+ await w.step(channel);const s=await w.status();
+ assert.equal(s.archiveScan.directProbed,3);assert.equal(s.archiveScan.directMatches,1);
+ assert.equal(s.archiveScan.verifiedEnabled,1);assert.equal(s.newlyMonetized,1);assert.equal(s.unverified,2);
+ assert.equal(writes,1);assert.equal(reads,2);assert.equal(state.videos.zzzzzzzzzzz,undefined);
+ t+=300000;await w.step(channel);assert.equal(calls,1);assert.equal(writes,1);
+});
