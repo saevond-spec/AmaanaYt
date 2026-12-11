@@ -28,7 +28,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
-    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0}:null;
+    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null}:null;
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
@@ -97,7 +97,8 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           (!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day||!['on','off','ineligible'].includes(v.monetization))&&
           (!Number.isFinite(v.directProbeAt)||v.directProbeAt>t||t-v.directProbeAt>=day))
           .sort(([,a],[,b])=>(a.directProbeAt||0)-(b.directProbeAt||0)).slice(0,50).map(([id])=>id);
-        if(ids.length){
+        if(ids.length&&t>=(a.directRetryAt||0)){
+          try{
           const rows=await callApi(()=>youtube.getBroadcastMonetizationBatch(ids));
           const requested=new Set(ids),seen=new Set();
           for(const b of rows||[]){
@@ -107,7 +108,15 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           for(const id of ids)s.videos[id].directProbeAt=t;
           a.directProbed=(a.directProbed||0)+ids.length;
           a.directMatches=(a.directMatches||0)+seen.size;
+          a.directRetryAt=0;a.directError=null;
           await store.saveMonetizationInventory(s);
+          }catch(error){
+            if(error.youtubeDataApiQuotaBlock||Number(error.response?.status||error.status)===401)throw error;
+            a.directRetryAt=t+60*minute;a.directError=String(error.response?.data?.error?.errors?.[0]?.reason||error.code||'direct_lookup_failed').slice(0,80);
+            // An unsupported or transient direct lookup must not prevent an
+            // already-discovered eligible archive from being processed.
+            await store.saveMonetizationInventory(s);
+          }
         }
       }
       // At most one archive mutation each worker cycle. Retry held videos no
