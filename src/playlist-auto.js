@@ -1,8 +1,9 @@
 'use strict';
 
 const { chooseAutoPlaylist } = require('./youtube-playlists');
+const { createGta6PlaylistWorker } = require('./gta6-playlist');
 const { isYouTubeAuthorizationError } = require('./channel-tags');
-const { youtubeQuotaDate, callYouTubeDataApi, getYouTubeDataApiQuotaBlock, isYouTubeQuotaError } = require('./youtube-quota');
+const { youtubeQuotaDate, nextYoutubeQuotaReset, callYouTubeDataApi, getYouTubeDataApiQuotaBlock, isYouTubeQuotaError } = require('./youtube-quota');
 
 function setting(value, fallback, cap) {
   const number = Number(value);
@@ -39,6 +40,12 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   let playlistsCache = null;
   let playlistsCacheAt = 0;
   let authorizationBlocked = false;
+  const gta6 = typeof store.listPublicGta6Candidates === 'function' &&
+    ['ownedChannel','listOwnedPlaylists','listPlaylistVideoIds','videoMetadata','createPlaylist','addVideoToPlaylist'].every(name => typeof youtube[name] === 'function')
+    ? createGta6PlaylistWorker({ store, youtube, dailyLimit, now, quotaDate: youtubeQuotaDate,
+        nextQuotaReset: nextYoutubeQuotaReset,
+        callApi: operation => callYouTubeDataApi(store, operation, now()),
+        invalidatePlaylists: () => { playlistsCache = null; playlistsCacheAt = 0; } }) : null;
 
   async function getOwnedPlaylists() {
     if (playlistsCache && now() - playlistsCacheAt < 5 * 60 * 1000) return playlistsCache;
@@ -199,6 +206,25 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     if (!enabled || typeof store.listSeoNeedsPlaylist !== 'function' ||
         typeof store.markSeoPlaylistResult !== 'function') return { attempted: 0, assigned: 0 };
     if (authorizationBlocked) return { attempted: 0, assigned: 0, blocked: 'authorization_required' };
+
+    // Give explicitly identified GTA 6 uploads first access to the shared public quota.
+    if (gta6) {
+      try {
+        const report = await gta6.run();
+        if (!report.skipped) logger.info?.('GTA 6 playlist reconciliation: ' + JSON.stringify(report));
+      } catch (error) {
+        const state = playlistErrorState(error);
+        if (state === 'authorization_required') {
+          authorizationBlocked = true;
+          playlistsCache = null;
+          playlistsCacheAt = 0;
+        }
+        logger.warn?.('GTA 6 playlist reconciliation deferred: ' + state);
+        if (authorizationBlocked || error.youtubeDataApiQuotaBlock) return {
+          attempted: 0, assigned: 0, blocked: authorizationBlocked ? 'authorization_required' : 'quota'
+        };
+      }
+    }
 
     // Separate the public and non-public queues so a long run of public videos cannot
     // monopolize every batch. Hidden videos are still routed only to private playlists.

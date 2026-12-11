@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizeJapaneseVideoLocalization } = require('./japanese-translation');
+const { isGta6Title } = require('./gta6-playlist');
 
 function inputError(message) {
   const error = new Error(message);
@@ -75,11 +76,15 @@ function chooseAutoPlaylist(video = {}, playlists = []) {
   }
 
   const fields = metadataFields(video);
+  const explicitGta6 = isGta6Title(fields.strong[0]);
   const strongWords = new Set(fields.strong.flatMap(words));
   const allWords = new Set([...strongWords, ...fields.supporting.flatMap(words)]);
   const candidates = [];
   for (const playlist of playlists) {
     if (!playlist?.id || !canAddVideoToPlaylist(videoPrivacy, playlist.privacyStatus)) continue;
+    // A GTA 6 playlist must not receive videos solely because their tags contain GTA.
+    if (isGta6Title(playlist.title) && !explicitGta6) continue;
+    if (explicitGta6 && /\b(?:gta|grand[\s._-]+theft[\s._-]+auto)[\s._-]*(?:5|v|4|iv|3|iii|online)\b/i.test(playlist.title)) continue;
     const titleIdentity = meaningfulWords(playlist.title);
     const descriptionIdentity = meaningfulWords(playlist.description);
     const identity = titleIdentity.length ? titleIdentity : descriptionIdentity;
