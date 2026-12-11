@@ -126,3 +126,28 @@ test('optional direct lookup failure does not block discovered eligible archive'
  }});
  await w.step({id:target,uploads:'UU-test'});const s=await w.status();assert.equal(s.archiveScan.verifiedEnabled,1);assert.equal(s.archiveScan.directError,'direct_lookup_failed');assert.equal(s.unverified,1);
 });
+
+test('known eligible archive activation survives local discovery failures, but respects global pauses',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',id='aaaaaaaaaaa',t=1800000000000;
+ const row={id,etag:'v',snippet:{channelId:target},status:{privacyStatus:'public',lifeCycleStatus:'complete'},monetizationDetails:{eligibleForAdsMonetization:true,adsMonetizationStatus:'off'}};
+ for(const mode of ['archive_failure','upload_failure','both_failure','archive_auth','upload_auth','archive_quota','upload_quota','direct_auth']){
+  let state={version:1,channelId:target,mode:'full',cursor:null,cycle:1,tokens:[],videos:{[id]:{privacy:'public',archived:true,monetization:'off',checkedAt:t-1000},bbbbbbbbbbb:{privacy:'public'}},nextAt:0,failures:0},writes=0;
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const fail=stage=>{
+   if(mode===stage+'_auth')throw Object.assign(Error('invalid_grant'),{status:401});
+   if(mode===stage+'_quota')throw Object.assign(Error('quota'),{youtubeDataApiQuotaBlock:{blockedUntil:t+3600000}});
+   if(mode===stage+'_failure'||mode==='both_failure')throw Object.assign(Error('temporary'),{status:503});
+  };
+  const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>clone(state),saveMonetizationInventory:async s=>{state=clone(s);}},now:()=>t,callApi:f=>f(),youtube:{
+   uploadsPage:async()=>{fail('upload');return {ids:[id,'bbbbbbbbbbb']};},videoMetadata:async()=>[row,{id:'bbbbbbbbbbb',snippet:{channelId:target},status:{privacyStatus:'public'}}],
+   completedBroadcastPage:async()=>{fail('archive');return {items:[row]};},getBroadcastMonetizationBatch:async()=>{if(mode==='direct_auth')fail('direct');return [];},
+   getBroadcastMonetization:async()=>({...row,monetizationDetails:{...row.monetizationDetails,adsMonetizationStatus:writes?'on':'off'}}),enableArchivedBroadcastAds:async()=>{writes++;}
+  }});
+  const blocked=mode.endsWith('_auth')||mode.endsWith('_quota');
+  if(blocked)await assert.rejects(()=>w.step({id:target,uploads:'UU-test'}),/invalid_grant|quota/);
+  else await w.step({id:target,uploads:'UU-test'});
+  assert.equal(writes,blocked?0:1,mode);
+  assert.equal((await w.status()).newlyMonetized,blocked?0:1,mode);
+  if(mode==='archive_failure'||mode==='both_failure')assert.equal(state.archiveScan.scanError,'archive_page_failed');
+ }
+});

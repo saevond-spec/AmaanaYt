@@ -1,9 +1,13 @@
 'use strict';
 
+const { isYouTubeAuthorizationError } = require('./channel-tags');
+
 function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,archivePagesPerCycle=3}) {
   const archiveBatch=Number.isSafeInteger(archivePagesPerCycle)?Math.max(1,Math.min(3,archivePagesPerCycle)):1;
   const target='UC8C-RJ78JgAYHcNzptz2r7w', minute=60_000,day=1440*minute;
   const valid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{11}$/.test(id);
+  const globalStop=error=>Boolean(error?.youtubeDataApiQuotaBlock)||isYouTubeAuthorizationError(error);
+  const archiveSupported=()=>typeof youtube.completedBroadcastPage==='function'&&typeof youtube.getBroadcastMonetization==='function'&&typeof youtube.enableArchivedBroadcastAds==='function';
   const initial=()=>({version:1,channelId:target,mode:'full',cursor:null,cycle:1,tokens:[],videos:{},lastComplete:null,lastPageAt:null,lastSuccess:null,nextAt:0,failures:0,error:null});
   let forceRequested=false,running=false;
   async function load(){
@@ -24,11 +28,11 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       else if(v.monetization==='ineligible')c.restricted++;
       else if(v.monetization==='off')c.eligibleOff++;
       else c.unverified++;
-      if(Number.isFinite(v.enabledAt)&&t-v.enabledAt<=day)c.newlyMonetized++;
+      if(Number.isFinite(v.enabledAt)&&v.enabledAt<=t&&t-v.enabledAt<=day)c.newlyMonetized++;
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
-    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null}:null;
+    const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null,scanError:a.scanError||null,scanRetryAt:a.scanRetryAt||null}:null;
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
@@ -64,8 +68,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       checkedAt:privacy==='public'?t:null,...(typeof b.snippet.title==='string'?{title:b.snippet.title.slice(0,100)}:{})};
   }
   async function archiveStep(s,t){
-    if(typeof youtube.completedBroadcastPage!=='function'||typeof youtube.getBroadcastMonetization!=='function'||
-      typeof youtube.enableArchivedBroadcastAds!=='function')return;
+    if(!archiveSupported())return;
     const a=s.archiveScan ||= {cursor:null,nextAt:0,pages:0,checked:0,attempts:0,verifiedEnabled:0,errors:0};
     if(t<a.nextAt)return;
     // Persist the cadence before calls, including across process restarts.
@@ -75,11 +78,23 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       // First pass: up to three read-only pages per cycle. Later full passes
       // refresh at half the evidence TTL, without repeatedly reading page one.
       const scanDue=a.cursor||!a.lastComplete||t-Date.parse(a.lastComplete)>=12*60*minute;
-      if(scanDue){
+      if(scanDue&&t>=(a.scanRetryAt||0)){
         for(let i=0;i<archiveBatch;i++){
-          const page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
-          const next=page.nextPageToken||null;
-          if(next&&(typeof next!=='string'||next===a.cursor||(a.tokens||[]).includes(next)))throw Error('Repeated archive cursor');
+          let page,next;
+          try{
+            page=await callApi(()=>youtube.completedBroadcastPage(a.cursor));
+            next=page.nextPageToken||null;
+            if(next&&(typeof next!=='string'||next===a.cursor||(a.tokens||[]).includes(next)))throw Error('Repeated archive cursor');
+          }catch(error){
+            if(globalStop(error))throw error;
+            a.errors++;a.scanFailures=Math.min(5,(a.scanFailures||0)+1);
+            a.scanRetryAt=t+Math.min(60,5*2**(a.scanFailures-1))*minute;
+            a.scanError=String(error.response?.data?.error?.errors?.[0]?.reason||error.code||'archive_page_failed').slice(0,80);
+            // Do not let a failed discovery page block an independently
+            // revalidated candidate. Persist before proceeding to activation.
+            await store.saveMonetizationInventory(s);break;
+          }
+          a.scanFailures=0;a.scanRetryAt=0;a.scanError=null;
           a.tokens=next?[...(a.tokens||[]),next]:[];
           for(const b of page.items||[])recordArchive(s,b,t);
           a.pages++;a.checked+=(page.items||[]).length;
@@ -111,7 +126,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           a.directRetryAt=0;a.directError=null;
           await store.saveMonetizationInventory(s);
           }catch(error){
-            if(error.youtubeDataApiQuotaBlock||Number(error.response?.status||error.status)===401)throw error;
+            if(globalStop(error))throw error;
             a.directRetryAt=t+60*minute;a.directError=String(error.response?.data?.error?.errors?.[0]?.reason||error.code||'direct_lookup_failed').slice(0,80);
             // An unsupported or transient direct lookup must not prevent an
             // already-discovered eligible archive from being processed.
@@ -152,7 +167,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
         a.nextAt=Math.max(a.nextAt,error.youtubeDataApiQuotaBlock.blockedUntil||0);
         await store.saveMonetizationInventory(s);throw error;
       }
-      if(Number(error.response?.status||error.status)===401){await store.saveMonetizationInventory(s);throw error;}
+      if(globalStop(error)){await store.saveMonetizationInventory(s);throw error;}
     }finally{await store.saveMonetizationInventory(s);}
   }
   function begin(s,mode){s.mode=mode;s.cursor=null;s.tokens=[];if(mode==='full')s.cycle++;}
@@ -196,7 +211,10 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
         }catch(error){
           s.failures=Math.min(12,(s.failures||0)+1);
           s.nextAt=Math.max(t+Math.min(360*minute,5*minute*2**(s.failures-1)),error?.youtubeDataApiQuotaBlock?.blockedUntil||0);
-          s.error='inventory_page_failed';await store.saveMonetizationInventory(s);throw error;
+          s.error='inventory_page_failed';await store.saveMonetizationInventory(s);
+          // Independent archive processing is safe after a local discovery
+          // failure; never bypass account authorization or quota pauses.
+          if(globalStop(error)||!archiveSupported())throw error;
         }
       }
       await store.saveMonetizationInventory(s);
