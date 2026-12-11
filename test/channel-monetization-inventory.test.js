@@ -170,3 +170,30 @@ test('authoritative video type routes archive probes first without treating unma
  assert.deepEqual(s.unverifiedContentTypes,{broadcast:1,nonbroadcast:1,unknown:1,unmatchedBroadcast:1});
  assert.equal(s.unverified,3);assert.equal(s.restricted,0);assert.equal(writes,0);
 });
+
+test('regular video compatibility probe is read-only, one-shot and never infers ad eligibility',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',id='aaaaaaaaaaa',channel={id:target,uploads:'UU-test'};
+ for(const mode of ['rejected','denied','absent','present','foreign','quota','authorization']){
+  let t=1800000000000,state=null,calls=0,writes=0;
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const store={getMonetizationInventory:async()=>state&&clone(state),saveMonetizationInventory:async s=>{state=clone(s);}};
+  const meta={id,snippet:{channelId:target,liveBroadcastContent:'none'},status:{privacyStatus:'public'}};
+  const make=()=>createChannelMonetizationInventory({store,now:()=>t,callApi:f=>f(),youtube:{
+    uploadsPage:async()=>({ids:[id]}),videoMetadata:async()=>[meta],completedBroadcastPage:async()=>({items:[]}),
+    getBroadcastMonetization:async()=>null,enableArchivedBroadcastAds:async()=>{writes++;},
+    probeRegularVideoMonetization:async received=>{
+      assert.equal(received,id);calls++;
+      if(mode==='rejected'||mode==='denied')throw {response:{status:mode==='rejected'?400:403,data:{error:{errors:[{reason:mode==='rejected'?'unknownPart':'forbidden'}]}}}};
+      if(mode==='quota')throw Object.assign(Error('quota'),{youtubeDataApiQuotaBlock:{blockedUntil:t+3600000}});
+      if(mode==='authorization')throw Object.assign(Error('invalid_grant'),{status:401});
+      return {httpStatus:200,items:[{...meta,snippet:{channelId:mode==='foreign'?'other':target},...(mode==='present'?{monetizationDetails:{access:{allowed:true}}}:{})}]};
+    }
+  }});
+  const blocked=['quota','authorization'].includes(mode);
+  if(blocked)await assert.rejects(()=>make().step(channel),/quota|invalid_grant/);else await make().step(channel);
+  const s=await make().status();
+  assert.equal(s.regularCapabilityProbe.state,({rejected:'request_rejected',denied:'access_denied',absent:'field_absent',present:'field_returned',foreign:'no_verified_record',quota:'authorization_or_quota_blocked',authorization:'authorization_or_quota_blocked'})[mode]);
+  assert.equal(s.regularCapabilityProbe.readOnly,true);assert.equal(s.unverified,1);assert.equal(s.monetized,0);assert.equal(s.restricted,0);assert.equal(writes,0);
+  t+=3600001;await make().step(channel);assert.equal(calls,1);
+ }
+});

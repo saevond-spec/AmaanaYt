@@ -48,7 +48,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
     const archive=a?{pages:a.pages,checked:a.checked,attempts:a.attempts,verifiedEnabled:a.verifiedEnabled,errors:a.errors,lastComplete:a.lastComplete||null,lastError:a.lastError||null,nextAt:a.nextAt,directProbed:a.directProbed||0,directMatches:a.directMatches||0,directError:a.directError||null,scanError:a.scanError||null,scanRetryAt:a.scanRetryAt||null}:null;
-    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,archiveScan:archive};
+    return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,regularCapabilityProbe:s.regularCapabilityProbe||null,archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
   function studioQueue(s,{offset=0,limit=25}={}){
@@ -214,6 +214,28 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       if(globalStop(error)){await store.saveMonetizationInventory(s);throw error;}
     }finally{await store.saveMonetizationInventory(s);}
   }
+  // Persist the attempt before calling the API so restarts do not repeatedly
+  // probe an undocumented legacy field. Record capability only, not ad state.
+  async function regularCapabilityStep(s,t){
+    if(typeof youtube.probeRegularVideoMonetization!=='function')return;
+    if(s.regularCapabilityProbe)return;
+    const candidate=Object.entries(s.videos).find(([id,v])=>valid(id)&&v.privacy==='public'&&!v.archived&&v.contentKind==='nonbroadcast');
+    if(!candidate)return;
+    s.regularCapabilityProbe={attemptedAt:new Date(t).toISOString(),state:'attempted',readOnly:true};
+    await store.saveMonetizationInventory(s);
+    try{
+      const response=await callApi(()=>youtube.probeRegularVideoMonetization(candidate[0]));
+      const row=(response.items||[]).find(v=>v.id===candidate[0]&&v.snippet?.channelId===target&&v.status?.privacyStatus==='public');
+      const present=!!row&&row.monetizationDetails!=null&&typeof row.monetizationDetails==='object';
+      Object.assign(s.regularCapabilityProbe,{state:row?(present?'field_returned':'field_absent'):'no_verified_record',
+        httpStatus:Number(response.httpStatus)||null,fieldPresent:present});
+    }catch(error){
+      const status=Number(error.response?.status||error.status||error.response?.data?.error?.code||0);
+      const reason=String(error.response?.data?.error?.errors?.[0]?.reason||'request_failed').replace(/[^a-zA-Z0-9_]/g,'').slice(0,80);
+      Object.assign(s.regularCapabilityProbe,{state:globalStop(error)?'authorization_or_quota_blocked':status===400?'request_rejected':status===403?'access_denied':'request_failed',httpStatus:status||null,reason});
+      if(globalStop(error))throw error;
+    }finally{await store.saveMonetizationInventory(s);}
+  }
   function begin(s,mode){s.mode=mode;s.cursor=null;s.tokens=[];if(mode==='full')s.cycle++;}
   async function step(channel,broadcasts=[],enabledIds=[]){
     if(running)return;
@@ -263,6 +285,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       }
       await store.saveMonetizationInventory(s);
       await archiveStep(s,t);
+      await regularCapabilityStep(s,t);
       return summarize(s);
     }finally{running=false;}
   }

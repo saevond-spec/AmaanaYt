@@ -374,6 +374,15 @@ async function uploadsPage(playlistId, pageToken) {
 
 // Narrow metadata projection for monetization routing. Do not infer ad status
 // from a videos.list response or infer Shorts from duration.
+// One read-only compatibility probe for the legacy SDK field. The current
+// public REST contract does not list it; never use this as a write capability.
+async function probeRegularVideoMonetization(id) {
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(id))throw Error('Invalid capability probe ID');
+  const youtube=await service();
+  const response=await youtube.videos.list({part:['snippet','status','monetizationDetails'],id:[id],
+    fields:'items(id,snippet(channelId),status(privacyStatus),monetizationDetails)'});
+  return {httpStatus:response.status,items:response.data.items||[]};
+}
 async function monetizationVideoMetadata(ids) {
   if(!Array.isArray(ids)||ids.length>50||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(id)))throw Error('Invalid monetization metadata batch');
   if(!ids.length)return [];
@@ -667,7 +676,7 @@ async function enablePublicBroadcastAds(broadcast) {
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, ownedVideosPage, ownedVideosCursorPage,
-  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
+  listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
   listPlaylistVideoIds: playlistClient.listPlaylistVideoIds,
