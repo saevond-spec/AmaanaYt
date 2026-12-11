@@ -78,3 +78,20 @@ test('archive write without positive readback is not a monetization receipt',asy
  await w.step(channel);
  const s=await w.status();assert.equal(writes,1);assert.equal(s.archiveScan.verifiedEnabled,0);assert.equal(s.newlyMonetized,0);assert.equal(s.eligibleOff,1);assert.equal(s.archiveScan.errors,1);
 });
+
+test('archive discovery batches three pages, checkpoints cursor and avoids repeated full scans',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',channel={id:target,uploads:'UU-test'};
+ let t=1800000000000,state=null,calls=[],fail=true,writes=0;
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const store={getMonetizationInventory:async()=>state&&clone(state),saveMonetizationInventory:async s=>{state=clone(s);}};
+ const youtube={uploadsPage:async()=>({ids:[]}),videoMetadata:async()=>[],
+ completedBroadcastPage:async cursor=>{calls.push(cursor);if(cursor==='p2'&&fail)throw Error('temporary page failure');return {items:[],nextPageToken:cursor===null?'p2':cursor==='p2'?'p3':cursor==='p3'?'p4':null};},
+ getBroadcastMonetization:async()=>null,enableArchivedBroadcastAds:async()=>{writes++;}};
+ const make=()=>createChannelMonetizationInventory({store,youtube,callApi:f=>f(),now:()=>t});
+ await make().step(channel);assert.equal(state.archiveScan.cursor,'p2');assert.equal(state.archiveScan.pages,1);
+ fail=false;t+=300000;await make().step(channel);
+ assert.deepEqual(calls,[null,'p2','p2','p3','p4']);assert.equal(state.archiveScan.pages,4);assert.equal(state.archiveScan.cursor,null);
+ assert.ok(state.archiveScan.lastComplete);assert.equal(writes,0);
+ t+=300000;await make().step(channel);assert.equal(calls.length,5);
+ t+=12*60*60000;await make().step(channel);assert.equal(calls.length,8);assert.equal(state.archiveScan.cursor,'p4');
+});
