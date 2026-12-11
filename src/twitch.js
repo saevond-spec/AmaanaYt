@@ -340,6 +340,29 @@ async function connectionStatus() {
   }
 }
 
+// Read-only capability evidence, never log credentials, user IDs or metadata.
+async function probeMetadataCapabilities(expectedOwnerId) {
+  const result={tokenValidated:false,ownerVerified:false,clipManagement:false,broadcastManagement:false,channelMetadataReadable:false,vodMetadataWriteSupported:false};
+  try {
+    if(!expectedOwnerId || !/^\d+$/.test(String(expectedOwnerId)))return {...result,state:'owner_unverified'};
+    if(!await isConnected())return {...result,state:'disconnected'};
+    const validation=await validateToken(await accessToken());
+    result.tokenValidated=true;
+    if(String(validation.user_id||'')!==String(expectedOwnerId))return {...result,state:'owner_mismatch'};
+    result.ownerVerified=true;
+    const scopes=Array.isArray(validation.scopes)?validation.scopes:[];
+    result.clipManagement=scopes.includes('channel:manage:clips');
+    result.broadcastManagement=scopes.includes(BROADCAST_SCOPE);
+    const payload=await helix('/channels',{query:{broadcaster_id:String(expectedOwnerId)}});
+    const channel=payload.data?.find(row=>String(row.broadcaster_id||'')===String(expectedOwnerId));
+    result.channelMetadataReadable=Boolean(channel && typeof channel.title==='string' && Array.isArray(channel.tags));
+    return {...result,state:!result.channelMetadataReadable?'channel_read_unverified':result.broadcastManagement?'broadcast_scope_verified':'broadcast_scope_missing'};
+  }catch(error){
+    const httpStatus=Number(error.status);
+    return {...result,state:'probe_failed',httpStatus:Number.isInteger(httpStatus)&&httpStatus>=400&&httpStatus<=599?httpStatus:null};
+  }
+}
+
 async function createClipFromVod({ vodId, vodOffset, duration, title }) {
   const user = await currentUser();
   const payload = await helix('/videos/clips', {
@@ -417,6 +440,7 @@ module.exports = {
   isConfigured,
   isConnected,
   connectionStatus,
+  probeMetadataCapabilities,
   authorizationUrl,
   exchangeCode,
   createClipFromVod,

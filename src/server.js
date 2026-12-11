@@ -140,6 +140,12 @@ japaneseLocalizationWorker.getState().then((state) => {
 const seo = createSeoWorker({ store, youtube, market, vidiqMarket, playlistAuto });
 const monetization = createMonetizationWorker({ store, youtube });
 const twitchVodDiscovery = createTwitchVodDiscovery({ store, twitch });
+const probeTwitchMetadata = async () => {
+  const inventory=await store.getTwitchVodDiscoveryState();
+  const result=await twitch.probeMetadataCapabilities(inventory?.ownerId);
+  console.info('Twitch metadata capability probe: '+JSON.stringify(result));
+  return result;
+};
 const scanTwitchVods = () => twitchVodDiscovery.run().catch(() => console.warn('Twitch VOD discovery unavailable; retry on next scheduled scan'));
 setInterval(scanTwitchVods, 5 * 60 * 1000).unref();
 const configuredHighlightAttempts = Number(process.env.HIGHLIGHT_MAX_AUTO_ATTEMPTS);
@@ -1305,6 +1311,7 @@ app.get('/oauth/twitch/callback', async (req, res, next) => {
     if(!grant)return res.status(400).send('Twitch authorization session expired. Reopen the dashboard.');
     await twitch.exchangeCode(req.query.code,grant);
     res.redirect('/?twitch=connected');
+    void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
   } catch (error) {
     next(error);
   }
@@ -1708,6 +1715,7 @@ store.init()
       }));
       twitchHighlightDiscovery.start();
       void scanTwitchVods();
+      void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
       try {
         const drafts = await store.listDrafts();
         resumableTwitchClipDrafts(drafts)
