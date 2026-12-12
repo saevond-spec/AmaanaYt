@@ -1436,7 +1436,7 @@ async function saveOfflineRecoveryBatch(entries,channelId) {
 }
 // Define the cohort as the newest 200 *discovered public* videos, regardless
 // of the existing full SEO package state. No changes to visibility or publishing.
-const recentReviewFingerprint = `md5(jsonb_build_array('recent-seo-v2',${recoveryEvidenceFingerprint})::text)`;
+const recentReviewFingerprint = `md5(jsonb_build_array('recent-seo-v3',${recoveryEvidenceFingerprint})::text)`;
 const recentPublicCohort = `SELECT p.video_id FROM amaana_seo_packages p
  WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
  AND p.source->>'publishedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
@@ -1453,7 +1453,7 @@ async function listRecentPublicReview(channelId,limit=200,allPublic=false) {
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
     WHERE r.fingerprint IS DISTINCT FROM ${recentReviewFingerprint}
-    ORDER BY p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
+    ORDER BY (r.video_id IS NOT NULL),p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
 async function saveRecentPublicReview(entries,channelId,allPublic=false) {
@@ -1483,6 +1483,7 @@ async function recentPublicReviewProgress(channelId,allPublic=false) {
       COUNT(*) FILTER(WHERE r.result->>'substantive'='true')::integer AS "substantiveDrafts",
       COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true')::integer AS "narrowDrafts",
       COUNT(*) FILTER(WHERE r.result->'proposal'->>'title' IS DISTINCT FROM p.source->>'title' AND r.result->>'substantive'='true')::integer AS "titleDrafts",
+      COUNT(*) FILTER(WHERE r.result->'evidence'->'titleOptimization'->>'objective'='corroborated_topic_frontloading')::integer AS "corroboratedTitleDrafts",
       COUNT(*) FILTER(WHERE r.result->'proposal'->>'description' IS DISTINCT FROM p.source->>'description' AND r.result->>'substantive'='true')::integer AS "descriptionDrafts",
       COUNT(*) FILTER(WHERE p.applied IS NOT NULL)::integer AS "historicalApplied",
       COUNT(*) FILTER(WHERE r.video_id IS NULL)::integer AS "unreviewed",
