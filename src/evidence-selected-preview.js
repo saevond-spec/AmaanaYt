@@ -21,6 +21,7 @@ function sourceMatches(d,plan,clip,owner,drafts){
 function createEvidencePreview({root,store,twitch,video,binary,env=process.env,now=Date.now,logger=console,render=renderNative}){
  let state='pending',attempted=false,running=false;
  let evidence=null;
+ const artifact=require('./approved-short-artifact').createArtifactStore({env});
  const target=()=>path.join(root,'.evidence-preview','selected.mp4');
  const log=(s,extra={})=>{state=s;logger.info(JSON.stringify({event:'amaana_evidence_selected_preview',state:s,...extra}));};
  async function available(){
@@ -36,6 +37,23 @@ function createEvidencePreview({root,store,twitch,video,binary,env=process.env,n
   if(env.AMAANA_EVIDENCE_EDIT_PLANNER!=='true'||attempted||running)return;
   attempted=true;running=true;let work,stage='inventory';
   try{
+   const cached=await artifact.load().catch(()=>{log('artifact_restore_unavailable');return null;});
+   if(cached){
+    const drafts=await store.listDrafts(),e=cached.evidence,d=drafts.find(x=>x.id===e.plan.draftId);
+    const identity=await twitch.connectionStatus(),clip=await twitch.getClip(e.plan.clipId);
+    if(!identity.connected||String(identity.ownerId)!==e.owner||!sourceMatches(d,e.plan,clip,e.owner,drafts)){log('cached_source_rejected');return;}
+    const base=await fs.realpath(root),dest=path.join(base,'.evidence-preview');
+    await fs.mkdir(dest,{recursive:true,mode:0o700});
+    if(await fs.realpath(dest)!==dest)throw Error('workspace');
+    work=await fs.mkdtemp(path.join(base,'.evidence-preview-work-'));
+    const restored=path.join(work,'selected.mp4');
+    await fs.writeFile(restored,cached.bytes,{mode:0o600,flag:'wx'});
+    const media=await video.validateShort(restored,e.plan.end-e.plan.start);
+    if(media.width!==720||media.height!==1280||Math.abs(media.durationSeconds-e.duration)>.02)throw Error('restored media mismatch');
+    await fs.rename(restored,target());evidence=e;
+    log('ready',{width:media.width,height:media.height,duration:media.durationSeconds,bytes:cached.bytes.length,sha256:e.sha256,persistentRestore:true,published:false,additionalVisionCalls:0});
+    return;
+   }
    const drafts=await store.listDrafts(),plan=planInventory(drafts).plans[0];
    if(!plan){log('no_verified_candidate');return;}
    const d=drafts.find(x=>x.id===plan.draftId);
@@ -69,6 +87,8 @@ function createEvidencePreview({root,store,twitch,video,binary,env=process.env,n
    const hash=crypto.createHash('sha256');for await(const b of require('node:fs').createReadStream(output))hash.update(b);
    await fs.chmod(output,0o600);await fs.rename(output,target());
    evidence={plan,owner,sha256:hash.digest('hex'),duration:v.durationSeconds};
+   const persisted=await artifact.save(target(),evidence).catch(()=>false);
+   log(persisted?'artifact_persisted':'artifact_not_persisted',{sha256:evidence.sha256});
    log('ready',{width:v.width,height:v.height,duration:v.durationSeconds,bytes:st.size,sha256:evidence.sha256,published:false,additionalVisionCalls:0});
   }catch(e){log('blocked',{stage,httpStatus:Number(e.status)||null,reason:stage==='render'&&/^Native FFmpeg failed (?:null|\\d+)$/.test(String(e.message))?String(e.message):'stage_failed'});}
   finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});running=false;}
