@@ -1715,7 +1715,7 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
-      void nativeClips.probe().then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
+      void nativeClips.probe().then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, store, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
       scheduleShortViewCheck();
       seo.schedule();
       channelTagWorker.schedule();

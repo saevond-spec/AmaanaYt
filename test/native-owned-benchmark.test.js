@@ -42,3 +42,37 @@ test('real synthetic fixture compares and decodes both renderers, cleans tempora
  assert.equal(logs[0].published,false);assert.equal(logs[0].visionCalls,0);
  assert.deepEqual(await fs.readdir(root),['fixture.mp4']);
 });
+
+
+test('adaptive historical search scans beyond four archives',async()=>{
+ const logs=[];let checked=0;
+ const videos=Array.from({length:15},(_,i)=>({id:String(i+1),user_id:'123'}));
+ const c={id:'later-owned',video_id:'8',broadcaster_id:'123',duration:30};
+ await benchmark({env,claimRun:async()=>true,twitch:{
+ listRecentArchivedVods:async()=>({ownerId:'123',videos}),
+ listClipsForVod:async(v)=>{checked++;return v.id==='8'?[c]:[];},
+ getClip:async()=>({...c,broadcaster_id:'999'})
+ },logger:{info:x=>logs.push(JSON.parse(x))}});
+ assert.equal(checked,8);assert.equal(logs[0].reason,'ownership_changed');
+});
+test('stored verified references are rechecked before historical queries, excluding owner-excluded drafts',async()=>{
+ const logs=[],checked=[];
+ const verified={id:'known',video_id:'456',broadcaster_id:'123',duration:12};
+ await benchmark({env,claimRun:async()=>true,store:{listDrafts:async()=>[
+ {status:'excluded_by_owner',vodId:'999'},
+ {vodId:'999',twitchClipId:'excluded',twitchBroadcasterId:'123',visualGameplayVerification:{verified:true}},
+ {vodId:'456',twitchClipId:'stale',twitchBroadcasterId:'123',visualGameplayVerification:{verified:true}},
+ {vodId:'456',twitchClipId:'known',twitchBroadcasterId:'123',visualGameplayVerification:{verified:true}}
+ ]},twitch:{
+ listRecentArchivedVods:async()=>({ownerId:'123',videos:[]}),
+ getClip:async(id)=>{checked.push(id);if(id==='stale')throw Object.assign(Error('not found'),{status:425});return verified;}
+ },root:'/nonexistent-amaana-ci-fixture',logger:{info:x=>logs.push(JSON.parse(x))}});
+ assert.deepEqual(checked,['stale','known']);assert.equal(logs[0].state,'blocked');assert.equal(logs[0].reason,'media_or_runtime_error');
+});
+test('archive search is bounded to twelve broadcasts',async()=>{
+ const logs=[];await benchmark({env,claimRun:async()=>true,twitch:{
+ listRecentArchivedVods:async()=>({ownerId:'123',videos:Array.from({length:30},(_,i)=>({id:String(i+1),user_id:'123'}))}),
+ listClipsForVod:async()=>[]
+ },logger:{info:x=>logs.push(JSON.parse(x))}});
+ assert.equal(logs[0].archivesScanned,12);assert.equal(logs[0].archivesAvailable,30);assert.equal(logs[0].returnedClips,0);
+});

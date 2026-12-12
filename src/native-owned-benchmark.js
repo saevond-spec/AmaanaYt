@@ -8,7 +8,7 @@ async function claim(env,run,Pool=require('pg').Pool){
  const p=new Pool(connectionOptions(env));
  try{const r=await p.query('SELECT public.amaana_claim_media_benchmark($1) AS claimed',[run]);return r.rows[0]?.claimed===true;}finally{await p.end();}
 }
-async function benchmark({env=process.env,root,twitch,video,binary,claimRun=claim,logger=console}){
+async function benchmark({env=process.env,root,twitch,store,video,binary,claimRun=claim,logger=console}){
  const run=env.AMAANA_NATIVE_BENCHMARK_RUN;
  if(!/^owned-media-v[0-9]{1,3}$/.test(run||''))return;
  const log=x=>logger.info(JSON.stringify({event:'amaana_owned_media_benchmark',run,...x,published:false,visionCalls:0}));
@@ -16,21 +16,40 @@ async function benchmark({env=process.env,root,twitch,video,binary,claimRun=clai
  try{
  if(!await claimRun(env,run))return;
  const started=performance.now();
- const snapshot=await twitch.listRecentArchivedVods({first:10,maxPages:1,includeSnapshot:true});
+ const snapshot=await twitch.listRecentArchivedVods({first:30,maxPages:1,includeSnapshot:true});
  const owner=String(snapshot.ownerId||'');
  if(!/^\d+$/.test(owner))throw Error('owner_unverified');
- let selected,archive;
- let scanned=0;
- for(const vod of snapshot.videos.slice(0,4)){
+ let selected,archive,verified;
+ let scanned=0,refsChecked=0,returnedClips=0;
+ const eligible=c=>String(c.broadcaster_id)===owner&&Number(c.duration)>=10&&Number(c.duration)<=60&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id||'');
+ const score=c=>Math.log1p(Math.max(0,Number(c.view_count)||0))+.5*(Number(c.duration)>=20?1:0);
+ const refs=new Map();
+ if(store?.listDrafts){
+  const drafts=await store.listDrafts();
+  const excluded=new Set(drafts.filter(d=>d.status==='excluded_by_owner').map(d=>String(d.vodId||'')));
+  for(const d of drafts){
+   if(d.status==='excluded_by_owner'||excluded.has(String(d.vodId||'')))continue;
+   const add=(id,ownerId,vodId,proof)=>{if(String(ownerId)!==owner||!proof||!/^[A-Za-z0-9_-]{1,100}$/.test(id||''))return;if(!refs.has(id))refs.set(id,{id,vodId:String(vodId||'')});};
+   add(d.twitchClipId,d.twitchBroadcasterId,d.vodId,d.visualGameplayVerification?.verified===true);
+   for(const clip of Array.isArray(d.twitchClips)?d.twitchClips:[])add(clip.id,clip.broadcasterId,clip.requestedVodId||d.vodId,clip.timestampVerification?.verified===true&&clip.visualGameplayVerification?.verified===true);
+  }
+  for(const ref of [...refs.values()].slice(0,12)){
+   refsChecked++;let actual;
+   try{actual=await twitch.getClip(ref.id);}catch(e){if([404,425].includes(Number(e.status)))continue;throw e;}
+   if(!eligible(actual)||actual.id!==ref.id||actual.video_id&&ref.vodId&&String(actual.video_id)!==ref.vodId)continue;
+   selected=actual;verified=actual;archive={id:String(actual.video_id||ref.vodId||'')};break;
+  }
+ }
+ if(!selected)for(const vod of snapshot.videos.slice(0,12)){
   if(String(vod.user_id)!==owner)continue;
   scanned++;
-  const clips=await twitch.listClipsForVod(vod,{maxPages:1});
-  const candidates=clips.filter(c=>String(c.broadcaster_id)===owner&&String(c.video_id)===String(vod.id)&&Number(c.duration)>=10&&Number(c.duration)<=60&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id||'')).sort((a,b)=>Number(b.view_count||0)-Number(a.view_count||0));
+  const clips=await twitch.listClipsForVod(vod,{maxPages:1});returnedClips+=clips.length;
+  const candidates=clips.filter(c=>eligible(c)&&String(c.video_id)===String(vod.id)).sort((a,b)=>score(b)-score(a));
   if(candidates.length){selected=candidates[0];archive=vod;break;}
  }
- if(!selected){log({state:'no_eligible_owned_clip',archivesScanned:scanned});return;}
- const verified=await twitch.getClip(selected.id);
- if(String(verified.broadcaster_id)!==owner||String(verified.video_id)!==String(archive.id)||verified.id!==selected.id)throw Error('ownership_changed');
+ if(!selected){log({state:'no_eligible_owned_clip',archivesScanned:scanned,refsChecked,returnedClips,archivesAvailable:snapshot.videos.length});return;}
+ if(!verified)verified=await twitch.getClip(selected.id);
+ if(!eligible(verified)||verified.id!==selected.id||verified.video_id&&String(verified.video_id)!==String(archive.id)||!refs.has(selected.id)&&String(verified.video_id)!==String(archive.id))throw Error('ownership_changed');
  work=await fs.mkdtemp(path.join(await fs.realpath(root),'.owned-benchmark-'));
  const source=path.join(work,'source.mp4'),output=path.join(work,'native.mp4'),legacy=path.join(work,'legacy.mp4');
  const downloadStart=performance.now();
@@ -55,7 +74,7 @@ async function benchmark({env=process.env,root,twitch,video,binary,claimRun=clai
  const legacyMedia=await video.validateShort(legacy,length),legacyMs=Math.round(performance.now()-l);
  const nativeBytes=(await fs.stat(output)).size,legacyBytes=(await fs.stat(legacy)).size;
  const hash=createHash('sha256');for await(const chunk of require('node:fs').createReadStream(output))hash.update(chunk);
- log({state:'verified_owned_media_render',clipId:selected.id,vodId:String(archive.id),archivesScanned:scanned,sourceBytes:st.size,sourceDuration:media.durationSeconds,sourceWidth:media.width,sourceHeight:media.height,downloadMs,scanMs,sampledChanges:samples.length,candidates:windows.length,signal:best.signal,windowStart:best.start,windowEnd:best.end,nativeMs,legacyMs,nativeBytes,legacyBytes,nativeWidth:nativeMedia.width,nativeHeight:nativeMedia.height,nativeDuration:nativeMedia.durationSeconds,legacyDuration:legacyMedia.durationSeconds,sha256:hash.digest('hex'),totalMs:Math.round(performance.now()-started),gameplaySemanticsVerified:false});
+ log({state:'verified_owned_media_render',clipId:selected.id,vodId:String(archive.id),archivesScanned:scanned,refsChecked,returnedClips,sourceBytes:st.size,sourceDuration:media.durationSeconds,sourceWidth:media.width,sourceHeight:media.height,downloadMs,scanMs,sampledChanges:samples.length,candidates:windows.length,signal:best.signal,windowStart:best.start,windowEnd:best.end,nativeMs,legacyMs,nativeBytes,legacyBytes,nativeWidth:nativeMedia.width,nativeHeight:nativeMedia.height,nativeDuration:nativeMedia.durationSeconds,legacyDuration:legacyMedia.durationSeconds,sha256:hash.digest('hex'),totalMs:Math.round(performance.now()-started),gameplaySemanticsVerified:false});
  }catch(e){log({state:'blocked',reason:/^(owner_unverified|ownership_changed|landscape_unavailable|media_outside_bounds|no_candidate)$/.test(e.message)?e.message:'media_or_runtime_error',httpStatus:Number(e.status)||null});}
  finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});}
 }
