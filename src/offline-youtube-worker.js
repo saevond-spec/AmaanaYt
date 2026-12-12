@@ -2,6 +2,7 @@
 const {LOCAL_PREFLIGHT_VERSION,localMetadataPreflight}=require('./seo-local-preflight');
 const {localMetadataDraft}=require('./seo-local-draft');
 const {getYouTubeDataApiQuotaBlock}=require('./youtube-quota');
+const {createCooperativeWorkers}=require('./offline-gemma-workers');
 const TARGET='UC8C-RJ78JgAYHcNzptz2r7w';
 const CAMPAIGN_TARGET=1000,MAX_BATCH=50,INTERVAL=5*60*1000,MAX_LIVE_AGE=12*60*1000;
 function offlineMode(live,now){
@@ -12,6 +13,7 @@ function offlineMode(live,now){
 }
 function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,liveStatus,env=process.env,now=Date.now,logger=console,quotaBlock=getYouTubeDataApiQuotaBlock}){
  const enabled=env.AMAANA_OFFLINE_YOUTUBE_WORKER==='true';
+ const team=createCooperativeWorkers({store,env,now});
  let running=false,timer=null,lastStart=null,last={enabled,mode:enabled?'not_checked':'disabled'};
  const status=()=>({...last,running});
  const safeCount=n=>Number.isSafeInteger(n)&&n>=0?n:null;
@@ -48,6 +50,10 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     }
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
+   if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
+   if(state.enabled!==false&&env.AMAANA_GEMMA_WORKERS==='true'){
+    try{report.cooperative=await team.run(TARGET,()=>offlineMode(liveStatus(),now())==='offline');}catch{report.cooperative={state:'cooperative_worker_error'};}
+   }
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
