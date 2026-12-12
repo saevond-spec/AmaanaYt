@@ -1,7 +1,7 @@
 'use strict';
 // Dated, manually observed vidIQ estimates. No network calls, no automatic credit spending.
 // These rules rank existing source titles; they do not generate claims or tags.
-const snapshot={source:'vidIQ',observedAt:'2026-12-12T04:00:00Z',expiresAt:'2026-12-19T00:00:00Z',
+const snapshot={source:'vidIQ',observedAt:'2026-12-12',expiresAt:'2026-12-19T00:00:00Z',
  rows:[
  {keyword:'arc raiders gameplay',volume:235125,competition:51,game:'arc raiders',type:'gameplay'},
  {keyword:'arc raiders pvp',volume:177196,competition:44,game:'arc raiders',type:'pvp|clutch|duel|[0-9]+v[0-9]+'},
@@ -18,7 +18,7 @@ function activeRows(now=Date.now()){
 // Static patterns only, never interpolate source titles or external arbitrary strings.
 function trendPrioritySql(now=Date.now()){
  const rows=activeRows(now);
- if(!rows.length)return '0';
+ if(!rows.length)return '(CASE WHEN 1=1 THEN 0 END)';
  const title="(' ' || regexp_replace(lower(COALESCE(source->>'title','')), '[^a-z0-9]+', ' ', 'g') || ' ')";
  return "CASE WHEN source->>'privacyStatus'='public' THEN GREATEST(0,"+rows.map(row=>
  "CASE WHEN "+title+" LIKE '% "+row.game+" %' AND "+title+" ~ ' ("+row.type+") ' THEN "+row.priority+" ELSE 0 END").join(',')+") ELSE 0 END";
