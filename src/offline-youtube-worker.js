@@ -3,6 +3,7 @@ const {LOCAL_PREFLIGHT_VERSION,localMetadataPreflight}=require('./seo-local-pref
 const {localMetadataDraft}=require('./seo-local-draft');
 const {getYouTubeDataApiQuotaBlock}=require('./youtube-quota');
 const {createCooperativeWorkers}=require('./offline-gemma-workers');
+const {recoverLocalDraft,RECOVERY_VERSION}=require('./offline-evidence-recovery');
 const TARGET='UC8C-RJ78JgAYHcNzptz2r7w';
 const CAMPAIGN_TARGET=1000,MAX_BATCH=50,INTERVAL=5*60*1000,MAX_LIVE_AGE=12*60*1000;
 function offlineMode(live,now){
@@ -50,6 +51,22 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     }
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
+   if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
+   if(state.enabled!==false&&typeof store.listOfflineRecoveryCandidates==='function'&&typeof store.saveOfflineRecovery==='function'){
+    report.recovery={reviewed:0,saved:0,draftsReady:0,stillHeld:0,cachedTermsReused:0,aiCalls:0};
+    const held=await store.listOfflineRecoveryCandidates(TARGET,RECOVERY_VERSION,25);
+    for(const item of held.slice(0,25)){
+     if(offlineMode(liveStatus(),now())!=='offline')break;
+     if(item.source?.channelId!==TARGET||item.source?.privacyStatus!=='public')continue;
+     const result=recoverLocalDraft(item.source,item.analysis);
+     report.recovery.reviewed++;
+     if(!await store.saveOfflineRecovery(item,result,TARGET))continue;
+     report.recovery.saved++;
+     if(result.state==='draft_ready'){report.recovery.draftsReady++;report.recovery.cachedTermsReused+=result.evidence.cachedAnalysisTermsReused;}
+     else report.recovery.stillHeld++;
+    }
+    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
+   }
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
    if(state.enabled!==false&&env.AMAANA_GEMMA_WORKERS==='true'){
     try{report.cooperative=await team.run(TARGET,()=>offlineMode(liveStatus(),now())==='offline');}catch{report.cooperative={state:'cooperative_worker_error'};}
