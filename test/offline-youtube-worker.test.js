@@ -108,3 +108,20 @@ test('channel-wide mode extends beyond milestone but only processes discovered o
  const r=await w.run();assert.equal(requested,100);assert.equal(writes,1);assert.equal(r.campaign.prepared,1001);assert.equal(r.campaign.remaining,0);
  assert.equal(r.channelCoverage.currentReceipts,1001);assert.equal(r.channelCoverage.catalogScanComplete,false);assert.equal(r.directYouTubeApiCalls,0);
 });
+
+test('public bulk queue confirms only persisted IDs, skips foreign and private work',async()=>{
+ const clock=Date.parse('2026-12-12T03:10:00Z');const receipts=new Set();let calls=0;
+ const source={channelId:TARGET,privacyStatus:'public',title:'Fortnite Battle Royale Ranked Match',description:'',tags:['Fortnite']};
+ const candidates=Array.from({length:100},(_,i)=>({videoId:'owned-'+i,fingerprint:'f'+i,source,context:{}}));
+ candidates[0]={...candidates[0],source:{...source,channelId:'foreign'}};
+ candidates[1]={...candidates[1],source:{...source,privacyStatus:'private'}};
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:false}),seoQueueEligibility:async()=>({total:100}),seoCounts:async()=>({}),
+ offlineYoutubeProgress:async()=>({prepared:receipts.size,draftsReady:receipts.size,noChange:0,held:0}),
+ listOfflineYoutubeCandidates:async()=>candidates,
+ saveOfflinePublicBatch:async(batch,channel)=>{assert.equal(channel,TARGET);assert.ok(batch.length<=25);calls++;const result=[];for(const {item,result:prepared} of batch){assert.equal(item.source.channelId,TARGET);assert.equal(item.source.privacyStatus,'public');assert.equal(prepared.localDraft.state,'draft_ready');if(item.videoId==='owned-2')continue;assert.ok(!receipts.has(item.videoId));receipts.add(item.videoId);result.push(item.videoId);}return result;},
+ saveOfflineYoutubePreparation:async()=>{throw Error('unexpected single write');}};
+ const w=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),
+ youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
+ const r=await w.run();assert.equal(calls,4);assert.equal(r.bulkTransactions,4);assert.equal(r.localInspected,98);assert.equal(r.localSaved,97);assert.equal(r.campaign.prepared,97);assert.equal(r.localDraftsReady,97);assert.equal(r.directYouTubeApiCalls,0);
+});
