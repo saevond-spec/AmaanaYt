@@ -1292,35 +1292,55 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId) {
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Recovery v2 keys attempts by both metadata and cached evidence. New analysis
+// or an owner metadata edit makes a held item eligible again, never a new receipt.
+const recoveryEvidenceFingerprint = `md5(jsonb_build_array(${localPreflightFingerprint},a.analysis)::text)`;
 async function listOfflineRecoveryCandidates(channelId,version,limit=25) {
   await init();
   const bound=Math.max(1,Math.min(25,Number.isSafeInteger(limit)?limit:25));
-  const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,a.analysis,${localPreflightFingerprint} AS fingerprint
+  const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,a.analysis,
+    ${localPreflightFingerprint} AS fingerprint,r.fingerprint AS "priorFingerprint",${recoveryEvidenceFingerprint} AS "evidenceFingerprint"
     FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
-    LEFT JOIN amaana_offline_recovery e ON e.video_id=p.video_id AND e.fingerprint=r.fingerprint AND e.version=$2
+    LEFT JOIN amaana_offline_recovery e ON e.video_id=p.video_id AND e.fingerprint=${recoveryEvidenceFingerprint} AND e.version=$2
     WHERE r.channel_id=$1 AND r.outcome='held' AND p.source->>'channelId'=$1
-      AND p.source->>'privacyStatus'='public' AND p.status IN ('queued','retry')
-      AND r.fingerprint=${localPreflightFingerprint} AND e.video_id IS NULL
-    ORDER BY (a.video_id IS NOT NULL) DESC,r.prepared_at,p.video_id LIMIT $3`,[channelId,version,bound]);
+      AND p.source->>'privacyStatus'='public' AND p.status IN ('queued','retry') AND e.video_id IS NULL
+    ORDER BY (r.fingerprint IS DISTINCT FROM ${localPreflightFingerprint}) DESC,(a.video_id IS NOT NULL) DESC,r.prepared_at,p.video_id LIMIT $3`,[channelId,version,bound]);
   return r.rows;
 }
 async function saveOfflineRecovery(item,result,channelId) {
   await init();
-  if(!Number.isSafeInteger(result?.version)||!['held','draft_ready'].includes(result.state))return false;
+  if(result?.version!==2||!['held','draft_ready'].includes(result.state)||
+     ![item.fingerprint,item.priorFingerprint,item.evidenceFingerprint].every(v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v)))return false;
   const r=await pool.query(`WITH saved AS (
       INSERT INTO amaana_offline_recovery(video_id,channel_id,fingerprint,version,outcome,result)
-      SELECT p.video_id,$1,$3,$4,$5,$6::jsonb
+      SELECT p.video_id,$1,$7,$4,$5,$6::jsonb
       FROM amaana_seo_packages p JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
-      WHERE p.video_id=$2 AND r.channel_id=$1 AND r.outcome='held' AND r.fingerprint=$3
+      LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+      WHERE p.video_id=$2 AND r.channel_id=$1 AND r.outcome='held' AND r.fingerprint=$8
         AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
-        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3
-      ON CONFLICT DO NOTHING RETURNING video_id,channel_id,fingerprint,outcome
-    ) UPDATE amaana_offline_youtube_receipts r SET outcome=s.outcome
+        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3 AND ${recoveryEvidenceFingerprint}=$7
+      ON CONFLICT DO NOTHING RETURNING video_id,channel_id,outcome
+    ) UPDATE amaana_offline_youtube_receipts r SET outcome=s.outcome,fingerprint=$3
       FROM saved s WHERE r.video_id=s.video_id AND r.channel_id=s.channel_id
-        AND r.fingerprint=s.fingerprint AND r.outcome='held'`,
-      [channelId,item.videoId,item.fingerprint,result.version,result.state,JSON.stringify(result)]);
+        AND r.fingerprint=$8 AND r.outcome='held'`,
+      [channelId,item.videoId,item.fingerprint,result.version,result.state,
+        JSON.stringify({...result,sourceFingerprint:item.fingerprint}),item.evidenceFingerprint,item.priorFingerprint]);
   return r.rowCount===1;
+}
+async function offlineHeldReasons(channelId,version) {
+  await init();
+  const r=await pool.query(`SELECT CASE
+    WHEN p.video_id IS NULL THEN 'source_unavailable'
+    WHEN p.source->>'channelId' IS DISTINCT FROM $1 OR p.source->>'privacyStatus' IS DISTINCT FROM 'public' THEN 'source_no_longer_eligible'
+    WHEN p.status NOT IN ('queued','retry') THEN 'queue_state_changed'
+    WHEN e.video_id IS NULL THEN 'awaiting_evidence_review'
+    ELSE COALESCE(e.result->>'reason','unclassified') END AS reason,COUNT(*)::integer AS count
+    FROM amaana_offline_youtube_receipts r LEFT JOIN amaana_seo_packages p ON p.video_id=r.video_id
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    LEFT JOIN amaana_offline_recovery e ON e.video_id=p.video_id AND e.fingerprint=${recoveryEvidenceFingerprint} AND e.version=$2
+    WHERE r.channel_id=$1 AND r.outcome='held' GROUP BY 1 ORDER BY 2 DESC,1`,[channelId,version]);
+  return r.rows;
 }
 
 async function nextGemmaCandidate(channelId) {
@@ -1686,6 +1706,7 @@ module.exports = {
   offlineYoutubeProgress,
   listOfflineRecoveryCandidates,
   saveOfflineRecovery,
+  offlineHeldReasons,
   nextGemmaCandidate,
   claimGemmaCandidate,
   finishGemmaCandidate,
