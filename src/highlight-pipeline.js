@@ -244,7 +244,7 @@ function requireCompletedYouTubeOutput(video, expectedVideoId, outputType = 'vid
 
 function createHighlightProcessor(dependencies) {
   const {
-    uploadDir, store, twitch, video, youtube, seo, autoAssignPlaylist,
+    uploadDir, store, twitch, video, youtube, seo, autoAssignPlaylist, nativeBatchShort,
     buildHighlightTimeline, buildHighlightDescription,
     buildHighlightTitle = defaultBuildHighlightTitle, buildShortTitle = defaultBuildShortTitle,
     buildShortDescription = defaultBuildShortDescription, cleanText,
@@ -651,7 +651,8 @@ function createHighlightProcessor(dependencies) {
 
         const shortPath = path.join(directory, 'short-' + index + '.mp4');
         try {
-          await video.shortFromHighlight(montage, offset, length, shortPath);
+          const nativeRendered = nativeBatchShort ? await nativeBatchShort({ source: sources[index], shortPath, length, clip: twitchClips[index], directory }).catch(() => false) : false;
+          if (!nativeRendered) await video.shortFromHighlight(montage, offset, length, shortPath);
           await video.validateShort(shortPath, length);
           let shortDraft = existingShort;
           const intentId = crypto.randomUUID();
