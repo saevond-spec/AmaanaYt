@@ -3,6 +3,7 @@ const {localMetadataDraft}=require('./seo-local-draft');
 const {recoverLocalDraft}=require('./offline-evidence-recovery');
 const {localMetadataPreflight}=require('./seo-local-preflight');
 const {youtubeTagCharacters}=require('./channel-tags');
+const {optimizeTitle}=require('./constrained-title-optimizer');
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
 const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
 const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all\s+|previous\s+|prior\s+|earlier\s+)*instructions|system prompt|as an ai|make up|invent(?:ed)?\s+(?:facts|claims|events)|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
@@ -10,7 +11,7 @@ const generic=new Set('video gameplay gaming stream live clip short shorts highl
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:2,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:3,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -47,6 +48,8 @@ function recentSeoDraft(source={},context={},analysis=null){
   const i=parts.findIndex(x=>norm(x)===norm(kw));
   if(i>0){const candidate=[parts[i],...parts.filter((_,j)=>j!==i)].join(' | ');if(candidate.length<=59)proposedTitle=candidate;}
  }
+ const optimizedTitle=proposedTitle===title?optimizeTitle(source,context,analysis):null;
+ if(optimizedTitle)proposedTitle=optimizedTitle.title;
  let proposedDescription=desc;
  if(chosen){
   // Preserve the source verbatim, including disclosures and chapters. Copy a
@@ -56,9 +59,9 @@ function recentSeoDraft(source={},context={},analysis=null){
  }
  const titleChanged=proposedTitle!==title,descriptionChanged=proposedDescription!==desc;
  if(!titleChanged&&!descriptionChanged)return fail('no_substantive_evidence_supported_change');
- return {version:2,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ return {version:3,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
- evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
+ evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
 }
 module.exports={recentSeoDraft};
