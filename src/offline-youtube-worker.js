@@ -175,6 +175,9 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(channelWide&&typeof store.offlineChannelCoverage==='function'){
     report.channelCoverage={...await store.offlineChannelCoverage(TARGET,LOCAL_PREFLIGHT_VERSION),catalogScanComplete:state.completed===true,mode:'all_discovered_public_queue'};
    }
+   if(channelWide&&env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&typeof store.vidiqTrendCoverage==='function'){
+    try{report.vidiqTrendCoverage=await store.vidiqTrendCoverage(TARGET);}catch{report.vidiqTrendCoverage={state:'audit_failed'};}
+   }
    if(channelWide&&typeof store.offlineViralBenchmark==='function'){
     try{report.viralBenchmark=await store.offlineViralBenchmark(TARGET);}catch{report.viralBenchmark={state:'audit_failed'};}
    }
