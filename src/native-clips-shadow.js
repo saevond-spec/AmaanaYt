@@ -4,6 +4,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
+const {sampleMotion,motionWindows}=require('./native-motion');
 const CAP=12;
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
 function selectHighlights(candidates,duration,count=3){
@@ -49,7 +50,7 @@ async function renderNative({binary,input,output,start,end}){
 function createNativeClips({env=process.env,root,video,Pool,binary,verifyExisting,render=renderNative,logger=console}={}){
  const mode=env.AMAANA_NATIVE_CLIPS_MODE||'off';
  let ready=false,active=false,checked=false,used=0,last='not_checked';
- const status=()=>({version:'0.17-host-phase1',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0});
+ const status=()=>({version:'0.18-host-phase2',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0});
  async function probe(){
   if(checked)return status();
   checked=true;if(mode==='off'){last='disabled';return status();}
@@ -71,14 +72,16 @@ function createNativeClips({env=process.env,root,video,Pool,binary,verifyExistin
    const media=await video.inspectMedia(src),duration=Number(draft.duration);
    if(!finite(duration)||duration<10||duration>60||media.width/media.height<1.6||Math.abs(media.durationSeconds-duration)>1.5)return {state:'unsupported_media',published:false};
    const end=Math.min(duration,media.durationSeconds);
-   const [candidate]=selectHighlights([{start:0,end,score:Number(draft.visualGameplayVerification.confidence)}],media.durationSeconds,1);
+   const samples=end>20?await sampleMotion(binary,src,end):[];
+   const candidates=motionWindows(samples,end);
+   const [candidate]=selectHighlights(candidates,media.durationSeconds,1);
    if(!candidate)return {state:'no_candidate',published:false};
    work=await fs.mkdtemp(path.join(base,'.native-shadow-'));const output=path.join(work,randomUUID()+'.mp4');
    await render({binary,input:src,output,start:candidate.start,end:candidate.end});
    const result=await video.validateShort(output,candidate.end-candidate.start),bytes=(await fs.stat(output)).size,hash=await sha256(output);
    if(result.width!==720||result.height!==1280||bytes<=0)throw Error('Native output verification failed');
-   last='render_verified';logger.info(JSON.stringify({event:'amaana_native_clip_shadow',state:last,bytes,sha256:hash,duration:result.durationSeconds,width:result.width,height:result.height,published:false}));
-   return {state:last,published:false,bytes,sha256:hash};
+   last='render_verified';logger.info(JSON.stringify({event:'amaana_native_clip_shadow',state:last,bytes,sha256:hash,duration:result.durationSeconds,width:result.width,height:result.height,windowStart:candidate.start,windowEnd:candidate.end,signal:candidate.signal,candidateCount:candidates.length,sampledChanges:samples.length,published:false}));
+   return {state:last,published:false,bytes,sha256:hash,windowStart:candidate.start,windowEnd:candidate.end,signal:candidate.signal};
   }catch{last='shadow_failed';logger.warn(JSON.stringify({event:'amaana_native_clip_shadow',state:last,published:false}));return {state:last,published:false};}
   finally{try{if(work)await fs.rm(work,{recursive:true,force:true});}finally{active=false;}}
  }
