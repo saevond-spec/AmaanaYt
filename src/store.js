@@ -1810,6 +1810,35 @@ async function markSeoApplied(videoId, applied) {
     WHERE video_id = $1`, [videoId, JSON.stringify(applied)]);
 }
 
+// Separate accepted writes from independently read-back verified metadata.
+async function listSeoReadbackCandidates(channelId,limit=10) {
+  await init();
+  const bound=Math.max(1,Math.min(10,Number.isSafeInteger(limit)?limit:10));
+  const r=await pool.query(`SELECT video_id AS "videoId",source,applied FROM amaana_seo_packages
+    WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
+    AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL
+    AND applied->'readback' IS NULL ORDER BY applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
+  return r.rows;
+}
+async function saveSeoReadback(item,channelId,result) {
+  await init();
+  const r=await pool.query(`UPDATE amaana_seo_packages SET applied=jsonb_set(applied,'{readback}',$4::jsonb,true)
+    WHERE video_id=$1 AND source->>'channelId'=$2 AND source->>'privacyStatus'='public'
+    AND applied=$3::jsonb AND applied->'readback' IS NULL`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
+  return r.rowCount===1;
+}
+async function seoReadbackCoverage(channelId) {
+  await init();
+  const r=await pool.query(`SELECT COUNT(*)::integer AS "acceptedPublicWrites",
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='verified')::integer AS verified,
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch')::integer AS mismatch,
+    COUNT(*) FILTER(WHERE applied->'readback' IS NULL)::integer AS unchecked,
+    COUNT(*) FILTER(WHERE applied->'readback' IS NOT NULL AND applied->'readback'->>'state' NOT IN ('verified','metadata_mismatch'))::integer AS other
+    FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
+    AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL`,[channelId]);
+  return r.rows[0];
+}
+
 async function markSeoAutoResult(videoId, result) {
   await init();
   await pool.query(`UPDATE amaana_seo_packages SET auto_result = $2::jsonb, updated_at = NOW()
@@ -2008,6 +2037,9 @@ module.exports = {
   recoverStaleSeoClaims,
   finishSeoVideo,
   markSeoApplied,
+  listSeoReadbackCandidates,
+  saveSeoReadback,
+  seoReadbackCoverage,
   markSeoAutoResult,
   requeueSeoAuthorizationFailures,
   listSeoAutoCandidates,
