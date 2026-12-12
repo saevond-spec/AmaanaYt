@@ -1903,7 +1903,7 @@ async function markSeoApplied(videoId, applied) {
 // Separate accepted writes from independently read-back verified metadata.
 async function listSeoReadbackCandidates(channelId,limit=10) {
   await init();
-  const bound=Math.max(1,Math.min(10,Number.isSafeInteger(limit)?limit:10));
+  const bound=Math.max(1,Math.min(50,Number.isSafeInteger(limit)?limit:10));
   const r=await pool.query(`SELECT video_id AS "videoId",source,applied FROM amaana_seo_packages
     WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
     AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL
