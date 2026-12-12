@@ -5,6 +5,7 @@ const { providerPermissionPause, quotaCooldown } = require('./seo-reliability');
 const { LOCAL_PREFLIGHT_VERSION, localMetadataPreflight } = require('./seo-local-preflight');
 const { localMetadataDraft } = require('./seo-local-draft');
 const { createSeoPublisher } = require('./seo-publish');
+const { auditPublishedMetadata } = require('./seo-publication-readback');
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { runYoutubeSearchAutopilot, isYoutubeAnalyticsApiDisabledError } = require('./youtube-search-autopilot');
 const { runYoutubeQualityAutopilot } = require('./youtube-quality-autopilot');
@@ -462,6 +463,13 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if (Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()) return;
       if (coverageAudit?.requeuedCount) await assignCatalogPlaylists(state);
       if (publisher && state.enabled !== false) {
+        if (env.AMAANA_SEO_READBACK==='true' && typeof store.listSeoReadbackCandidates==='function') {
+          const audit=await auditPublishedMetadata({store,youtube,channelId:channel.id})
+            .catch(()=>({readErrors:1,quotaBlocked:false}));
+          const coverage=typeof store.seoReadbackCoverage==='function'?await store.seoReadbackCoverage(channel.id).catch(()=>null):null;
+          logger.info?.(JSON.stringify({event:'amaana_seo_publication_readback',...audit,coverage}));
+          if(audit.quotaBlocked){await markYouTubeQuotaBlocked(state,audit.quotaRetryAt);return;}
+        }
         if (metadataPeerCatalogComplete) {
           const publication = await publisher.publishPending(20, metadataPeers, metadataPeerCatalogComplete)
             .catch((error) => { logger.warn?.('SEO auto publish scan failed:', error.message); return null; });
