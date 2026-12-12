@@ -1,4 +1,5 @@
 'use strict';
+const {classifyTagDrift}=require('./seo-tag-drift');
 const {isYouTubeQuotaError,youtubeQuotaRetryAt}=require('./youtube-quota');
 const sameTags=(a,b)=>JSON.stringify([...(a||[])].sort())===JSON.stringify([...(b||[])].sort());
 function verifyPublishedMetadata(item,video,channelId){
@@ -26,9 +27,11 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
    const video=await youtube.getVideo(item.videoId);
    const state=verifyPublishedMetadata(item,video,channelId);
    report.reviewed++;
-   const diagnosticVersion=2;
+   const diagnosticVersion=3;
    const mismatchFields=state==='metadata_mismatch'?metadataMismatchFields(item,video):[];
-   if(!await store.saveSeoReadback(item,channelId,{state,checkedAt:new Date(now()).toISOString(),diagnosticVersion,mismatchFields}))continue;
+   const tagDrift=mismatchFields.includes('tags')?classifyTagDrift(item.applied.tags,video.snippet?.tags):null;
+   const providerTagMatch=tagDrift&&item.applied.providerReceipt?classifyTagDrift(item.applied.providerReceipt.tags,video.snippet?.tags):null;
+   if(!await store.saveSeoReadback(item,channelId,{state,checkedAt:new Date(now()).toISOString(),diagnosticVersion,mismatchFields,tagDrift,providerTagMatch}))continue;
    if(state==='verified')report.verified++;
    else if(state==='metadata_mismatch')report.mismatch++;
    else report.other++;

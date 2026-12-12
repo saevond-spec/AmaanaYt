@@ -39,5 +39,5 @@ test('old mismatch is independently read and persisted with diagnostic fields',a
  const old={...item,applied:{...applied,readback:{state:'metadata_mismatch'}}};
  const store={listSeoReadbackCandidates:async()=>[old],saveSeoReadback:async(i,c,r)=>{assert.equal(i,old);receipt=r;return true;}};
  const r=await auditPublishedMetadata({store,youtube:{getVideo:async()=>({...video,snippet:{...video.snippet,tags:['changed']}})},channelId});
- assert.equal(r.mismatch,1);assert.deepEqual(receipt.mismatchFields,['tags']);assert.equal(receipt.diagnosticVersion,2);
+ assert.equal(r.mismatch,1);assert.deepEqual(receipt.mismatchFields,['tags']);assert.equal(receipt.diagnosticVersion,3);assert.equal(receipt.tagDrift,'mixed');
 });

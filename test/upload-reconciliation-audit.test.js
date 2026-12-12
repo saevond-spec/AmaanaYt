@@ -22,3 +22,13 @@ test('missing evidence stays held; incomplete catalog cannot authorize a match',
  assert.equal(reviewUploadCandidates([draft],[video],'c',false).rows[0].state,'catalog_incomplete');
  assert.equal(reviewUploadCandidates([draft],[],'c',true).noCachedMatch,1);
 });
+
+test('missing timestamp allows metadata-only review, never binding or retry',()=>{
+ const legacy={...draft,youtubeUploadIntentCreatedAt:null};
+ const r=reviewUploadCandidates([legacy],[video],'c',true);
+ assert.equal(r.metadataOnlyReviewCandidates,1);assert.equal(r.uniqueReviewCandidates,0);
+ assert.equal(r.automaticBinding,false);assert.equal(r.automaticRetry,false);
+ assert.equal(reviewUploadCandidates([legacy],[video],'c',false).rows[0].state,'catalog_incomplete');
+ assert.equal(reviewUploadCandidates([legacy,{...draft,id:'other'}],[video],'c',true).ambiguous,2);
+ assert.equal(reviewUploadCandidates([legacy],[],'c',true).missingTimestampNoMatch,1);
+});
