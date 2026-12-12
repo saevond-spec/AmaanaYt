@@ -59,7 +59,7 @@ function createEvidencePreview({root,store,twitch,video,binary,env=process.env,n
     plan.end>m.durationSeconds)throw Error('media mismatch');
    stage='render';
    log('rendering',{eventType:plan.eventType,duration:plan.end-plan.start});
-   await render({binary,input,output,start:plan.start,end:plan.end});
+   await render({binary,input,output,start:plan.start,end:plan.end,timeoutMs:360000});
    const v=await video.validateShort(output,plan.end-plan.start),st=await fs.stat(output);
    if(v.width!==720||v.height!==1280||Math.abs(v.durationSeconds-(plan.end-plan.start))>.3||
     st.size<=0||st.size>20*1024*1024)throw Error('output mismatch');
@@ -70,7 +70,7 @@ function createEvidencePreview({root,store,twitch,video,binary,env=process.env,n
    await fs.chmod(output,0o600);await fs.rename(output,target());
    evidence={plan,owner,sha256:hash.digest('hex'),duration:v.durationSeconds};
    log('ready',{width:v.width,height:v.height,duration:v.durationSeconds,bytes:st.size,sha256:evidence.sha256,published:false,additionalVisionCalls:0});
-  }catch(e){log('blocked',{stage,httpStatus:Number(e.status)||null});}
+  }catch(e){log('blocked',{stage,httpStatus:Number(e.status)||null,reason:stage==='render'&&/^Native FFmpeg failed (?:null|\\d+)$/.test(String(e.message))?String(e.message):'stage_failed'});}
   finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});running=false;}
  }
  async function publicationEvidence(){
