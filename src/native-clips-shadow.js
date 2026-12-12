@@ -42,15 +42,17 @@ function runFfmpeg(binary,args,timeout=120000){
 async function sha256(file){
  const h=createHash('sha256');for await(const b of require('node:fs').createReadStream(file))h.update(b);return h.digest('hex');
 }
-async function renderNative({binary,input,output,start,end}){
+async function renderNative({binary,input,output,start,end,subtitlePath}){
  if(!binary||!finite(start)||!finite(end)||start<0||end-start<10||end-start>60)throw Error('Invalid native clip window');
- await runFfmpeg(binary,['-nostdin','-hide_banner','-loglevel','error','-ss',String(start),'-i',input,'-t',String(end-start),'-map','0:v:0','-map','0:a:0?','-vf','scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1','-filter_threads','1','-c:v','libx264','-threads','1','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output]);
+ if(subtitlePath&&(start!==0||!/^\/[A-Za-z0-9_./-]+\.srt$/.test(subtitlePath)))throw Error('Invalid native subtitle path');
+ const filter='scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1'+(subtitlePath?',subtitles='+subtitlePath:'');
+ await runFfmpeg(binary,['-nostdin','-hide_banner','-loglevel','error','-ss',String(start),'-i',input,'-t',String(end-start),'-map','0:v:0','-map','0:a:0?','-vf',filter,'-filter_threads','1','-c:v','libx264','-threads','1','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output]);
  await runFfmpeg(binary,['-nostdin','-v','error','-xerror','-i',output,'-f','null','-']);
 }
 function createNativeClips({env=process.env,root,video,Pool,binary,verifyExisting,render=renderNative,logger=console}={}){
  const mode=env.AMAANA_NATIVE_CLIPS_MODE||'off';
  let ready=false,active=false,checked=false,used=0,last='not_checked';
- const status=()=>({version:'0.18-host-phase2',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0});
+ const status=()=>({version:'0.19-host-phase3',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0});
  async function probe(){
   if(checked)return status();
   checked=true;if(mode==='off'){last='disabled';return status();}
