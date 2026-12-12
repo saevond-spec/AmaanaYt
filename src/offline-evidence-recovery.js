@@ -1,6 +1,6 @@
 'use strict';
 const {ensureCreatorTag,youtubeTagCharacters}=require('./channel-tags');
-const RECOVERY_VERSION=1;
+const RECOVERY_VERSION=2;
 const clean=s=>String(s||'').normalize('NFKC').trim().replace(/\s+/gu,' ');
 const lower=s=>clean(s).toLocaleLowerCase();
 const words=s=>lower(s).match(/[\p{L}\p{N}]+/gu)||[];
