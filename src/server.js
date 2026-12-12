@@ -1766,6 +1766,7 @@ store.init()
       void scheduleDueHighlightRetries();
       void approvedPreviewJob.run();
       void ownerEditReview.run();
+      if(process.env.AMAANA_EVIDENCE_EDIT_PLANNER==='true')void require('./evidence-first-edit-planner').report(store).catch(()=>console.warn('Evidence-first edit inventory unavailable'));
       const gameplayVision = video.gameplayVisionStatus();
       console.info(JSON.stringify({
         event: 'gameplay_vision_config',
