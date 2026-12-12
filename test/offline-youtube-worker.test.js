@@ -135,12 +135,30 @@ test('quota-blocked priority pass reviews 97 held and newest 200 public records 
  offlineYoutubeProgress:async()=>({prepared:600,draftsReady:482+heldSaved.size,noChange:14,held:104-heldSaved.size}),
  listOfflineRecoveryCandidates:async(_c,_v,limit)=>{assert.equal(limit,100);order.push('held');return held;},
  saveOfflineRecoveryBatch:async(batch)=>{assert.ok(batch.length<=25);for(const {item,result} of batch){assert.equal(result.state,'draft_ready');assert.ok(!heldSaved.has(item.videoId));heldSaved.add(item.videoId);}return batch.map(x=>x.item.videoId);},
- listRecentPublicReview:async(_c,limit)=>{assert.equal(limit,200);order.push('recent');return recent;},
+ listRecentPublicReview:async(_c,limit,allPublic)=>{if(allPublic){assert.equal(limit,500);order.push('all_public');return [];}assert.equal(limit,200);order.push('recent');return recent;},
  saveRecentPublicReview:async(batch)=>{assert.ok(batch.length<=25);for(const {item,result} of batch){assert.equal(result.state,'draft_ready');assert.ok(!recentSaved.has(item.videoId));recentSaved.add(item.videoId);}return batch.map(x=>x.item.videoId);},
  recentPublicReviewProgress:async()=>({discovered:200,reviewed:recentSaved.size,draftsReady:recentSaved.size,noChange:0,held:0}),
  listOfflineYoutubeCandidates:async()=>{order.push('archive');return [];}};
  const w=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,
  liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),
  youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
- const r=await w.run();assert.deepEqual(order,['held','recent','archive']);assert.equal(r.recovery.saved,97);assert.equal(r.recovery.draftsReady,97);assert.equal(r.recentPublic.reviewed,200);assert.equal(r.recentPublic.draftsReady,200);assert.equal(r.mode,'offline_local_only_quota');assert.equal(r.directYouTubeApiCalls,0);
+ const r=await w.run();assert.deepEqual(order,['held','recent','all_public','archive']);assert.equal(r.recovery.saved,97);assert.equal(r.recovery.draftsReady,97);assert.equal(r.recentPublic.reviewed,200);assert.equal(r.recentPublic.draftsReady,200);assert.equal(r.mode,'offline_local_only_quota');assert.equal(r.directYouTubeApiCalls,0);
+});
+
+test('all-public copy review shares recent receipts, handles 500 more and counts only saved owned public IDs',async()=>{
+ const clock=Date.parse('2026-12-12T03:10:00Z'),saved=new Set(),order=[];
+ const source={channelId:TARGET,privacyStatus:'public',title:'Fortnite Battle Royale Ranked Match',description:'https://example.com\nIn this Fortnite Battle Royale recording, the ranked match follows the existing team strategy across the island.',tags:['Fortnite']};
+ const catalog=Array.from({length:702},(_,i)=>({videoId:'video-'+i,source,context:{}}));
+ catalog[700]={...catalog[700],source:{...source,privacyStatus:'private'}};
+ catalog[701]={...catalog[701],source:{...source,channelId:'foreign'}};
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:false}),seoQueueEligibility:async()=>({total:1000}),seoCounts:async()=>({}),
+ offlineYoutubeProgress:async()=>({prepared:805,draftsReady:744,noChange:18,held:43}),
+ listRecentPublicReview:async(_c,limit,all)=>{order.push(all?'wide':'recent');return (all?catalog:catalog.slice(0,200)).filter(x=>!saved.has(x.videoId)).slice(0,limit);},
+ saveRecentPublicReview:async(batch,channel,all)=>{assert.equal(channel,TARGET);assert.ok(batch.length<=25);for(const {item,result} of batch){assert.equal(item.source.channelId,TARGET);assert.equal(item.source.privacyStatus,'public');assert.equal(result.substantive,true);assert.ok(!saved.has(item.videoId));saved.add(item.videoId);}return batch.map(x=>x.item.videoId);},
+ recentPublicReviewProgress:async(_c,all)=>({discovered:all?700:200,reviewed:all?saved.size:Math.min(200,saved.size),substantiveDrafts:all?saved.size:Math.min(200,saved.size)}),
+ listOfflineYoutubeCandidates:async()=>{order.push('archive');return [];}};
+ const w=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),
+ youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
+ const r=await w.run();assert.deepEqual(order,['recent','wide','archive']);assert.equal(r.recentPublic.reviewed,200);assert.equal(r.publicCopyCoverage.savedThisCycle,500);assert.equal(r.publicCopyCoverage.reviewed,700);assert.equal(r.directYouTubeApiCalls,0);assert.equal(r.publicCopyCoverage.catalogScanComplete,false);
 });
