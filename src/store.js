@@ -1525,6 +1525,44 @@ async function vidiqTrendCoverage(channelId) {
   return {active:true,source:snapshot.source,observedAt:snapshot.observedAt,expiresAt:snapshot.expiresAt,...r.rows[0],additionalRequests:0};
 }
 
+// Local receipts and owned public catalog only; never query YouTube or expose draft contents.
+async function millionViewCampaignCoverage(channelId) {
+  await init();
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')return null;
+  const r=await pool.query(`WITH bounds AS (
+    SELECT to_char(NOW() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS') AS current_time,
+      to_char((NOW() AT TIME ZONE 'UTC')-INTERVAL '28 days','YYYY-MM-DD"T"HH24:MI:SS') AS since28,
+      to_char((NOW() AT TIME ZONE 'UTC')-INTERVAL '7 days','YYYY-MM-DD"T"HH24:MI:SS') AS since7
+    ), drafts AS (
+      SELECT payload FROM amaana_drafts WHERE payload->>'sourceType'='twitch_highlight_short'
+      AND payload->>'status' IS DISTINCT FROM 'excluded_by_owner'
+    ), owned AS (
+      SELECT DISTINCT ON (p.video_id) p.video_id,p.source,d.payload FROM drafts d
+      JOIN amaana_seo_packages p ON p.video_id=d.payload->>'youtubeVideoId'
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+      ORDER BY p.video_id,d.payload->>'youtubeViewsCheckedAt' DESC NULLS LAST,d.payload->>'id'
+    ), sampled AS (
+      SELECT o.*,CASE WHEN payload->>'youtubePrivacyStatus'='public'
+        AND payload->>'youtubeViews' ~ '^[0-9]{1,15}$'
+        AND left(payload->>'youtubeViewsCheckedAt',19) BETWEEN b.since7 AND b.current_time
+        THEN (payload->>'youtubeViews')::numeric ELSE NULL END AS fresh_views
+      FROM owned o CROSS JOIN bounds b
+    )
+    SELECT COUNT(*)::integer AS "publicShorts",
+      COUNT(*) FILTER(WHERE left(source->>'publishedAt',19) BETWEEN b.since28 AND b.current_time)::integer AS "catalogPublicShorts28d",
+      COUNT(*) FILTER(WHERE left(source->>'publishedAt',19) BETWEEN b.since7 AND b.current_time)::integer AS "catalogPublicShorts7d",
+      COUNT(fresh_views)::integer AS "freshViewSamples",
+      COALESCE(SUM(fresh_views),0)::text AS "freshSampleLifetimeViews",
+      (SELECT COUNT(*)::integer FROM drafts WHERE payload->>'status'='awaiting_owner_approval'
+        AND payload->>'mediaValidation'='passed' AND payload->>'publicationStatus' IS DISTINCT FROM 'published') AS "readyNotPublished",
+      (SELECT COUNT(*)::integer FROM drafts WHERE payload->>'status'='youtube_upload_uncertain'
+        OR (NULLIF(payload->>'youtubeUploadIntentId','') IS NOT NULL AND NULLIF(payload->>'youtubeVideoId','') IS NULL)) AS "ambiguousUploads"
+    FROM sampled CROSS JOIN bounds b`,[channelId]);
+  const stats=r.rows[0];
+  stats.freshSampleLifetimeViews=stats.freshViewSamples>0?Number(stats.freshSampleLifetimeViews):null;
+  return require('./million-view-campaign').summarizeCampaign(stats);
+}
+
 async function offlineChannelCoverage(channelId,version) {
   await init();
   let databaseProvider='unverified';
@@ -2036,6 +2074,7 @@ module.exports = {
   recentPublicReviewProgress,
   offlineHeldReasons,
   offlineChannelCoverage,
+  millionViewCampaignCoverage,
   vidiqTrendCoverage,
   offlineViralBenchmark,
   getOfflineSeoHint,
