@@ -84,3 +84,11 @@ test('translator preserves Gemini Retry-After and RPC RetryInfo hints on provide
   }), (error) => error.status === 429 && error.retryAfterPresent && error.retryAfterMs === 12_500);
 });
 
+
+test('long playlist identity is accepted only when explicitly typed as a playlist',async()=>{
+ const {normalizeBatchEntries}=require('../src/japanese-translation');
+ const id='PL1234567890abcdefghijklmnopqrstuv';
+ assert.equal(normalizeBatchEntries([{id,kind:'playlist',title:'Gameplay',titleLimit:150}])[0].id,id);
+ assert.throws(()=>normalizeBatchEntries([{id,title:'Gameplay'}]),/valid YouTube/);
+ assert.throws(()=>normalizeBatchEntries([{id:'PL/invalid',kind:'playlist'}]),/valid YouTube/);
+});

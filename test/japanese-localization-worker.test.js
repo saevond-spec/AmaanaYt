@@ -223,3 +223,22 @@ test('autopilot resets an expired YouTube page token and restarts the video scan
   assert.equal(result.videoPageToken, null);
 });
 
+
+test('readback distinguishes verified writes from mismatches and retains original English',async()=>{
+ const store=memoryStore({enabled:true});
+ const channel={id:CHANNEL_ID,etag:'etag',title:'Saevond',description:'Profile',localizations:{}};
+ const {youtube}=connectedYouTube({channel});
+ youtube.channelSeo=async()=>structuredClone(channel);
+ youtube.updateJapaneseChannelLocalization=async(_expected,edit)=>{channel.localizations.ja=edit;};
+ const worker=createJapaneseLocalizationWorker({store,youtube,env:{SEO_AI_API_KEY:'configured',SEO_AI_MODEL:'test-model'},translate,now:()=>FIXED_NOW,targetChannelId:CHANNEL_ID,verifySaved:true,logger:{error(){},info(){}}});
+ const result=await worker.run();
+ assert.equal(result.verifiedTotal,1);assert.equal(result.unverifiedTotal,0);
+ assert.equal(channel.description,'Profile');
+});
+test('readback does not count provider acceptance as verified when Japanese localization is missing',async()=>{
+ const store=memoryStore({enabled:true});
+ const {youtube}=connectedYouTube({channel:{id:CHANNEL_ID,etag:'etag',title:'Saevond',description:'Profile',localizations:{}}});
+ const worker=createJapaneseLocalizationWorker({store,youtube,env:{SEO_AI_API_KEY:'configured',SEO_AI_MODEL:'test-model'},translate,now:()=>FIXED_NOW,targetChannelId:CHANNEL_ID,verifySaved:true,logger:{error(){},info(){}}});
+ const result=await worker.run();
+ assert.equal(result.verifiedTotal,0);assert.equal(result.unverifiedTotal,1);
+});

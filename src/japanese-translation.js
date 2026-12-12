@@ -72,7 +72,10 @@ function normalizeBatchEntries(entries) {
   const seen = new Set();
   return entries.map((entry) => {
     const id = String(entry?.id || '').trim();
-    if (!VIDEO_ID_PATTERN.test(id)) throw inputError('Each video must have a valid 11-character YouTube ID');
+    const playlist = entry?.kind === 'playlist';
+    if (playlist ? !/^[A-Za-z0-9_-]{1,255}$/.test(id) : !VIDEO_ID_PATTERN.test(id)) {
+      throw inputError('Each item must have a valid YouTube video or playlist ID');
+    }
     if (seen.has(id)) throw inputError('A video can appear only once in a translation batch');
     seen.add(id);
     const titleLimit = entry?.titleLimit === 150 ? 150 : MAX_TITLE_LENGTH;
