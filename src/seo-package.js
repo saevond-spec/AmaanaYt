@@ -296,7 +296,7 @@ const defaultCircuitBreaker = createModelCircuitBreaker();
 
 async function generatePackage(source, context, { apiKey, model, baseUrl, fallbackModel,
   secondaryNativeModel, finalNativeModel, onFallback, onNativeFallback, onSecondNativeFallback,
-  onFinalNativeFallback, analysis = null, marketEvidence = null, metadataPeers = [], timeoutMs = process.env.SEO_AI_TIMEOUT_MS,
+  onFinalNativeFallback, analysis = null, marketEvidence = null, metadataPeers = [], localDraftHint = null, timeoutMs = process.env.SEO_AI_TIMEOUT_MS,
   circuitBreaker = defaultCircuitBreaker, random = Math.random,
   fetchImpl = fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   beforeRequest = async () => {} }) {
@@ -306,6 +306,7 @@ async function generatePackage(source, context, { apiKey, model, baseUrl, fallba
     existingVideo: { title: source.title, description: source.description.slice(0, 4000),
       tags: source.tags, durationSeconds: source.durationSeconds },
     ownerInput: context,
+    ...(localDraftHint?.scope==='existing_public_metadata_only'&&Array.isArray(localDraftHint.tags)?{localTagHints:localDraftHint.tags.slice(0,30),localTagHintPolicy:'Existing-public-metadata suggestions only; not footage or market evidence. Do not override owner input or evidence requirements.'}:{}),
     videoAnalysis: analysis,
     marketEvidence: marketEvidence ? {
       game: marketEvidence.game, query: marketEvidence.query,

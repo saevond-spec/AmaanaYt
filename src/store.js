@@ -1395,6 +1395,61 @@ async function offlineChannelCoverage(channelId,version) {
   return {databaseProvider,...r.rows[0]};
 }
 
+// Read-only, owned-public current draft cohort and observed search metrics.
+async function offlineViralBenchmark(channelId) {
+  await init();
+  const r=await pool.query(`SELECT p.source,
+      COALESCE(e.result,r.preparation->'localDraft',a.result->'localDraft') AS draft,
+      y.youtube_search_views AS "youtubeSearchViews",
+      g.impressions AS "googleImpressions",g.clicks AS "googleClicks",
+      COUNT(*) OVER()::integer AS "cohortTotal"
+    FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
+    LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id AND a.fingerprint=r.fingerprint
+    LEFT JOIN LATERAL (
+      SELECT e.result FROM amaana_offline_recovery e
+      WHERE e.video_id=r.video_id AND e.channel_id=$1 AND e.outcome='draft_ready'
+        AND (e.result->>'sourceFingerprint'=r.fingerprint OR (e.version=1 AND e.fingerprint=r.fingerprint))
+      ORDER BY e.recovered_at DESC LIMIT 1
+    ) e ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT youtube_search_views FROM amaana_youtube_search_snapshots
+      WHERE video_id=p.video_id AND period_end-period_start=27
+        AND period_end BETWEEN CURRENT_DATE-45 AND CURRENT_DATE
+      ORDER BY period_end DESC LIMIT 1
+    ) y ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT impressions,clicks FROM amaana_google_search_snapshots
+      WHERE video_id=p.video_id AND period_end-period_start=27
+        AND period_end BETWEEN CURRENT_DATE-45 AND CURRENT_DATE
+      ORDER BY period_end DESC LIMIT 1
+    ) g ON TRUE
+    WHERE r.channel_id=$1 AND r.outcome='draft_ready' AND p.source->>'channelId'=$1
+      AND p.source->>'privacyStatus'='public' AND r.fingerprint=${localPreflightFingerprint}
+    ORDER BY p.video_id LIMIT 5000`,[channelId]);
+  return require('./offline-viral-benchmark').benchmark(r.rows,r.rows[0]?.cohortTotal||0);
+}
+
+// The normal SEO generator can reuse a validated local hint for the same
+// claimed public video, never a draft from another channel or a stale source.
+async function getOfflineSeoHint(videoId,channelId,claimToken) {
+  await init();
+  const r=await pool.query(`SELECT p.source,COALESCE(e.result,r.preparation->'localDraft',a.result->'localDraft') AS draft
+    FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
+    LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id AND a.fingerprint=r.fingerprint
+    LEFT JOIN LATERAL (
+      SELECT e.result FROM amaana_offline_recovery e
+      WHERE e.video_id=r.video_id AND e.channel_id=$2 AND e.outcome='draft_ready'
+        AND (e.result->>'sourceFingerprint'=r.fingerprint OR (e.version=1 AND e.fingerprint=r.fingerprint))
+      ORDER BY e.recovered_at DESC LIMIT 1
+    ) e ON TRUE
+    WHERE p.video_id=$1 AND p.source->>'channelId'=$2 AND r.channel_id=$2
+      AND p.source->>'privacyStatus'='public' AND p.claim_token=$3 AND p.status='generating'
+      AND r.outcome='draft_ready' AND r.fingerprint=${localPreflightFingerprint}`,[videoId,channelId,claimToken]);
+  const row=r.rows[0];
+  const audit=row&&require('./offline-viral-benchmark').auditDraft(row.source,row.draft);
+  return audit?.ok?{tags:audit.proposal.tags,scope:'existing_public_metadata_only'}:null;
+}
+
 async function nextGemmaCandidate(channelId) {
   await init();
   const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,${localPreflightFingerprint} AS fingerprint
@@ -1760,6 +1815,8 @@ module.exports = {
   saveOfflineRecovery,
   offlineHeldReasons,
   offlineChannelCoverage,
+  offlineViralBenchmark,
+  getOfflineSeoHint,
   nextGemmaCandidate,
   claimGemmaCandidate,
   finishGemmaCandidate,
