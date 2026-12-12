@@ -1882,14 +1882,17 @@ async function listSeoReadbackCandidates(channelId,limit=10) {
   const r=await pool.query(`SELECT video_id AS "videoId",source,applied FROM amaana_seo_packages
     WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
     AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL
-    AND applied->'readback' IS NULL ORDER BY applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
+    AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
+      AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '2'))
+    ORDER BY CASE WHEN applied->'readback' IS NULL THEN 1 ELSE 0 END, applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
 async function saveSeoReadback(item,channelId,result) {
   await init();
   const r=await pool.query(`UPDATE amaana_seo_packages SET applied=jsonb_set(applied,'{readback}',$4::jsonb,true)
     WHERE video_id=$1 AND source->>'channelId'=$2 AND source->>'privacyStatus'='public'
-    AND applied=$3::jsonb AND applied->'readback' IS NULL`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
+    AND applied=$3::jsonb AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
+    AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '2'))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
   return r.rowCount===1;
 }
 async function seoReadbackCoverage(channelId) {
