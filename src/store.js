@@ -77,6 +77,13 @@ function init() {
         outcome TEXT NOT NULL CHECK (outcome IN ('draft_ready','no_change','held')),
         prepared_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS amaana_offline_gemma_jobs (
+        video_id TEXT NOT NULL, channel_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        state TEXT NOT NULL, model_attempt BOOLEAN NOT NULL DEFAULT FALSE,
+        draft JSONB, claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ,
+        PRIMARY KEY(video_id,fingerprint)
+      );
+      CREATE INDEX IF NOT EXISTS amaana_gemma_jobs_budget_idx ON amaana_offline_gemma_jobs(channel_id,claimed_at);
       CREATE TABLE IF NOT EXISTS amaana_video_analysis (
         video_id TEXT PRIMARY KEY REFERENCES amaana_seo_packages(video_id) ON DELETE CASCADE,
         analysis JSONB NOT NULL,
@@ -1278,6 +1285,50 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId) {
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+async function nextGemmaCandidate(channelId) {
+  await init();
+  const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,${localPreflightFingerprint} AS fingerprint
+    FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
+    LEFT JOIN amaana_offline_gemma_jobs g ON g.video_id=p.video_id AND g.fingerprint=${localPreflightFingerprint}
+    WHERE r.channel_id=$1 AND r.outcome='held' AND p.source->>'channelId'=$1
+      AND p.source->>'privacyStatus'='public' AND p.status IN ('queued','retry')
+      AND r.fingerprint=${localPreflightFingerprint} AND g.video_id IS NULL
+    ORDER BY r.prepared_at,p.video_id LIMIT 1`,[channelId]);
+  return r.rows[0]||null;
+}
+async function claimGemmaCandidate(item,channelId,cap,modelAttempt) {
+  await init();
+  if(!Number.isSafeInteger(cap)||cap<1||cap>12)return false;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-gemma-v1:' || $1,0))",[channelId]);
+    if(modelAttempt){
+      const budget=await client.query(`SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS used,
+        COUNT(*) FILTER(WHERE state IN ('provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
+          OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')::integer AS cooling
+        FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
+      if(budget.rows[0].used>=cap||budget.rows[0].cooling>0){await client.query('COMMIT');return false;}
+    }
+    const r=await client.query(`INSERT INTO amaana_offline_gemma_jobs(video_id,channel_id,fingerprint,state,model_attempt)
+      SELECT p.video_id,$1,$3,'claimed',$4 FROM amaana_seo_packages p
+      JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
+      WHERE p.video_id=$2 AND r.channel_id=$1 AND r.outcome='held' AND p.source->>'channelId'=$1
+      AND p.source->>'privacyStatus'='public' AND p.status IN ('queued','retry')
+      AND r.fingerprint=$3 AND ${localPreflightFingerprint}=$3 ON CONFLICT DO NOTHING`,[channelId,item.videoId,item.fingerprint,modelAttempt]);
+    await client.query('COMMIT');return r.rowCount===1;
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+async function finishGemmaCandidate(item,channelId,state,draft) {
+  await init();
+  if(!['verified_draft','held','provider_401','provider_403','provider_404','provider_429','provider_503','provider_error'].includes(state))return false;
+  const r=await pool.query(`UPDATE amaana_offline_gemma_jobs g SET state=$4,draft=$5::jsonb,finished_at=NOW()
+    FROM amaana_seo_packages p WHERE g.video_id=$2 AND g.channel_id=$1 AND g.fingerprint=$3 AND g.state='claimed'
+    AND p.video_id=g.video_id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+    AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3`,[channelId,item.videoId,item.fingerprint,state,JSON.stringify(draft)]);
+  return r.rowCount===1;
+}
+
 // Report actual scheduling eligibility separately from raw historical queue status.
 async function seoQueueEligibility(channelId) {
   await init();
@@ -1595,6 +1646,9 @@ module.exports = {
   seoQueueEligibility,
   listLocalSeoPreflightCandidates,
   offlineYoutubeProgress,
+  nextGemmaCandidate,
+  claimGemmaCandidate,
+  finishGemmaCandidate,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
   saveLocalSeoPreflight,
