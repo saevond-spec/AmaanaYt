@@ -60,6 +60,7 @@ fs.mkdirSync(uploadDir, { recursive: true });
 const nativeClips = createNativeClips({ root: uploadDir, video, binary: require('ffmpeg-static'), verifyExisting: isVerifiedGameplayResult });
 const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube,video,binary:require('ffmpeg-static'),root:uploadDir});
 const ownerEditReview=require('./owner-edit-review').createEditReview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
+const evidencePreview=require('./evidence-selected-preview').createEvidencePreview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
 
 const upload = multer({
   dest: uploadDir,
@@ -772,6 +773,18 @@ app.get('/api/edit-review/:kind.mp4',admin,async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     res.type('mp4').sendFile(file,{dotfiles:'allow'},error=>{if(error&&!res.headersSent)res.status(error.status||404).end();});
   }catch(e){next(e);}
+});
+
+app.get('/evidence-preview',admin,async(_req,res,next)=>{
+ try{
+  const state=await evidencePreview.status();
+  res.set('Cache-Control','private, no-store');
+  res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT selected gameplay preview</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Selected gameplay Short</h1><p>Owner-only preview of an evidence-selected moment. Original audio; no fabricated events or publication.</p><p>Status: '+state+'</p>'+(state==='ready'?'<video controls playsinline preload="metadata" src="/api/evidence-preview.mp4"></video>':'<p>Playback requires successful source and media validation.</p>')+'<p><a href="/evidence-preview">Refresh status</a> · <a href="/">Dashboard</a></p></main></body></html>');
+ }catch(e){next(e);}
+});
+app.get('/api/evidence-preview.mp4',admin,async(_req,res,next)=>{
+ try{const file=await evidencePreview.available();if(!file)return res.status(404).end();
+ res.set('Cache-Control','private, no-store');res.type('mp4').sendFile(file,{dotfiles:'allow'},e=>{if(e&&!res.headersSent)res.status(e.status||404).end();});}catch(e){next(e);}
 });
 
 app.get('/api/live-gameplay/status', admin, (_req, res) => {
@@ -1755,6 +1768,7 @@ store.init()
       void scheduleDueHighlightRetries();
       void approvedPreviewJob.run();
       void ownerEditReview.run();
+      void evidencePreview.run();
       if(process.env.AMAANA_EVIDENCE_EDIT_PLANNER==='true')void require('./evidence-first-edit-planner').report(store).catch(()=>console.warn('Evidence-first edit inventory unavailable'));
       const gameplayVision = video.gameplayVisionStatus();
       console.info(JSON.stringify({
