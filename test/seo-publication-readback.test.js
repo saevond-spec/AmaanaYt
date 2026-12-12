@@ -41,3 +41,30 @@ test('old mismatch is independently read and persisted with diagnostic fields',a
  const r=await auditPublishedMetadata({store,youtube:{getVideo:async()=>({...video,snippet:{...video.snippet,tags:['changed']}})},channelId});
  assert.equal(r.mismatch,1);assert.deepEqual(receipt.mismatchFields,['tags']);assert.equal(receipt.diagnosticVersion,3);assert.equal(receipt.tagDrift,'mixed');
 });
+
+test('50 independent receipts read in one API request; reordered results match exact identity',async()=>{
+ const rows=Array.from({length:50},(_,i)=>({...item,videoId:String(i).padStart(11,'0')}));
+ let requests=0,saved=0;
+ const store={listSeoReadbackCandidates:async(c,n)=>{assert.equal(n,50);return rows;},saveSeoReadback:async(i,c,r)=>{assert.equal(r.state,'verified');saved++;return true;}};
+ const youtube={videoMetadata:async(ids)=>{requests++;return ids.map(id=>({...video,id})).reverse();}};
+ const report=await auditPublishedMetadata({store,youtube,channelId,limit:50});
+ assert.equal(requests,1);assert.equal(report.verified,50);assert.equal(saved,50);
+});
+test('missing or foreign batch entries never become verified receipts',async()=>{
+ const rows=[{...item,videoId:'abcdefghijk'},{...item,videoId:'abcdefghij2'}];
+ let saved=0;
+ const store={listSeoReadbackCandidates:async()=>rows,saveSeoReadback:async()=>{saved++;return true;}};
+ const one=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:rows[0].videoId}]},channelId,limit:50});
+ assert.equal(one.verified,1);assert.equal(one.readErrors,1);assert.equal(saved,1);
+ const bad=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:'foreign0000'}]},channelId,limit:50});
+ assert.equal(bad.verified,0);assert.equal(bad.readErrors,1);assert.equal(saved,1);
+ const duplicate=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:rows[0].videoId},{...video,id:rows[0].videoId}]},channelId,limit:50});
+ assert.equal(duplicate.verified,0);assert.equal(duplicate.readErrors,1);assert.equal(saved,1);
+});
+test('batched quota failure persists no false verification',async()=>{
+ const rows=[{...item,videoId:'abcdefghijk'}];let saved=0;
+ const error=Object.assign(new Error('quotaExceeded'),{status:403,response:{status:403,data:{error:{errors:[{reason:'quotaExceeded'}]}}}});
+ const store={listSeoReadbackCandidates:async()=>rows,saveSeoReadback:async()=>{saved++;return true;}};
+ const r=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>{throw error;}},channelId,limit:50});
+ assert.equal(r.quotaBlocked,true);assert.equal(r.verified,0);assert.equal(saved,0);
+});
