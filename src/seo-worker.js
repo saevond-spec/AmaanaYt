@@ -471,16 +471,22 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         try {
         const {localDescriptionPackage}=require('./local-description-fallback');
         const {findMetadataConflicts}=require('./metadata-uniqueness');
-        let staged=0,inspected=0,held=0;
-        for(const candidate of await store.listLocalDescriptionCandidates(channel.id,500)){
+        const specialists=require('./local-seo-specialists');
+        let staged=0,inspected=0,held=0,verified=0,marketRanked=0;
+        const candidates=await store.listLocalDescriptionCandidates(channel.id,500);
+        const ordered=env.AMAANA_VIDIQ_TREND_PRIORITY==='true'?specialists.rankCandidates(candidates):candidates;
+        for(const candidate of ordered){
           if(staged>=3)break;
           inspected++;
           if(candidate.source?.channelId!==channel.id)continue;
           const pkg=localDescriptionPackage(candidate.source);
-          if(!pkg||findMetadataConflicts({title:pkg.titles.search[0],description:pkg.description,videoId:candidate.videoId,peers:metadataPeers}).length){held++;continue;}
+          if(!pkg||!specialists.verifyDescriptionSwap(candidate.source,pkg,channel.id)){held++;continue;}
+          verified++;
+          if(env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&specialists.marketRank(candidate.source)>0)marketRanked++;
+          if(findMetadataConflicts({title:pkg.titles.search[0],description:pkg.description,videoId:candidate.videoId,peers:metadataPeers}).length){held++;continue;}
           if(await store.stageLocalDescriptionPackage(candidate,channel.id,pkg))staged++;
         }
-        logger.info?.(JSON.stringify({event:'amaana_local_description_fallback',inspected,staged,held,aiCalls:0}));
+        logger.info?.(JSON.stringify({event:'amaana_local_description_fallback',inspected,staged,held,verified,marketRanked,aiCalls:0}));
         } catch(error) {
           logger.warn?.('Local description fallback deferred: '+String(error.message).slice(0,160));
         }
