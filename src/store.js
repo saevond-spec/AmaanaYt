@@ -1845,6 +1845,31 @@ async function recoverStaleSeoClaims() {
   return result.rowCount;
 }
 
+// Existing source-only review evidence; no model, API or publication side effects.
+async function listLocalDescriptionCandidates(channelId, limit=500) {
+  await init();
+  const bound=Math.max(1,Math.min(500,Number.isSafeInteger(limit)?limit:500));
+  const r=await pool.query(`SELECT p.video_id AS "videoId",p.source
+    FROM amaana_seo_packages p JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+      AND p.package IS NULL AND p.applied IS NULL AND p.auto_result IS NULL AND p.claim_token IS NULL
+      AND p.status IN ('queued','retry') AND r.fingerprint=${recentReviewFingerprint}
+      AND r.result->>'substantive'='true' AND r.result->'evidence'->>'descriptionOrigin'='existing_description'
+    ORDER BY p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
+  return r.rows;
+}
+async function stageLocalDescriptionPackage(item, channelId, pkg) {
+  await init();
+  const r=await pool.query(`UPDATE amaana_seo_packages SET package=$4::jsonb,status='ready',
+    generated_at=NOW(),updated_at=NOW(),error=NULL,next_attempt_at=NULL
+    WHERE video_id=$1 AND source->>'channelId'=$2 AND source->>'privacyStatus'='public'
+      AND source=$3::jsonb AND package IS NULL AND applied IS NULL AND auto_result IS NULL
+      AND claim_token IS NULL AND status IN ('queued','retry')`,
+    [item.videoId,channelId,JSON.stringify(item.source),JSON.stringify(pkg)]);
+  return r.rowCount===1;
+}
+
 async function claimSeoVideo(channelId = null) {
   await init();
   const token = crypto.randomUUID();
@@ -2142,6 +2167,8 @@ module.exports = {
   saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
   updateSeoContext,
+  listLocalDescriptionCandidates,
+  stageLocalDescriptionPackage,
   claimSeoVideo,
   recoverStaleSeoClaims,
   finishSeoVideo,
