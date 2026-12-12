@@ -443,7 +443,8 @@ function validateDownloadUrl(value) {
   return url;
 }
 
-async function downloadClip(urlValue, destination) {
+async function downloadClip(urlValue, destination, {maxBytes=500*1024*1024} = {}) {
+  if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>500*1024*1024) throw new Error('Invalid clip download limit');
   let url = validateDownloadUrl(urlValue);
   let response;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
@@ -455,8 +456,10 @@ async function downloadClip(urlValue, destination) {
   }
   if (!response.ok || !response.body) throw new Error(`Twitch clip download failed (${response.status})`);
   const contentLength = Number(response.headers.get('content-length') || 0);
-  if (contentLength > 500 * 1024 * 1024) throw new Error('Twitch clip is unexpectedly large');
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destination, { flags: 'wx' }));
+  if (contentLength > maxBytes) throw new Error('Twitch clip is unexpectedly large');
+  let received=0;
+  const limiter=new (require('stream').Transform)({transform(chunk,encoding,callback){received+=chunk.length;callback(received>maxBytes?new Error('Twitch clip exceeds download limit'):null,chunk);}});
+  await pipeline(Readable.fromWeb(response.body),limiter,fs.createWriteStream(destination,{flags:'wx'}));
 }
 
 module.exports = {
