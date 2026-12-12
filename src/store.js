@@ -70,6 +70,13 @@ function init() {
         result JSONB NOT NULL,
         checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS amaana_offline_youtube_receipts (
+        video_id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('draft_ready','no_change','held')),
+        prepared_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
       CREATE TABLE IF NOT EXISTS amaana_video_analysis (
         video_id TEXT PRIMARY KEY REFERENCES amaana_seo_packages(video_id) ON DELETE CASCADE,
         analysis JSONB NOT NULL,
@@ -1223,6 +1230,54 @@ async function saveLocalSeoPreflight(candidate, result, channelId) {
   return saved.rowCount === 1;
 }
 
+// Campaign progress counts distinct videos rather than repeated attempts.
+async function offlineYoutubeProgress(channelId) {
+  await init();
+  const r=await pool.query("SELECT COUNT(*)::integer AS prepared, COUNT(*) FILTER (WHERE outcome='draft_ready')::integer AS \"draftsReady\", COUNT(*) FILTER (WHERE outcome='no_change')::integer AS \"noChange\", COUNT(*) FILTER (WHERE outcome='held')::integer AS held FROM amaana_offline_youtube_receipts WHERE channel_id=$1",[channelId]);
+  return r.rows[0];
+}
+async function listOfflineYoutubeCandidates(channelId, version, limit=50) {
+  await init();
+  const bounded=Math.max(1,Math.min(100,Number.isSafeInteger(limit)?limit:50));
+  const r=await pool.query(
+    `SELECT p.video_id AS "videoId", p.source,p.context,${localPreflightFingerprint} AS fingerprint
+      FROM amaana_seo_packages p
+      LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id
+      LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+        AND p.status IN ('queued','retry') AND r.video_id IS NULL
+        AND (a.fingerprint IS DISTINCT FROM ${localPreflightFingerprint} OR a.version IS DISTINCT FROM $2)
+      ORDER BY CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
+        CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
+        p.created_at ASC,p.video_id ASC LIMIT $3`,[channelId,version,bounded]);
+  return r.rows;
+}
+async function saveOfflineYoutubePreparation(candidate,result,channelId) {
+  await init();
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-offline-youtube-v1:' || $1,0))",[channelId]);
+    const count=await client.query('SELECT COUNT(*)::integer AS n FROM amaana_offline_youtube_receipts WHERE channel_id=$1',[channelId]);
+    if(count.rows[0].n>=1000){await client.query('COMMIT');return false;}
+    const prior=await client.query('SELECT 1 FROM amaana_offline_youtube_receipts WHERE video_id=$1',[candidate.videoId]);
+    if(prior.rowCount){await client.query('COMMIT');return false;}
+    const saved=await client.query(
+      `INSERT INTO amaana_seo_local_preflight (video_id,fingerprint,version,result)
+      SELECT p.video_id,$2,$3,$4::jsonb FROM amaana_seo_packages p
+      WHERE p.video_id=$1 AND p.source->>'channelId'=$5 AND p.source->>'privacyStatus'='public'
+        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$2
+      ON CONFLICT (video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,version=EXCLUDED.version,
+        result=EXCLUDED.result,checked_at=NOW()
+      WHERE amaana_seo_local_preflight.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+         OR amaana_seo_local_preflight.version IS DISTINCT FROM EXCLUDED.version`,[candidate.videoId,candidate.fingerprint,result.version,JSON.stringify(result),channelId]);
+    if(saved.rowCount!==1){await client.query('COMMIT');return false;}
+    const outcome=['draft_ready','no_change'].includes(result.localDraft?.state)?result.localDraft.state:'held';
+    await client.query('INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome) VALUES($1,$2,$3,$4)',[candidate.videoId,channelId,candidate.fingerprint,outcome]);
+    await client.query('COMMIT');return true;
+  } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 // Report actual scheduling eligibility separately from raw historical queue status.
 async function seoQueueEligibility(channelId) {
   await init();
@@ -1539,6 +1594,9 @@ module.exports = {
   seoCounts,
   seoQueueEligibility,
   listLocalSeoPreflightCandidates,
+  offlineYoutubeProgress,
+  listOfflineYoutubeCandidates,
+  saveOfflineYoutubePreparation,
   saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
   updateSeoContext,

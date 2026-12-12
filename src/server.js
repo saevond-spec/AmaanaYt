@@ -15,6 +15,7 @@ const video = require('./video');
 const tiktok = require('./tiktok');
 const { createShortViewMonitor, TIKTOK_VIEW_THRESHOLD } = require('./short-views');
 const { createSeoWorker } = require('./seo-worker');
+const { createOfflineYoutubeWorker } = require('./offline-youtube-worker');
 const { createChannelTagWorker } = require('./channel-tag-worker');
 const { createMonetizationWorker } = require('./monetization-worker');
 const { createSeoMarket, detectGame } = require('./seo-market');
@@ -586,6 +587,7 @@ const twitchHighlightDiscovery = createTwitchHighlightDiscovery({
   liveAgentMode: process.env.LIVE_HIGHLIGHT_AGENTS !== 'false',
   visualGameplayVerificationAvailable: () => video.gameplayVisionStatus().enabled
 });
+const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
 let highlightRetryScanRunning = false;
 async function scheduleDueHighlightRetries() {
   if (highlightRetryScanRunning) return;
@@ -743,6 +745,8 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
     next(error);
   }
 });
+
+app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
 app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.status()));
 
@@ -1732,6 +1736,7 @@ store.init()
         liveCaptureIntervalMs: DEFAULT_LIVE_CAPTURE_INTERVAL_MS
       }));
       twitchHighlightDiscovery.start();
+      offlineYoutubeWorker.start();
       void scanTwitchVods();
       void optimizeTwitchStream();
       void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));

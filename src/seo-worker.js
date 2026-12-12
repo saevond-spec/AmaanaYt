@@ -814,7 +814,13 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     });
   }
 
-  return { schedule, run, registerUpload, status, setBackfill, resumeAfterYouTubeReconnect };
+  function scheduleOfflineBacklog() {
+    if (running || scheduled || Date.now() < youtubeAuthBlockedUntil || Date.now() - lastRun < 15 * 60 * 1000) return false;
+    schedule(true);
+    return true;
+  }
+
+  return { schedule, scheduleOfflineBacklog, run, registerUpload, status, setBackfill, resumeAfterYouTubeReconnect };
 }
 
 module.exports = { VIDIQ_OWNER_REVIEW_REASON, addVidIQReviewGate, createSeoWorker };

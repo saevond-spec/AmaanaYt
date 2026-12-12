@@ -1,0 +1,47 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createOfflineYoutubeWorker,TARGET}=require('../src/offline-youtube-worker');
+function fixture({mode='offline',quota=false,paused=false,channelId=TARGET}={}){
+ const clock=Date.parse('2026-12-12T03:10:00Z'),calls=[],logs=[];
+ const state={lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:mode==='offline'?'not_live':'live',live:mode==='live'}};
+ if(mode==='unknown')state.lastLiveRunError='network';
+ const worker=createOfflineYoutubeWorker({env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>clock,liveStatus:()=>state,logger:{info:x=>logs.push(JSON.parse(x))},
+ store:{getSeoSyncState:async()=>({channelId,enabled:!paused,completed:true}),seoQueueEligibility:async()=>({total:12,runnableNow:7,retryDeferred:3,generating:1,excluded:1}),
+ seoCounts:async()=>({appliedTotal:42}),offlineYoutubeProgress:async()=>({prepared:calls.filter(x=>x.startsWith('local:')).length,draftsReady:0,noChange:0,held:calls.filter(x=>x.startsWith('local:')).length}),listOfflineYoutubeCandidates:async()=>[{source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay',description:'',durationSeconds:30,tags:[]},context:{},videoId:'owned',fingerprint:'x'},{source:{channelId:'foreign',privacyStatus:'public'},videoId:'foreign'}],
+ saveOfflineYoutubePreparation:async(c)=>{calls.push('local:'+c.videoId);return true;}},
+ youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{calls.push('seo');return true;}},
+ monetization:{inventoryStatus:async()=>({totalDiscovered:20,monetized:3,eligibleOff:1,unverified:16,inventoryComplete:false}),status:()=>({enabled:true,authorizationBlocked:false}),schedule:()=>calls.push('monetization')},
+ channelTags:{enabled:true,schedule:()=>calls.push('tags')},quotaBlock:async()=>quota?{blockedUntil:clock+60000,reason:'daily quota'}:null});
+ return {worker,calls,logs};
+}
+test('offline queue performs local preparation during API quota exhaustion and dispatches no API worker',async()=>{
+ const {worker,calls}=fixture({quota:true});const r=await worker.run();
+ assert.equal(r.mode,'offline_local_only_quota');assert.equal(r.localSaved,1);assert.deepEqual(calls,['local:owned']);assert.equal(r.queue.seoPending,12);assert.equal(r.queue.seoRunnable,7);assert.equal(r.directYouTubeApiCalls,0);
+});
+test('offline queue wakes existing schedulers with clear quota and does not repeat within interval',async()=>{
+ const {worker,calls}=fixture();const r=await worker.run();assert.equal(r.mode,'offline_queue_checked');assert.deepEqual(calls,['local:owned','seo','monetization','tags']);await worker.run();assert.equal(calls.length,4);
+});
+test('live, stale/failed stream state and foreign channels fail closed',async()=>{
+ for(const opts of [{mode:'live'},{mode:'unknown'},{channelId:'wrong'}]){const {worker,calls}=fixture(opts);await worker.run();assert.deepEqual(calls,[]);}
+});
+test('owner SEO pause is respected',async()=>{
+ const {worker,calls}=fixture({paused:true});await worker.run();assert.deepEqual(calls,['monetization','tags']);
+});
+
+test('1000-video simulation survives restart, quota block, live interruption and cap',async()=>{
+ let clock=Date.parse('2026-12-12T03:10:00Z'),live=false,receipts=new Set(),writes=0,dispatches=0,cycles=0;
+ const candidates=Array.from({length:1200},(_,i)=>({videoId:'fixture-'+i,fingerprint:'f'+i,source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay '+i,description:'',tags:[],durationSeconds:30},context:{}}));
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:true}),seoQueueEligibility:async()=>({total:1200,runnableNow:1200}),seoCounts:async()=>({appliedTotal:0}),
+ offlineYoutubeProgress:async()=>({prepared:receipts.size,draftsReady:0,noChange:0,held:receipts.size}),
+ listOfflineYoutubeCandidates:async(_c,_v,limit)=>candidates.filter(c=>!receipts.has(c.videoId)).slice(0,limit),
+ saveOfflineYoutubePreparation:async(c)=>{if(receipts.has(c.videoId)||receipts.size>=1000)return false;receipts.add(c.videoId);writes++;return true;}};
+ const make=()=>createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:live?'live':'not_live',live}}),
+ youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{dispatches++;return true;}},
+ monetization:{inventoryStatus:async()=>null,status:()=>({enabled:true}),schedule:()=>dispatches++},channelTags:{enabled:true,schedule:()=>dispatches++},
+ quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
+ let w=make();
+ for(let i=0;i<20;i++){if(i===10)w=make();if(i===5){live=true;await w.run();assert.equal(receipts.size,250);clock+=300000;live=false;}
+ const r=await w.run();cycles++;assert.equal(r.campaign.prepared,(i+1)*50);clock+=300000;}
+ const r=await make().run();assert.equal(r.campaign.remaining,0);assert.equal(writes,1000);assert.equal(receipts.size,1000);assert.equal(dispatches,0);assert.equal(cycles,20);
+});
