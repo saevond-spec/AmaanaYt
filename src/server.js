@@ -31,7 +31,8 @@ const { createBatchQueue, createHighlightProcessor, findDueHighlightRetries,
   shouldPullForwardAllowedTwitchDownloadHost, shouldRequeueTwitchSegmentDurationFailure } = require('./highlight-pipeline');
 const { createTwitchHighlightDiscovery, DEFAULT_LIVE_SCAN_INTERVAL_MS,
   DEFAULT_LIVE_CAPTURE_INTERVAL_MS } = require('./twitch-highlight-discovery');
-const { resumableTwitchClipDrafts, resumableHighlightBatchDrafts } = require('./highlight-job-recovery');
+const { resumableTwitchClipDrafts, resumableHighlightBatchDrafts, singleClipUploadUncertain } = require('./highlight-job-recovery');
+const { getYouTubeDataApiQuotaBlock, callYouTubeDataApi } = require('./youtube-quota');
 const { clipRetryDelayMs, isRetryableCommunityClipError, isVerifiedGameplayResult, reuseOrVerifyGameplay } = require('./twitch-community-clips');
 const { publishApprovedDraft } = require('./draft-publication');
 const { auditVideo, channelSuggestions, problem, assertVideoMatchesCatalog } = require('./seo-publish');
@@ -379,8 +380,11 @@ async function processTwitchClipDraft(id) {
     let draft = await store.getDraft(id);
     if (!draft || draft.sourceType !== 'twitch_vod' || draft.status === 'awaiting_owner_approval' ||
         draft.status === 'excluded_by_owner') return;
-    if (draft.discoverySource === 'twitch_community_clip' && draft.youtubeVideoId) {
-      await store.updateDraft(id, { status: 'awaiting_owner_approval', error: null });
+    if (draft.youtubeVideoId || singleClipUploadUncertain(draft)) return;
+    const quotaBlock = await getYouTubeDataApiQuotaBlock(store);
+    if (quotaBlock) {
+      await store.updateDraft(id,{status:'clip_retry_wait',productionState:'retry_scheduled',
+        nextClipAttemptAt:new Date(quotaBlock.blockedUntil+60000).toISOString(),error:'YouTube quota pause before clip processing'});
       return;
     }
     if (draft.discoverySource === 'twitch_community_clip') {
@@ -460,7 +464,6 @@ async function processTwitchClipDraft(id) {
     }
     await video.validateShort(shortPath, draft.duration);
 
-    await store.updateDraft(id, { status: 'uploading_private_to_youtube' });
     const hasVodTimestamp = /^\d+$/.test(String(draft.vodId || '')) && Number.isFinite(Number(draft.startSeconds));
     const sourceUrl = hasVodTimestamp
       ? 'https://www.twitch.tv/videos/' + draft.vodId + '?t=' + Math.floor(draft.startSeconds) + 's'
@@ -474,16 +477,21 @@ async function processTwitchClipDraft(id) {
       '',
       '#Saevond #Gaming #Shorts'
     ].join('\n');
-    const uploaded = await youtube.uploadPrivate({
-      filePath: shortPath,
-      title: draft.title,
-      description,
-      tags: ['@saevond', 'gaming', 'livestream highlights', 'Shorts'],
-      madeForKids: false
+    const intentId=crypto.randomUUID();
+    const uploaded = await callYouTubeDataApi(store, async () => {
+      const claim=await store.claimYoutubeUpload(id,intentId);
+      if(!claim.claimed)return null;
+      return youtube.uploadPrivate({
+        filePath:shortPath,title:draft.title,description,
+        tags:['@saevond','gaming','livestream highlights','Shorts'],madeForKids:false
+      });
     });
+    if(!uploaded)return;
+    if(!uploaded.id)throw Error('YouTube upload response has no video ID; reconcile before retry');
     await store.updateDraft(id, {
       youtubeVideoId: uploaded.id,
-      status: 'awaiting_owner_approval',
+      youtubeUploadIntentId:null,youtubeUploadIntentCreatedAt:null,
+      status: 'awaiting_owner_approval',mediaValidation:'passed',
       error: null,
       processedAt: new Date().toISOString()
     });
@@ -511,7 +519,15 @@ async function processTwitchClipDraft(id) {
     console.error(`Twitch clip job ${id} failed:`, error.message);
     const latest = await store.getDraft(id).catch(() => null);
     if (latest && latest.youtubeVideoId) {
-      await store.updateDraft(id, { status: 'awaiting_owner_approval', error: null }).catch(() => {});
+      return;
+    } else if(latest && singleClipUploadUncertain(latest)){
+      // An upload may have reached YouTube. Never clear the intent or replay it.
+      await store.updateDraft(id,{status:'clip_upload_uncertain',productionState:'upload_uncertain',
+        nextClipAttemptAt:null,error:cleanText(error.message,500)}).catch(()=>{});
+    } else if(latest && error.youtubeDataApiQuotaBlock){
+      await store.updateDraft(id,{status:'clip_retry_wait',productionState:'retry_scheduled',
+        nextClipAttemptAt:new Date(error.youtubeDataApiQuotaBlock.blockedUntil+60000).toISOString(),
+        error:'YouTube quota pause before upload claim'}).catch(()=>{});
     } else if (latest && latest.discoverySource === 'twitch_community_clip' &&
         latest.status !== 'uploading_private_to_youtube' && Number(latest.clipAttemptCount) < 8 &&
         isRetryableCommunityClipError(error)) {
@@ -600,8 +616,9 @@ async function scheduleDueHighlightRetries() {
         enqueueHighlightBatch(draft.id);
         continue;
       }
-      if (draft.sourceType === 'twitch_vod' && draft.discoverySource === 'twitch_community_clip' &&
-          draft.status === 'clip_retry_wait' && Date.parse(draft.nextClipAttemptAt || '') <= timestamp) {
+      if (draft.sourceType === 'twitch_vod' && draft.status === 'clip_retry_wait' &&
+          !draft.youtubeVideoId && !singleClipUploadUncertain(draft) &&
+          Date.parse(draft.nextClipAttemptAt || '') <= timestamp) {
         enqueueClipProcessing(draft.id);
         continue;
       }
@@ -1625,6 +1642,9 @@ app.post('/api/drafts/:id/retry', admin, async (req, res, next) => {
   try {
     const draft = await store.getDraft(req.params.id);
     if (!draft) return res.status(404).json({ error: 'Draft not found' });
+    if (singleClipUploadUncertain(draft) || draft.sourceType==='twitch_vod' && draft.youtubeVideoId) {
+      return res.status(409).json({error:'Existing or uncertain YouTube upload must be reconciled before retry'});
+    }
     const retryable = ['clip_failed', 'clip_partial', 'clip_retry_wait'].includes(draft.status) ||
       draft.sourceType === 'twitch_highlight_batch' && Boolean(draft.error);
     if (!['twitch_vod', 'twitch_highlight_batch'].includes(draft.sourceType) || !retryable) {
