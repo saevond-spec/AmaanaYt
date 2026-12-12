@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { hasProtectedPublication, isPlaceholderTestTitle } = require('./gameplay-intake-guard');
 const { Pool } = require('pg');
 const { prioritizeSeoAutoCandidates } = require('./seo-priority');
+const { trendPrioritySql,activeRows,snapshot }=require('./vidiq-trend-priority');
 const SEO_AUTOPILOT_VERSION = require('./seo-autopilot-version');
 
 function databaseConnectionString(value, production = false) {
@@ -1512,6 +1513,18 @@ async function offlineHeldReasons(channelId,version) {
 
 // One set-based channel inventory. Historical receipts and applied markers
 // are not proof that the current YouTube metadata has been published.
+async function vidiqTrendCoverage(channelId) {
+  await init();
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!activeRows().length)return {active:false,eligible:0};
+  const r=await pool.query(`WITH ranked AS (SELECT status,${trendPrioritySql()} AS priority FROM amaana_seo_packages
+    WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public')
+    SELECT COUNT(*) FILTER(WHERE priority>0)::integer AS eligible,
+    COUNT(*) FILTER(WHERE priority>0 AND status IN ('queued','retry'))::integer AS queued,
+    COUNT(*) FILTER(WHERE priority>0 AND status IN ('ready','needs_review'))::integer AS "alreadyPackaged"
+    FROM ranked`,[channelId]);
+  return {active:true,source:snapshot.source,observedAt:snapshot.observedAt,expiresAt:snapshot.expiresAt,...r.rows[0],additionalRequests:0};
+}
+
 async function offlineChannelCoverage(channelId,version) {
   await init();
   let databaseProvider='unverified';
@@ -1775,6 +1788,7 @@ async function claimSeoVideo(channelId = null) {
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day' THEN 0 ELSE 1 END,
         CASE WHEN last_attempt_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN 1 ELSE 0 END,
+        ${process.env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&channelId==='UC8C-RJ78JgAYHcNzptz2r7w'?trendPrioritySql():'(CASE WHEN 1=1 THEN 0 END)'} DESC,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'
           THEN (source->>'publishedAt')::timestamptz END DESC NULLS LAST,
@@ -2022,6 +2036,7 @@ module.exports = {
   recentPublicReviewProgress,
   offlineHeldReasons,
   offlineChannelCoverage,
+  vidiqTrendCoverage,
   offlineViralBenchmark,
   getOfflineSeoHint,
   nextGemmaCandidate,
