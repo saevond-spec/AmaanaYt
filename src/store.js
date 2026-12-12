@@ -1534,7 +1534,7 @@ async function millionViewCampaignCoverage(channelId) {
       to_char((NOW() AT TIME ZONE 'UTC')-INTERVAL '28 days','YYYY-MM-DD"T"HH24:MI:SS') AS since28,
       to_char((NOW() AT TIME ZONE 'UTC')-INTERVAL '7 days','YYYY-MM-DD"T"HH24:MI:SS') AS since7
     ), drafts AS (
-      SELECT payload FROM amaana_drafts WHERE payload->>'sourceType'='twitch_highlight_short'
+      SELECT payload FROM amaana_drafts WHERE (payload->>'sourceType'='twitch_highlight_short' OR (payload->>'sourceType'='twitch_vod' AND payload->>'discoverySource' IN ('twitch_community_clip','twitch_live_capture','twitch_auto_marker')))
       AND payload->>'status' IS DISTINCT FROM 'excluded_by_owner'
     ), owned AS (
       SELECT DISTINCT ON (p.video_id) p.video_id,p.source,d.payload FROM drafts d
@@ -1555,7 +1555,7 @@ async function millionViewCampaignCoverage(channelId) {
       COALESCE(SUM(fresh_views),0)::text AS "freshSampleLifetimeViews",
       (SELECT COUNT(*)::integer FROM drafts WHERE payload->>'status'='awaiting_owner_approval'
         AND payload->>'mediaValidation'='passed' AND payload->>'publicationStatus' IS DISTINCT FROM 'published') AS "readyNotPublished",
-      (SELECT COUNT(*)::integer FROM drafts WHERE payload->>'status'='youtube_upload_uncertain'
+      (SELECT COUNT(*)::integer FROM drafts WHERE (payload->>'status' IN ('youtube_upload_uncertain','clip_upload_uncertain','uploading_private_to_youtube') AND NULLIF(payload->>'youtubeVideoId','') IS NULL)
         OR (NULLIF(payload->>'youtubeUploadIntentId','') IS NOT NULL AND NULLIF(payload->>'youtubeVideoId','') IS NULL)) AS "ambiguousUploads"
     FROM sampled CROSS JOIN bounds b`,[channelId]);
   const stats=r.rows[0];
