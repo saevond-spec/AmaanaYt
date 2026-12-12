@@ -1298,7 +1298,7 @@ async function nextGemmaCandidate(channelId) {
 }
 async function claimGemmaCandidate(item,channelId,cap,modelAttempt) {
   await init();
-  if(!Number.isSafeInteger(cap)||cap<1||cap>12)return false;
+  if(!Number.isSafeInteger(cap)||cap<1||cap>2)return false;
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
