@@ -527,14 +527,15 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
     if (edit) {
       try {
-        await youtube.updateVideoSeo(videoId, video, edit);
+        const accepted = await youtube.updateVideoSeo(videoId, video, edit);
+        const providerReceipt = require('./seo-tag-drift').acceptedSnippetReceipt(accepted, videoId, channel.id);
         const oldApplied = item.applied;
         const originalDescription = oldApplied && item.source.description === oldApplied.description
           ? oldApplied.originalDescription : item.source.description;
         const originalTags = oldApplied && sameTags(item.source.tags, oldApplied.tags)
           ? oldApplied.originalTags : item.source.tags;
         const applied = { ...edit, originalDescription, originalTags, at: new Date().toISOString(),
-          packageGeneratedAt: generation, privacyStatus };
+          packageGeneratedAt: generation, privacyStatus, ...(providerReceipt ? { providerReceipt } : {}) };
         await store.markSeoApplied(videoId, applied);
         await store.upsertSeoVideo(videoId, { ...item.source, ...edit });
         video.snippet = { ...video.snippet, ...edit };
