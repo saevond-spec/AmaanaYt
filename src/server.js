@@ -466,22 +466,11 @@ async function processTwitchClipDraft(id) {
     }
     await video.validateShort(shortPath, draft.duration);
 
-    const hasVodTimestamp = /^\d+$/.test(String(draft.vodId || '')) && Number.isFinite(Number(draft.startSeconds));
-    const sourceUrl = hasVodTimestamp
-      ? 'https://www.twitch.tv/videos/' + draft.vodId + '?t=' + Math.floor(draft.startSeconds) + 's'
-      : draft.twitchUrl || 'https://clips.twitch.tv/' + draft.twitchClipId;
-    const description = [
-      draft.reason || (draft.discoverySource === 'twitch_community_clip'
-        ? 'Gameplay-verified community clip from a Saevond livestream.'
-        : 'AI-detected highlight from a Saevond livestream.'),
-      '',
-      `Full Twitch VOD: ${sourceUrl}`,
-      '',
-      '#Saevond #Gaming #Shorts'
-    ].join('\n');
+    const description = require('./upload-intent-evidence').singleClipDescription(draft);
     const intentId=crypto.randomUUID();
     const uploaded = await callYouTubeDataApi(store, async () => {
-      const claim=await store.claimYoutubeUpload(id,intentId);
+      const claim=await store.claimYoutubeUpload(id,intentId,new Date().toISOString(),
+        {title:draft.title,description,duration:draft.duration});
       if(!claim.claimed)return null;
       return youtube.uploadPrivate({
         filePath:shortPath,title:draft.title,description,

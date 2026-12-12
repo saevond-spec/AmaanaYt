@@ -384,7 +384,7 @@ async function updateDraft(id, patch) {
   }
 }
 
-async function claimYoutubeUpload(id, intentId, createdAt = new Date().toISOString()) {
+async function claimYoutubeUpload(id, intentId, createdAt = new Date().toISOString(), metadata = null) {
   if (!String(id || '').trim() || !String(intentId || '').trim() || !Number.isFinite(Date.parse(createdAt))) {
     throw Object.assign(new Error('A draft ID, upload intent ID, and valid timestamp are required'), { status: 400 });
   }
@@ -409,6 +409,8 @@ async function claimYoutubeUpload(id, intentId, createdAt = new Date().toISOStri
       productionState: 'uploading_private_to_youtube',
       youtubeUploadIntentId: String(intentId),
       youtubeUploadIntentCreatedAt: new Date(createdAt).toISOString(),
+      ...(metadata ? { youtubeUploadMetadata: { title: metadata.title, description: metadata.description,
+        duration: metadata.duration } } : {}),
       youtubeUploadError: null,
       nextClipAttemptAt: null,
       updatedAt: new Date().toISOString()
@@ -1552,7 +1554,8 @@ async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
     ORDER BY id LIMIT 101`);
   const drafts=d.rows.map(r=>r.payload);
   if(drafts.length>100)return {state:'review_limit_exceeded',automaticBinding:false,automaticRetry:false};
-  const titles=[...new Set(drafts.map(x=>x.title).filter(x=>typeof x==='string'&&x.trim()))];
+  const {uploadEvidence}=require('./upload-intent-evidence');
+  const titles=[...new Set(drafts.map(x=>uploadEvidence(x).title).filter(x=>typeof x==='string'&&x.trim()))];
   const v=await pool.query(`SELECT p.video_id AS "videoId",p.source,
     EXISTS(SELECT 1 FROM amaana_drafts d WHERE d.payload->>'youtubeVideoId'=p.video_id) AS linked
     FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
@@ -1923,6 +1926,9 @@ async function seoReadbackCoverage(channelId) {
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='verified')::integer AS verified,
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch')::integer AS mismatch,
     COUNT(*) FILTER(WHERE applied->'readback' IS NULL)::integer AS unchecked,
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->'mismatchFields' ? 'title')::integer AS "titleMismatches",
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->'mismatchFields' ? 'description')::integer AS "descriptionMismatches",
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->'mismatchFields' ? 'tags')::integer AS "tagMismatches",
     COUNT(*) FILTER(WHERE applied->'readback' IS NOT NULL AND applied->'readback'->>'state' NOT IN ('verified','metadata_mismatch'))::integer AS other
     FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
     AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL`,[channelId]);
