@@ -5,7 +5,7 @@ const {getYouTubeDataApiQuotaBlock}=require('./youtube-quota');
 const {createCooperativeWorkers}=require('./offline-gemma-workers');
 const {recoverLocalDraft,RECOVERY_VERSION}=require('./offline-evidence-recovery');
 const TARGET='UC8C-RJ78JgAYHcNzptz2r7w';
-const CAMPAIGN_TARGET=1000,MAX_BATCH=50,INTERVAL=5*60*1000,MAX_LIVE_AGE=12*60*1000;
+const CAMPAIGN_TARGET=1000,MAX_BATCH=100,LOCAL_BUDGET_MS=60000,INTERVAL=5*60*1000,MAX_LIVE_AGE=12*60*1000;
 function offlineMode(live,now){
  const age=now-Date.parse(live?.lastLiveRunAt||'');
  if(!Number.isFinite(age)||age<0||age>MAX_LIVE_AGE||live.lastLiveRunError||live.liveRunning||live.lastLiveRunResult?.notConnected)return 'stream_status_unverified';
@@ -21,7 +21,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
  async function run(){
   if(!enabled||running||lastStart!==null&&now()-lastStart<INTERVAL)return status();
   running=true;lastStart=now();
-  let report={enabled,checkedAt:new Date(lastStart).toISOString(),mode:'checking',localInspected:0,localSaved:0,localDraftsReady:0,dispatch:[],directYouTubeApiCalls:0};
+  let report={enabled,checkedAt:new Date(lastStart).toISOString(),mode:'checking',localInspected:0,localSaved:0,localDraftsReady:0,inlineRecovered:0,inlineCachedTerms:0,dispatch:[],directYouTubeApiCalls:0};
   async function check(){
    report.mode=offlineMode(liveStatus(),now());
    if(report.mode!=='offline')return;
@@ -33,6 +33,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    report.queue={seoPending:safeCount(queue?.total),seoRunnable:safeCount(queue?.runnableNow),seoDeferred:safeCount(queue?.retryDeferred),seoGenerating:safeCount(queue?.generating),seoExcluded:safeCount(queue?.excluded),seoApplied:safeCount(counts?.appliedTotal),monetizationDiscovered:safeCount(inventory?.totalDiscovered),monetizedVerified:safeCount(inventory?.monetized),monetizationEligibleOff:safeCount(inventory?.eligibleOff),monetizationUnverified:safeCount(inventory?.unverified),monetizationInventoryComplete:inventory?.inventoryComplete===true};
    const resumeAt=block?block.blockedUntil+(/daily quota/i.test(block.reason||'')?60000:0):0;
    report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
+   const localDeadline=now()+LOCAL_BUDGET_MS;
    let progress=await store.offlineYoutubeProgress(TARGET);
    const summarize=p=>({target:CAMPAIGN_TARGET,prepared:p.prepared,draftsReady:p.draftsReady,noChange:p.noChange,held:p.held,remaining:Math.max(0,CAMPAIGN_TARGET-p.prepared)});
    report.campaign=summarize(progress);
@@ -40,14 +41,21 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     const limit=Math.min(MAX_BATCH,CAMPAIGN_TARGET-progress.prepared);
     const items=await store.listOfflineYoutubeCandidates(TARGET,LOCAL_PREFLIGHT_VERSION,limit);
     for(const item of items.slice(0,limit)){
+     if(now()>=localDeadline)break;
      if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
      if(item.source?.channelId!==TARGET||item.source?.privacyStatus!=='public')continue;
      const result=localMetadataPreflight(item.source,item.context);
      result.localDraft=localMetadataDraft(item.source,item.context);
+     let recovered=null;
+     if(result.localDraft.state==='needs_evidence'){
+      const candidate=recoverLocalDraft(item.source,item.analysis);
+      if(candidate.state==='draft_ready'){recovered=candidate;result.localDraft={...candidate,recoveryVersion:RECOVERY_VERSION};}
+     }
      report.localInspected++;
      if(!await store.saveOfflineYoutubePreparation(item,result,TARGET))continue;
      report.localSaved++;
      if(result.localDraft.state==='draft_ready')report.localDraftsReady++;
+     if(recovered){report.inlineRecovered++;report.inlineCachedTerms+=recovered.evidence.cachedAnalysisTermsReused;}
     }
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
@@ -56,7 +64,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     report.recovery={reviewed:0,saved:0,draftsReady:0,stillHeld:0,cachedTermsReused:0,aiCalls:0};
     const held=await store.listOfflineRecoveryCandidates(TARGET,RECOVERY_VERSION,25);
     for(const item of held.slice(0,25)){
-     if(offlineMode(liveStatus(),now())!=='offline')break;
+     if(now()>=localDeadline||offlineMode(liveStatus(),now())!=='offline')break;
      if(item.source?.channelId!==TARGET||item.source?.privacyStatus!=='public')continue;
      const result=recoverLocalDraft(item.source,item.analysis);
      report.recovery.reviewed++;

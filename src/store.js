@@ -1253,9 +1253,10 @@ async function listOfflineYoutubeCandidates(channelId, version, limit=50) {
   await init();
   const bounded=Math.max(1,Math.min(100,Number.isSafeInteger(limit)?limit:50));
   const r=await pool.query(
-    `SELECT p.video_id AS "videoId", p.source,p.context,${localPreflightFingerprint} AS fingerprint
+    `SELECT p.video_id AS "videoId", p.source,p.context,v.analysis,${localPreflightFingerprint} AS fingerprint
       FROM amaana_seo_packages p
       LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id
+      LEFT JOIN amaana_video_analysis v ON v.video_id=p.video_id
       LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
       WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
         AND p.status IN ('queued','retry') AND r.video_id IS NULL
