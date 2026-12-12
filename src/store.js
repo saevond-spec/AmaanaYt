@@ -1263,7 +1263,7 @@ async function listOfflineYoutubeCandidates(channelId, version, limit=50, channe
       LEFT JOIN amaana_video_analysis v ON v.video_id=p.video_id
       LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
       WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
-        AND p.status IN ('queued','retry') AND r.video_id IS NULL
+        AND p.status IN ('queued','retry') AND (r.video_id IS NULL OR ($4::boolean AND r.outcome<>'held' AND r.fingerprint IS DISTINCT FROM ${localPreflightFingerprint}))
         AND ($4::boolean OR a.fingerprint IS DISTINCT FROM ${localPreflightFingerprint} OR a.version IS DISTINCT FROM $2)
       ORDER BY CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
         CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
@@ -1278,8 +1278,8 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId,channelW
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-offline-youtube-v1:' || $1,0))",[channelId]);
     const count=await client.query('SELECT COUNT(*)::integer AS n FROM amaana_offline_youtube_receipts WHERE channel_id=$1',[channelId]);
     if(channelWide!==true&&count.rows[0].n>=1000){await client.query('COMMIT');return false;}
-    const prior=await client.query('SELECT 1 FROM amaana_offline_youtube_receipts WHERE video_id=$1',[candidate.videoId]);
-    if(prior.rowCount){await client.query('COMMIT');return false;}
+    const prior=await client.query('SELECT channel_id,fingerprint,outcome FROM amaana_offline_youtube_receipts WHERE video_id=$1',[candidate.videoId]);
+    if(prior.rowCount&&(channelWide!==true||prior.rows[0].channel_id!==channelId||prior.rows[0].fingerprint===candidate.fingerprint||prior.rows[0].outcome==='held')){await client.query('COMMIT');return false;}
     const saved=await client.query(
       `INSERT INTO amaana_seo_local_preflight (video_id,fingerprint,version,result)
       SELECT p.video_id,$2,$3,$4::jsonb FROM amaana_seo_packages p
@@ -1294,8 +1294,11 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId,channelW
     const receipt=await client.query(`INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome,preparation)
       SELECT p.video_id,$2,$3,$4,$5::jsonb FROM amaana_seo_packages p
       WHERE p.video_id=$1 AND p.source->>'channelId'=$2 AND p.source->>'privacyStatus'='public'
-        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3 ON CONFLICT DO NOTHING`,
-        [candidate.videoId,channelId,candidate.fingerprint,outcome,JSON.stringify(result)]);
+        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3
+      ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,outcome=EXCLUDED.outcome,preparation=EXCLUDED.preparation
+        WHERE $6::boolean AND amaana_offline_youtube_receipts.channel_id=EXCLUDED.channel_id
+          AND amaana_offline_youtube_receipts.outcome<>'held' AND amaana_offline_youtube_receipts.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint`,
+        [candidate.videoId,channelId,candidate.fingerprint,outcome,JSON.stringify(result),channelWide===true]);
     if(receipt.rowCount!==1){await client.query('ROLLBACK');return false;}
     await client.query('COMMIT');return true;
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
@@ -1378,7 +1381,7 @@ async function offlineChannelCoverage(channelId,version) {
     COUNT(*) FILTER(WHERE privacy='unlisted')::integer AS "unlistedCatalog",
     COUNT(*) FILTER(WHERE privacy IS NULL OR privacy NOT IN ('public','private','unlisted'))::integer AS "unknownPrivacy",
     COUNT(*) FILTER(WHERE privacy='public' AND status IN ('queued','retry'))::integer AS "publicQueue",
-    COUNT(*) FILTER(WHERE privacy='public' AND status IN ('queued','retry') AND NOT has_receipt)::integer AS "unpreparedPublicQueue",
+    COUNT(*) FILTER(WHERE privacy='public' AND status IN ('queued','retry') AND (NOT has_receipt OR (current_receipt IS NOT TRUE AND outcome<>'held')))::integer AS "unpreparedPublicQueue",
     COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE)::integer AS "currentReceipts",
     COUNT(*) FILTER(WHERE privacy='public' AND has_receipt AND current_receipt IS NOT TRUE)::integer AS "staleReceipts",
     COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE AND outcome='draft_ready')::integer AS "currentDrafts",
