@@ -2,6 +2,7 @@
 const {localMetadataDraft}=require('./seo-local-draft');
 const {recoverLocalDraft}=require('./offline-evidence-recovery');
 const {localMetadataPreflight}=require('./seo-local-preflight');
+const {youtubeTagCharacters}=require('./channel-tags');
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
 const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
 const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all |previous |prior )?instructions|system prompt|as an ai|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
@@ -15,6 +16,8 @@ function recentSeoDraft(source={},context={},analysis=null){
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
  /\b(?:test upload|placeholder|untitled|do not publish)\b/i.test(source.title))return fail('source_constraints');
  const title=source.title.trim(),desc=source.description;
+ const tags=base.proposal?.tags||source.tags;
+ if(Buffer.byteLength(desc,'utf8')>5000||tags.length>30||tags.some(t=>typeof t!=='string'||!t.trim()||/[\u0000-\u001f\u007f]/u.test(t))||youtubeTagCharacters(tags)>500)return fail('source_constraints');
  const topicTerms=new Set(tokens(title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
  if(topicTerms.size<2)return fail('insufficient_topic_evidence');
  // Only verbatim owner-authored sentences may introduce new descriptive claims.
@@ -54,7 +57,7 @@ function recentSeoDraft(source={},context={},analysis=null){
  const titleChanged=proposedTitle!==title,descriptionChanged=proposedDescription!==desc;
  if(!titleChanged&&!descriptionChanged)return fail('no_substantive_evidence_supported_change');
  return {version:2,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
- proposal:{title:proposedTitle,description:proposedDescription,tags:base.proposal?.tags||source.tags},
+ proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
 }
