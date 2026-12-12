@@ -59,6 +59,7 @@ const publicDir = path.resolve(__dirname, '../public');
 fs.mkdirSync(uploadDir, { recursive: true });
 const nativeClips = createNativeClips({ root: uploadDir, video, binary: require('ffmpeg-static'), verifyExisting: isVerifiedGameplayResult });
 const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube,video,binary:require('ffmpeg-static'),root:uploadDir});
+const ownerEditReview=require('./owner-edit-review').createEditReview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
 
 const upload = multer({
   dest: uploadDir,
@@ -767,6 +768,22 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
 app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.status()));
+app.get('/edit-review', admin, async (_req,res,next)=>{
+  try{
+    const states=await ownerEditReview.status();
+    res.set('Cache-Control','private, no-store');
+    res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT private review</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>AmaanaYT — private edit review</h1><p>Actual owned Twitch footage. These are regenerated benchmark previews, not verified viral performers.</p><p><a href="/edit-review">Refresh status</a> · <a href="/">Dashboard</a></p>'+[['fast','10-second tempo edit'],['hd','20-second HD audio edit']].map(([k,title])=>'<section><h2>'+title+'</h2><p>Status: '+states[k]+'</p>'+(states[k]==='ready'?'<video controls playsinline preload="metadata" src="/api/edit-review/'+k+'.mp4"></video>':'<p>Playback becomes available only after validation.</p>')+'</section>').join('')+'</main></body></html>');
+  }catch(e){next(e);}
+});
+app.get('/edit-review.css',(_req,res)=>res.type('css').send('body{font-family:system-ui;background:#14161b;color:#f5f5f5;margin:0}main{max-width:720px;margin:auto;padding:20px}video{width:100%;max-width:360px;max-height:70vh;background:#000}a{color:#9dc8ff}section{padding:12px 0;border-top:1px solid #555}'));
+app.get('/api/edit-review/:kind.mp4',admin,async(req,res,next)=>{
+  try{
+    const file=await ownerEditReview.available(req.params.kind);
+    if(!file)return res.status(404).end();
+    res.set('Cache-Control','private, no-store');
+    res.type('mp4').sendFile(file,{dotfiles:'allow'},error=>{if(error&&!res.headersSent)res.status(error.status||404).end();});
+  }catch(e){next(e);}
+});
 
 app.get('/api/live-gameplay/status', admin, (_req, res) => {
   const vision = video.gameplayVisionStatus();
@@ -1748,6 +1765,7 @@ store.init()
       market.schedule();
       void scheduleDueHighlightRetries();
       void approvedPreviewJob.run();
+      void ownerEditReview.run();
       const gameplayVision = video.gameplayVisionStatus();
       console.info(JSON.stringify({
         event: 'gameplay_vision_config',
