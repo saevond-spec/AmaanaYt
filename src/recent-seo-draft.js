@@ -5,7 +5,7 @@ const {localMetadataPreflight}=require('./seo-local-preflight');
 const {youtubeTagCharacters}=require('./channel-tags');
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
 const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
-const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all |previous |prior )?instructions|system prompt|as an ai|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
+const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all\s+|previous\s+|prior\s+|earlier\s+)*instructions|system prompt|as an ai|make up|invent(?:ed)?\s+(?:facts|claims|events)|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
 const generic=new Set('video gameplay gaming stream live clip short shorts highlight highlights match ranked game watch part episode the and with for from this full'.split(' '));
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
