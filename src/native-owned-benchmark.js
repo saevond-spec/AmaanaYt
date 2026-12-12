@@ -4,6 +4,7 @@ const {performance}=require('node:perf_hooks');
 const {createHash}=require('node:crypto');
 const {connectionOptions,renderNative,selectHighlights}=require('./native-clips-shadow');
 const {sampleMotion,motionWindows}=require('./native-motion');
+const {inspectBounds}=require('./native-benchmark-bounds');
 async function claim(env,run,Pool=require('pg').Pool){
  const p=new Pool(connectionOptions(env));
  try{const r=await p.query('SELECT public.amaana_claim_media_benchmark($1) AS claimed',[run]);return r.rows[0]?.claimed===true;}finally{await p.end();}
@@ -21,12 +22,13 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
  if(!/^\d+$/.test(owner))throw Error('owner_unverified');
  let selected,archive,verified;
  let scanned=0,refsChecked=0,returnedClips=0;
+ const excluded=new Set();
  const eligible=c=>String(c.broadcaster_id)===owner&&Number(c.duration)>=10&&Number(c.duration)<=60&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id||'');
  const score=c=>Math.log1p(Math.max(0,Number(c.view_count)||0))+.5*(Number(c.duration)>=20?1:0);
  const refs=new Map();
  if(store?.listDrafts){
   const drafts=await store.listDrafts();
-  const excluded=new Set(drafts.filter(d=>d.status==='excluded_by_owner').map(d=>String(d.vodId||'')));
+  for(const d of drafts)if(d.status==='excluded_by_owner'&&d.vodId)excluded.add(String(d.vodId));
   for(const d of drafts){
    if(d.status==='excluded_by_owner'||excluded.has(String(d.vodId||'')))continue;
    const add=(id,ownerId,vodId,proof)=>{if(String(ownerId)!==owner||!proof||!/^[A-Za-z0-9_-]{1,100}$/.test(id||''))return;if(!refs.has(id))refs.set(id,{id,vodId:String(vodId||'')});};
@@ -41,7 +43,7 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
   }
  }
  if(!selected)for(const vod of snapshot.videos.slice(0,12)){
-  if(String(vod.user_id)!==owner)continue;
+  if(String(vod.user_id)!==owner||excluded.has(String(vod.id)))continue;
   scanned++;
   const clips=await twitch.listClipsForVod(vod,{maxPages:1});returnedClips+=clips.length;
   const candidates=clips.filter(c=>eligible(c)&&String(c.video_id)===String(vod.id)).sort((a,b)=>score(b)-score(a));
@@ -58,10 +60,12 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
  await twitch.downloadClip(d.landscape_download_url,source,{maxBytes:80*1024*1024});
  const downloadMs=Math.round(performance.now()-downloadStart),st=await fs.stat(source);
  const media=await video.inspectMedia(source);
- if(media.durationSeconds<10||media.durationSeconds>60||media.width/media.height<1.6||Math.abs(media.durationSeconds-Number(verified.duration))>1.5)throw Error('media_outside_bounds');
+ const bounds=inspectBounds(media,verified.duration);
+ if(!bounds.ok){log({state:'blocked',reason:bounds.reason,clipId:selected.id,vodId:String(archive.id),sourceBytes:st.size,downloadMs,archivesScanned:scanned,refsChecked,returnedClips,...bounds});return;}
+ const analysisDuration=bounds.analysisDuration;
  const scanStart=performance.now();
- const samples=media.durationSeconds>20?await sampleMotion(binary,source,media.durationSeconds):[],windows=motionWindows(samples,media.durationSeconds);
- const [best]=selectHighlights(windows,media.durationSeconds,1);
+ const samples=analysisDuration>20?await sampleMotion(binary,source,analysisDuration):[],windows=motionWindows(samples,analysisDuration);
+ const [best]=selectHighlights(windows,analysisDuration,1);
  const scanMs=Math.round(performance.now()-scanStart);
  if(!best)throw Error('no_candidate');
  const length=best.end-best.start;
@@ -74,7 +78,7 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
  const legacyMedia=await video.validateShort(legacy,length),legacyMs=Math.round(performance.now()-l);
  const nativeBytes=(await fs.stat(output)).size,legacyBytes=(await fs.stat(legacy)).size;
  const hash=createHash('sha256');for await(const chunk of require('node:fs').createReadStream(output))hash.update(chunk);
- log({state:'verified_owned_media_render',clipId:selected.id,vodId:String(archive.id),archivesScanned:scanned,refsChecked,returnedClips,sourceBytes:st.size,sourceDuration:media.durationSeconds,sourceWidth:media.width,sourceHeight:media.height,downloadMs,scanMs,sampledChanges:samples.length,candidates:windows.length,signal:best.signal,windowStart:best.start,windowEnd:best.end,nativeMs,legacyMs,nativeBytes,legacyBytes,nativeWidth:nativeMedia.width,nativeHeight:nativeMedia.height,nativeDuration:nativeMedia.durationSeconds,legacyDuration:legacyMedia.durationSeconds,sha256:hash.digest('hex'),totalMs:Math.round(performance.now()-started),gameplaySemanticsVerified:false});
+ log({state:'verified_owned_media_render',clipId:selected.id,vodId:String(archive.id),archivesScanned:scanned,refsChecked,returnedClips,sourceBytes:st.size,sourceDuration:media.durationSeconds,reportedDuration:bounds.reportedDuration,analysisDuration,sourceWidth:media.width,sourceHeight:media.height,downloadMs,scanMs,sampledChanges:samples.length,candidates:windows.length,signal:best.signal,windowStart:best.start,windowEnd:best.end,nativeMs,legacyMs,nativeBytes,legacyBytes,nativeWidth:nativeMedia.width,nativeHeight:nativeMedia.height,nativeDuration:nativeMedia.durationSeconds,legacyDuration:legacyMedia.durationSeconds,sha256:hash.digest('hex'),totalMs:Math.round(performance.now()-started),gameplaySemanticsVerified:false});
  }catch(e){log({state:'blocked',reason:/^(owner_unverified|ownership_changed|landscape_unavailable|media_outside_bounds|no_candidate)$/.test(e.message)?e.message:'media_or_runtime_error',httpStatus:Number(e.status)||null});}
  finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});}
 }
