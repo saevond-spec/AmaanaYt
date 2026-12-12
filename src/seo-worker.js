@@ -600,10 +600,12 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             await markYouTubeQuotaBlocked(state, market.getQuotaBlockedUntil());
           }
           const comparisonPeers = metadataPeers.filter((peer) => String(peer.videoId) !== String(job.videoId));
+          const localDraftHint=typeof store.getOfflineSeoHint==='function'&&job.source.privacyStatus==='public'
+            ?await store.getOfflineSeoHint(job.videoId,channel.id,job.claimToken).catch(()=>null):null;
           let generated = await generate(job.source, context, {
             apiKey: env.SEO_AI_API_KEY, model: env.SEO_AI_MODEL,
             baseUrl, fallbackModel, secondaryNativeModel, finalNativeModel,
-            analysis, marketEvidence, metadataPeers: comparisonPeers,
+            analysis, marketEvidence, metadataPeers: comparisonPeers, localDraftHint,
             timeoutMs: env.SEO_AI_TIMEOUT_MS, circuitBreaker,
             beforeRequest: beforeAiRequest,
             ...(sleep ? { sleep } : {}),
