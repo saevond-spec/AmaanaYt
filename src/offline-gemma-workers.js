@@ -1,6 +1,6 @@
 'use strict';
 const {ensureCreatorTag,youtubeTagCharacters}=require('./channel-tags');
-const MODEL='gemma-4-26b-a4b-it',CAP=12;
+const MODEL='gemma-4-26b-a4b-it',CAP=2,MIN_CRITICAL_VIEWS=1000;
 const normalize=s=>String(s||'').normalize('NFKC').trim().replace(/\s+/g,' ');
 function evidenceWorker(source){
  if(source?.privacyStatus!=='public')return null;
@@ -27,6 +27,26 @@ function verificationWorker(evidence,answer,source){
  if(JSON.stringify(proposed)===JSON.stringify(evidence.originalTags))return null;
  return {title:String(source.title||''),description:String(source.description||''),tags:proposed,scope:'existing_public_metadata_only',footageVerified:false,automaticPublication:false};
 }
+// Model calls are reserved for high-impact, ambiguous ranking of already-grounded
+// alternatives. Missing footage, invented keywords and routine cleanup are not AI jobs.
+function criticalEvidence(source){
+ const views=String(source?.viewCount??'');
+ if(!/^\d{1,16}$/.test(views)||Number(views)<MIN_CRITICAL_VIEWS)return null;
+ const evidence=evidenceWorker(source);
+ if(!evidence||evidence.originalTags.length<2)return null;
+ const words=s=>normalize(s).toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
+ const anchored=new Set(evidence.originalTags.flatMap(words).filter(w=>w.length>=3));
+ const existing=new Set(evidence.originalTags.map(t=>normalize(t).toLowerCase()));
+ const options=evidence.allowed.filter(t=>{
+  if(existing.has(normalize(t).toLowerCase()))return false;
+  const tokens=words(t);
+  return new Set(tokens.filter(w=>anchored.has(w))).size>=2&&
+    Boolean(verificationWorker(evidence,{tags:[t]},source));
+ });
+ // If at most five viable tags exist, a model is unnecessary to select five.
+ if(options.length<6)return null;
+ return {...evidence,allowed:options};
+}
 async function gemmaWorker(evidence,{key,fetchFn=fetch}){
  const response=await fetchFn('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{
   method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},redirect:'error',signal:AbortSignal.timeout(30000),
@@ -43,24 +63,25 @@ function createCooperativeWorkers({store,env=process.env,fetchFn,now=Date.now}){
  async function run(channelId,isOffline){
   const report={enabled,model:MODEL,dailyCap:CAP,evidenceReviewed:0,modelAttempts:0,verifiedDrafts:0,held:0,automaticPublication:false};
   if(!enabled)return {...report,state:'disabled'};
-  if(!key)return {...report,state:'gemma_key_unavailable'};
   if(!isOffline())return {...report,state:'stream_state_changed'};
   const item=await store.nextGemmaCandidate(channelId);
   if(!item)return {...report,state:'no_candidate'};
-  const evidence=evidenceWorker(item.source);
+  const evidence=criticalEvidence(item.source);
   report.evidenceReviewed++;
+  if(evidence&&!key)return {...report,state:'gemma_key_unavailable'};
   const claim=await store.claimGemmaCandidate(item,channelId,CAP,Boolean(evidence));
   if(!claim)return {...report,state:'budget_or_claim_blocked'};
-  if(!evidence){await store.finishGemmaCandidate(item,channelId,'held',null);return {...report,held:1,state:'insufficient_public_evidence'};}
+  if(!evidence){await store.finishGemmaCandidate(item,channelId,'held',null);return {...report,held:1,state:'not_critical_local_hold'};}
   if(!isOffline()){await store.finishGemmaCandidate(item,channelId,'held',null);return {...report,held:1,state:'stream_state_changed'};}
   report.modelAttempts++;
   let answer;
   try{answer=await gemmaWorker(evidence,{key,fetchFn});}
   catch(e){const state=[401,403,404,429,503].includes(e.status)?'provider_'+e.status:'provider_error';await store.finishGemmaCandidate(item,channelId,state,null);return {...report,held:1,state};}
-  const draft=verificationWorker(evidence,answer,item.source);
+  if(!isOffline()){await store.finishGemmaCandidate(item,channelId,'held',null);return {...report,held:1,state:'stream_state_changed'};}
+ const draft=verificationWorker(evidence,answer,item.source);
   const saved=await store.finishGemmaCandidate(item,channelId,draft?'verified_draft':'held',draft);
   return {...report,verifiedDrafts:draft&&saved?1:0,held:draft&&saved?0:1,state:draft&&saved?'draft_verified':'held'};
  }
  return {run};
 }
-module.exports={evidenceWorker,gemmaWorker,verificationWorker,createCooperativeWorkers,MODEL,CAP};
+module.exports={evidenceWorker,criticalEvidence,gemmaWorker,verificationWorker,createCooperativeWorkers,MODEL,CAP,MIN_CRITICAL_VIEWS};
