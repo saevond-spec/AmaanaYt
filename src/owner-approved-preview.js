@@ -33,6 +33,7 @@ function createApprovedPreviewJob({store,twitch,youtube,video,binary,root,env=pr
    const block=await getYouTubeDataApiQuotaBlock(store,t);
    if(block&&block.blockedUntil+60000>t){log('quota_deferred',{resumeAt:new Date(block.blockedUntil+60000).toISOString()});return;}
    let draft=await store.getDraft(ID);
+   if(draft&&(draft.ownerApprovedPreview!==CONSENT||draft.twitchClipId!==CLIP)){log('draft_identity_mismatch');finished=true;return;}
    if(draft?.status==='excluded_by_owner'||draft?.publicationStatus==='excluded'||draft?.publicationStatus==='ambiguous'||draft?.status==='preview_upload_uncertain')return;
    if(draft?.publicationStatus==='published'){
     if(draft.previewPublicReadback===true){finished=true;return;}
