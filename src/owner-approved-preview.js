@@ -4,6 +4,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 const {editOwnedPreview,active}=require('./trend-audio-editor');
 const {getYouTubeDataApiQuotaBlock,callYouTubeDataApi}=require('./youtube-quota');
 const {publishApprovedDraft}=require('./draft-publication');
+const {resolveBenchmarkSource}=require('./benchmark-source-identity');
 const {isPlaceholderTestTitle,isNonGameplayTestClip}=require('./gameplay-intake-guard');
 const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const CLIP='InnocentBrightMosquitoNotATK-S7RBJAdurl1Z1wes';
@@ -48,10 +49,10 @@ function createApprovedPreviewJob({store,twitch,youtube,video,binary,root,env=pr
    if(!draft?.youtubeVideoId){
     const snap=await twitch.listRecentArchivedVods({first:30,maxPages:1,includeSnapshot:true});
     const owner=String(snap.ownerId||''),clip=await twitch.getClip(CLIP);
-    if(!ownsClip(clip,owner)){log('source_identity_unverified');return;}
-    const vodId=String(clip.video_id),vod=snap.videos?.find(v=>String(v.id)===vodId);
-    if(vod&&isPlaceholderTestTitle(vod.title)){log('test_source_excluded');return;}
     const drafts=await store.listDrafts();
+    const source=resolveBenchmarkSource(clip,owner,drafts,snap.videos||[]);
+    if(!source.ok){log('source_identity_unverified',{reason:source.reason});return;}
+    const vodId=source.vodId;
     if(blockedDraft(drafts,vodId)){log('source_excluded_or_upload_uncertain');return;}
     if(!draft){
      draft=await store.addDraft({id:ID,sourceType:'twitch_vod',discoverySource:'twitch_owner_approved_trend_preview',vodId,twitchClipId:CLIP,twitchBroadcasterId:owner,twitchEditorId:owner,duration:10,title:TITLE,description:DESC,tags:TAGS,ownerApprovedPreview:CONSENT,status:'preview_preparing',publicationStatus:'pending',autoPublishEligible:false,createdAt:new Date(t).toISOString()});
