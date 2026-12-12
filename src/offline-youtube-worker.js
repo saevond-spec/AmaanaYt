@@ -73,6 +73,25 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     }
     Object.assign(report.recentPublic,await store.recentPublicReviewProgress(TARGET));
    }
+   // Complete the same substantive review for the entire owned public catalog.
+   // Recent work shares fingerprints and is not reprocessed in the archive lane.
+   if(state.enabled!==false&&channelWide&&typeof store.listRecentPublicReview==='function'&&typeof store.saveRecentPublicReview==='function'&&typeof store.recentPublicReviewProgress==='function'){
+    report.publicCopyCoverage={reviewedThisCycle:0,savedThisCycle:0,aiCalls:0};
+    if(canWork()){
+     const archive=await store.listRecentPublicReview(TARGET,500,true);
+     for(let offset=0;offset<archive.length&&canWork();offset+=25){
+      const batch=archive.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public')
+        .map(item=>({item,result:require('./recent-seo-draft').recentSeoDraft(item.source,item.context,item.analysis)}));
+      report.publicCopyCoverage.reviewedThisCycle+=batch.length;
+      if(!canWork())break;
+      const saved=new Set(await store.saveRecentPublicReview(batch,TARGET,true));
+      for(const entry of batch)if(saved.has(entry.item.videoId))report.publicCopyCoverage.savedThisCycle++;
+     }
+    }
+    Object.assign(report.publicCopyCoverage,await store.recentPublicReviewProgress(TARGET,true));
+    report.publicCopyCoverage.catalogScanComplete=state.completed===true;
+   }
+
    if(priorityRecovery){
     report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
     if(typeof store.offlineHeldReasons==='function')report.heldReasons=await store.offlineHeldReasons(TARGET,RECOVERY_VERSION);
