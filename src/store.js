@@ -25,9 +25,16 @@ const pool = new Pool({
 
 let initialized;
 
-function init() {
-  if (!initialized) {
-    initialized = pool.query(`
+// Rollouts can overlap the old instance's queue transactions. Serialize schema
+// initialization and retry only transient PostgreSQL lock conflicts.
+async function initializeSchema() {
+  for(let attempt=0;attempt<5;attempt++){
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '8s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-schema-v1',0))");
+      await client.query(`
       CREATE TABLE IF NOT EXISTS amaana_state (
         key TEXT PRIMARY KEY,
         value JSONB NOT NULL,
@@ -139,7 +146,17 @@ function init() {
       CREATE INDEX IF NOT EXISTS amaana_youtube_search_snapshots_recent_idx
         ON amaana_youtube_search_snapshots (video_id, period_end DESC);
     `);
+      await client.query('COMMIT');
+      return;
+    }catch(error){
+      await client.query('ROLLBACK').catch(()=>{});
+      if(!['40P01','55P03','40001'].includes(error.code)||attempt===4)throw error;
+    }finally{client.release();}
+    await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
   }
+}
+function init() {
+  if(!initialized)initialized=initializeSchema().catch(error=>{initialized=undefined;throw error;});
   return initialized;
 }
 
