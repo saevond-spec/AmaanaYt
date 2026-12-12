@@ -17,7 +17,7 @@ function createEditReview({root,store,twitch,video,binary,env=process.env,now=Da
   try{const st=await fs.lstat(file);if(!st.isFile()||st.isSymbolicLink()||st.size<=0||st.size>20*1024*1024)return null;
   if(now()-st.mtimeMs>TTL){await fs.rm(file,{force:true});return null;}return file;}catch{return null;}
  }
- async function status(){return Object.fromEntries(await Promise.all(Object.keys(files).map(async k=>[k,(await available(k))?'ready':states[k]])));}
+ async function status(){return Object.fromEntries(await Promise.all(Object.keys(files).map(async k=>[k,(await available(k))?'ready':states[k]==='ready'?'expired':states[k]])));}
  async function run(){
   if(env.AMAANA_OWNER_EDIT_REVIEW!=='dec12-v147-v148'||running||attempted)return;
   running=true;attempted=true;let work;
