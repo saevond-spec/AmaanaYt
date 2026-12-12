@@ -38,6 +38,46 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    let progress=await store.offlineYoutubeProgress(TARGET);
    const summarize=p=>({target:CAMPAIGN_TARGET,prepared:p.prepared,draftsReady:p.draftsReady,noChange:p.noChange,held:p.held,remaining:Math.max(0,CAMPAIGN_TARGET-p.prepared)});
    report.campaign=summarize(progress);
+   const priorityRecovery=channelWide&&typeof store.saveOfflineRecoveryBatch==='function'&&typeof store.listOfflineRecoveryCandidates==='function';
+   const canWork=()=>now()<localDeadline&&offlineMode(liveStatus(),now())==='offline';
+   if(state.enabled!==false&&priorityRecovery){
+    report.recovery={reviewed:0,saved:0,draftsReady:0,stillHeld:0,cachedTermsReused:0,aiCalls:0};
+    const held=await store.listOfflineRecoveryCandidates(TARGET,RECOVERY_VERSION,100);
+    for(let offset=0;offset<held.length&&canWork();offset+=25){
+     const batch=held.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public')
+       .map(item=>({item,result:recoverLocalDraft(item.source,item.analysis)}));
+     report.recovery.reviewed+=batch.length;
+     if(!canWork())break;
+     const saved=new Set(await store.saveOfflineRecoveryBatch(batch,TARGET));
+     for(const {item,result} of batch)if(saved.has(item.videoId)){
+      report.recovery.saved++;
+      if(result.state==='draft_ready'){report.recovery.draftsReady++;report.recovery.cachedTermsReused+=result.evidence.cachedAnalysisTermsReused;}
+      else report.recovery.stillHeld++;
+     }
+    }
+   }
+   if(state.enabled!==false&&channelWide&&typeof store.listRecentPublicReview==='function'&&typeof store.saveRecentPublicReview==='function'&&typeof store.recentPublicReviewProgress==='function'){
+    report.recentPublic={target:200,reviewedThisCycle:0,savedThisCycle:0,aiCalls:0};
+    if(canWork()){
+     const recent=await store.listRecentPublicReview(TARGET,200);
+     for(let offset=0;offset<recent.length&&canWork();offset+=25){
+      const batch=recent.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public').map(item=>{
+       let result=localMetadataDraft(item.source,item.context);
+       if(result.state==='needs_evidence')result=recoverLocalDraft(item.source,item.analysis);
+       return {item,result};
+      });
+      report.recentPublic.reviewedThisCycle+=batch.length;
+      if(!canWork())break;
+      const saved=await store.saveRecentPublicReview(batch,TARGET);
+      report.recentPublic.savedThisCycle+=saved.length;
+     }
+    }
+    Object.assign(report.recentPublic,await store.recentPublicReviewProgress(TARGET));
+   }
+   if(priorityRecovery){
+    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
+    if(typeof store.offlineHeldReasons==='function')report.heldReasons=await store.offlineHeldReasons(TARGET,RECOVERY_VERSION);
+   }
    if(state.enabled!==false&&queue?.total>0&&(channelWide||progress.prepared<CAMPAIGN_TARGET)){
     const limit=channelWide?MAX_BATCH:Math.min(MAX_BATCH,CAMPAIGN_TARGET-progress.prepared);
     const items=await store.listOfflineYoutubeCandidates(TARGET,LOCAL_PREFLIGHT_VERSION,limit,channelWide);
@@ -76,6 +116,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
+   if(!priorityRecovery) {
    if(state.enabled!==false&&typeof store.listOfflineRecoveryCandidates==='function'&&typeof store.saveOfflineRecovery==='function'){
     report.recovery={reviewed:0,saved:0,draftsReady:0,stillHeld:0,cachedTermsReused:0,aiCalls:0};
     const held=await store.listOfflineRecoveryCandidates(TARGET,RECOVERY_VERSION,25);
@@ -91,6 +132,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     }
     report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
     if(typeof store.offlineHeldReasons==='function')report.heldReasons=await store.offlineHeldReasons(TARGET,RECOVERY_VERSION);
+   }
    }
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
    if(state.enabled!==false&&env.AMAANA_GEMMA_WORKERS==='true'){
