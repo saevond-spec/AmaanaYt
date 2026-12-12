@@ -36,10 +36,11 @@ test('real synthetic fixture compares and decodes both renderers, cleans tempora
  listClipsForVod:async()=>[c],getClip:async()=>c,waitForClipDownload:async()=>({landscape_download_url:'fixture'}),
  downloadClip:async(u,p,opts)=>{assert.equal(opts.maxBytes,80*1024*1024);await fs.copyFile(fixture,p);}
  },logger:{info:x=>logs.push(JSON.parse(x))}});
- assert.equal(logs[0].state,'verified_owned_media_render');assert.equal(logs[0].nativeWidth,720);assert.equal(logs[0].nativeHeight,1280);
- assert.equal(logs[0].nativeDuration,12);assert.equal(logs[0].legacyDuration,12);
- assert.ok(logs[0].nativeBytes>0&&logs[0].legacyBytes>0);assert.match(logs[0].sha256,/^[a-f0-9]{64}$/);
- assert.equal(logs[0].published,false);assert.equal(logs[0].visionCalls,0);
+ assert.deepEqual(logs.map(x=>x.state),['source_verified','native_render_verified','verified_owned_media_render']);
+ assert.equal(logs.at(-1).state,'verified_owned_media_render');assert.equal(logs.at(-1).nativeWidth,720);assert.equal(logs.at(-1).nativeHeight,1280);
+ assert.equal(logs.at(-1).nativeDuration,12);assert.equal(logs.at(-1).legacyDuration,12);
+ assert.ok(logs.at(-1).nativeBytes>0&&logs.at(-1).legacyBytes>0);assert.match(logs.at(-1).sha256,/^[a-f0-9]{64}$/);
+ assert.equal(logs.at(-1).published,false);assert.equal(logs.at(-1).visionCalls,0);
  assert.deepEqual(await fs.readdir(root),['fixture.mp4']);
 });
 
@@ -75,4 +76,9 @@ test('archive search is bounded to twelve broadcasts',async()=>{
  listClipsForVod:async()=>[]
  },logger:{info:x=>logs.push(JSON.parse(x))}});
  assert.equal(logs[0].archivesScanned,12);assert.equal(logs[0].archivesAvailable,30);assert.equal(logs[0].returnedClips,0);
+});
+
+test('benchmark reports a precise failing stage without leaking error details',async()=>{
+ const logs=[];await benchmark({env,claimRun:async()=>true,twitch:{listRecentArchivedVods:async()=>{throw Object.assign(Error('private fixture secret'),{code:'ETIMEDOUT'});}},logger:{info:x=>logs.push(JSON.parse(x))}});
+ assert.equal(logs[0].stage,'archive_discovery');assert.equal(logs[0].code,'ETIMEDOUT');assert.ok(!JSON.stringify(logs).includes('private fixture secret'));
 });
