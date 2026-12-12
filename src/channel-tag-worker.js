@@ -53,7 +53,11 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
       if (!progress) progress = freshState(channel?.id || 'unknown');
       progress.checkedAt = new Date(now()).toISOString();
       rootState.creatorTagSync = progress;
-      await store.saveSeoSyncState(rootState);
+      if (typeof store.saveCreatorTagSyncState === 'function') {
+        await store.saveCreatorTagSyncState(progress);
+      } else {
+        await store.saveSeoSyncState(rootState);
+      }
     };
     const fail = async (videoId, error) => {
       if (!progress) progress = freshState(channel?.id || 'unknown');
