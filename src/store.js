@@ -1928,7 +1928,7 @@ async function requeueSeoAuthorizationFailures() {
   return result.rowCount;
 }
 
-async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILOT_VERSION) {
+async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILOT_VERSION, catalogComplete = false) {
   await init();
   const result = await pool.query(`SELECT video_id AS "videoId", status,
       CASE WHEN status = 'ready' THEN 0
@@ -1949,6 +1949,8 @@ async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILO
         OR auto_result->>'autopilotVersion' IS DISTINCT FROM $1
         OR (auto_result->>'packageGeneratedAt')::timestamptz IS DISTINCT FROM generated_at
         OR (auto_result->>'state' = 'retry' AND (auto_result->>'at')::timestamptz < NOW() - INTERVAL '1 hour')
+        OR ($2::boolean AND auto_result->>'state' = 'skipped'
+          AND COALESCE(auto_result->>'reason', '') ~* 'metadata catalog is incomplete')
         OR (auto_result->>'state' = 'skipped'
           AND COALESCE(auto_result->>'reason', '') ~* '(closely matches existing channel metadata|metadata catalog is incomplete)'
           AND (auto_result->>'at')::timestamptz < NOW() - INTERVAL '24 hours')
@@ -1956,7 +1958,7 @@ async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILO
         OR ((auto_result->>'packageGeneratedAt')::timestamptz = generated_at
           AND auto_result->>'thumbnailState' IS NULL)
         OR (auto_result->>'thumbnailState' = 'retry' AND (auto_result->>'at')::timestamptz < NOW() - INTERVAL '1 hour'))
-    ORDER BY generated_at ASC NULLS LAST, video_id ASC`, [autopilotVersion]);
+    ORDER BY generated_at ASC NULLS LAST, video_id ASC`, [autopilotVersion, catalogComplete === true]);
   return prioritizeSeoAutoCandidates(result.rows, limit);
 }
 

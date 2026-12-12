@@ -575,7 +575,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
   async function publishPending(limit = 20, currentPublicMetadata = null,
     catalogComplete = Array.isArray(currentPublicMetadata)) {
-    const candidates = await store.listSeoAutoCandidates(limit, SEO_AUTOPILOT_VERSION);
+    const candidates = await store.listSeoAutoCandidates(limit, SEO_AUTOPILOT_VERSION, catalogComplete === true);
     logger.info?.('SEO metadata and thumbnail candidates: ' + candidates.length);
     let processed = 0;
     for (const candidate of candidates) {

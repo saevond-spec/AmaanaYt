@@ -22,7 +22,12 @@ test('candidate scan requeues results written by an older autopilot version', as
     assert.match(candidateQuery[0],
       /auto_result->>'state' = 'skipped'[\s\S]*INTERVAL '24 hours'/);
     assert.match(candidateQuery[0], /metadata catalog is incomplete/i);
-    assert.deepEqual(candidateQuery[1], ['public-seo-metadata-test-v2']);
+    assert.deepEqual(candidateQuery[1], ['public-seo-metadata-test-v2', false]);
+    assert.match(candidateQuery[0], /\$2::boolean AND auto_result->>'state' = 'skipped'/);
+    await store.listSeoAutoCandidates(20, 'public-seo-metadata-test-v2', true);
+    const completeQuery = calls.filter(([query]) =>
+      String(query).includes('SELECT video_id AS "videoId"')).at(-1);
+    assert.deepEqual(completeQuery[1], ['public-seo-metadata-test-v2', true]);
   } finally {
     store.pool.query = originalQuery;
     store.pool.connect = originalConnect;
