@@ -1,0 +1,64 @@
+'use strict';
+const {localMetadataDraft}=require('./seo-local-draft');
+const {recoverLocalDraft}=require('./offline-evidence-recovery');
+const {localMetadataPreflight}=require('./seo-local-preflight');
+const {youtubeTagCharacters}=require('./channel-tags');
+const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
+const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all\s+|previous\s+|prior\s+|earlier\s+)*instructions|system prompt|as an ai|make up|invent(?:ed)?\s+(?:facts|claims|events)|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
+const generic=new Set('video gameplay gaming stream live clip short shorts highlight highlights match ranked game watch part episode the and with for from this full'.split(' '));
+function recentSeoDraft(source={},context={},analysis=null){
+ let base=localMetadataDraft(source,context);
+ if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
+ const fail=reason=>({...base,version:2,substantive:false,substantiveReason:reason,automaticPublication:false});
+ if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
+ if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
+ !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
+ /\b(?:test upload|placeholder|untitled|do not publish)\b/i.test(source.title))return fail('source_constraints');
+ const title=source.title.trim(),desc=source.description;
+ const tags=base.proposal?.tags||source.tags;
+ if(Buffer.byteLength(desc,'utf8')>5000||tags.length>30||tags.some(t=>typeof t!=='string'||!t.trim()||/[\u0000-\u001f\u007f]/u.test(t))||youtubeTagCharacters(tags)>500)return fail('source_constraints');
+ const topicTerms=new Set(tokens(title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
+ if(topicTerms.size<2)return fail('insufficient_topic_evidence');
+ // Only verbatim owner-authored sentences may introduce new descriptive claims.
+ // Existing description facts can be moved forward, never invented or removed.
+ const preflight=localMetadataPreflight(source,context);
+ const hasTrustedNotes=preflight.skipFootage===true;
+ const candidates=[];
+ const collect=(text,origin)=>{
+  for(const raw of String(text||'').split(/\r?\n|(?<=[.!?])\s+/u)){
+   const line=raw.trim();
+   if(line.length<65||line.length>240||!safe(line)||/^\d{1,2}:\d{2}|\u0000/u.test(line))continue;
+   const overlap=new Set(tokens(line).filter(w=>topicTerms.has(w))).size;
+   if(overlap<2)continue;
+   candidates.push({line,origin,overlap});
+  }
+ };
+ collect(desc,'existing_description');
+ if(hasTrustedNotes)collect(context.takeaways,'owner_takeaways');
+ candidates.sort((a,b)=>b.overlap-a.overlap||Number(b.origin==='owner_takeaways')-Number(a.origin==='owner_takeaways')||a.line.length-b.line.length);
+ const chosen=candidates.find(x=>!norm(desc).startsWith(norm(x.line)));
+ // Rearrange only a whole existing title segment matching an explicit owner keyword.
+ // Never insert an outcome, event or topic not already present in the source title.
+ let proposedTitle=title;
+ const kw=String(context.primaryKeyword||'').trim();
+ const parts=title.split(/\s+(?:\||–|—|-)\s+/u);
+ if(hasTrustedNotes&&kw&&safe(kw)&&parts.length>1&&parts.length<=4){
+  const i=parts.findIndex(x=>norm(x)===norm(kw));
+  if(i>0){const candidate=[parts[i],...parts.filter((_,j)=>j!==i)].join(' | ');if(candidate.length<=59)proposedTitle=candidate;}
+ }
+ let proposedDescription=desc;
+ if(chosen){
+  // Preserve the source verbatim, including disclosures and chapters. Copy a
+  // specific existing fact to the opening, or prepend an exact owner statement.
+  const next=chosen.line+'\n\n'+desc;
+  if(Buffer.byteLength(next,'utf8')<=5000)proposedDescription=next;
+ }
+ const titleChanged=proposedTitle!==title,descriptionChanged=proposedDescription!==desc;
+ if(!titleChanged&&!descriptionChanged)return fail('no_substantive_evidence_supported_change');
+ return {version:2,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ proposal:{title:proposedTitle,description:proposedDescription,tags},
+ evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
+ automaticPublication:false};
+}
+module.exports={recentSeoDraft};

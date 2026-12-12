@@ -1436,6 +1436,7 @@ async function saveOfflineRecoveryBatch(entries,channelId) {
 }
 // Define the cohort as the newest 200 *discovered public* videos, regardless
 // of the existing full SEO package state. No changes to visibility or publishing.
+const recentReviewFingerprint = `md5(jsonb_build_array('recent-seo-v2',${recoveryEvidenceFingerprint})::text)`;
 const recentPublicCohort = `SELECT p.video_id FROM amaana_seo_packages p
  WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
  AND p.source->>'publishedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
@@ -1444,11 +1445,11 @@ async function listRecentPublicReview(channelId,limit=200) {
   await init();
   const bound=Math.max(1,Math.min(200,Number.isSafeInteger(limit)?limit:200));
   const r=await pool.query(`WITH recent AS (${recentPublicCohort})
-    SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recoveryEvidenceFingerprint} AS "evidenceFingerprint"
+    SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recentReviewFingerprint} AS "evidenceFingerprint"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
-    WHERE r.fingerprint IS DISTINCT FROM ${recoveryEvidenceFingerprint}
+    WHERE r.fingerprint IS DISTINCT FROM ${recentReviewFingerprint}
     ORDER BY p.source->>'publishedAt' DESC,p.video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
@@ -1463,7 +1464,7 @@ async function saveRecentPublicReview(entries,channelId) {
     SELECT p.video_id,$1,i.fingerprint,i.result FROM incoming i JOIN recent USING(video_id)
     JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
-    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND ${recoveryEvidenceFingerprint}=i.fingerprint
+    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND ${recentReviewFingerprint}=i.fingerprint
     ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=EXCLUDED.result,reviewed_at=NOW()
       WHERE amaana_recent_public_review.channel_id=EXCLUDED.channel_id AND amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
     RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
@@ -1475,10 +1476,15 @@ async function recentPublicReviewProgress(channelId) {
     SELECT COUNT(*)::integer AS discovered,COUNT(*) FILTER(WHERE r.video_id IS NOT NULL)::integer AS reviewed,
       COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready')::integer AS "draftsReady",
       COUNT(*) FILTER(WHERE r.result->>'state'='no_change')::integer AS "noChange",
-      COUNT(*) FILTER(WHERE r.result->>'state'='held')::integer AS held
+      COUNT(*) FILTER(WHERE r.result->>'state'='held')::integer AS held,
+      COUNT(*) FILTER(WHERE r.result->>'substantive'='true')::integer AS "substantiveDrafts",
+      COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true')::integer AS "narrowDrafts",
+      COUNT(*) FILTER(WHERE r.result->'proposal'->>'title' IS DISTINCT FROM p.source->>'title' AND r.result->>'substantive'='true')::integer AS "titleDrafts",
+      COUNT(*) FILTER(WHERE r.result->'proposal'->>'description' IS DISTINCT FROM p.source->>'description' AND r.result->>'substantive'='true')::integer AS "descriptionDrafts",
+      COUNT(*) FILTER(WHERE p.applied IS NOT NULL)::integer AS "historicalApplied"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
-    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recoveryEvidenceFingerprint}`,[channelId]);
+    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recentReviewFingerprint}`,[channelId]);
   return r.rows[0];
 }
 
@@ -1575,6 +1581,21 @@ async function offlineViralBenchmark(channelId) {
 // claimed public video, never a draft from another channel or a stale source.
 async function getOfflineSeoHint(videoId,channelId,claimToken) {
   await init();
+  const recent=await pool.query(`SELECT p.source,p.context,a.analysis,r.result FROM amaana_recent_public_review r
+    JOIN amaana_seo_packages p ON p.video_id=r.video_id
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    WHERE p.video_id=$1 AND r.channel_id=$2 AND p.source->>'channelId'=$2
+      AND p.source->>'privacyStatus'='public' AND p.claim_token=$3 AND p.status='generating'
+      AND r.fingerprint=${recentReviewFingerprint} AND r.result->>'substantive'='true'`,[videoId,channelId,claimToken]);
+  const recentRow=recent.rows[0];
+  if(recentRow){
+    const checked=require('./recent-seo-draft').recentSeoDraft(recentRow.source,recentRow.context,recentRow.analysis);
+    if(checked.substantive===true&&checked.automaticPublication===false){
+      return {scope:'existing_public_metadata_only',tags:checked.proposal.tags,
+        titleHint:checked.proposal.title,
+        descriptionOpening:checked.evidence.descriptionOrigin?checked.proposal.description.split('\n\n')[0]:null};
+    }
+  }
   const r=await pool.query(`SELECT p.source,COALESCE(e.result,r.preparation->'localDraft',a.result->'localDraft') AS draft
     FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
     LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id AND a.fingerprint=r.fingerprint
@@ -1740,7 +1761,11 @@ async function claimSeoVideo(channelId = null) {
             AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'))
         AND ((status IN ('queued', 'retry') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()))
         OR (status = 'generating' AND claimed_at < NOW() - INTERVAL '20 minutes'))
-      ORDER BY CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
+      ORDER BY CASE WHEN $2::text IS NOT NULL AND video_id IN (
+        SELECT p.video_id FROM amaana_seo_packages p WHERE p.source->>'channelId'=$2
+        AND p.source->>'privacyStatus'='public' ORDER BY p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 200
+      ) THEN 0 ELSE 1 END,
+        CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day' THEN 0 ELSE 1 END,
         CASE WHEN last_attempt_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN 1 ELSE 0 END,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'

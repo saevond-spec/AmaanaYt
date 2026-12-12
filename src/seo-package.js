@@ -307,6 +307,7 @@ async function generatePackage(source, context, { apiKey, model, baseUrl, fallba
       tags: source.tags, durationSeconds: source.durationSeconds },
     ownerInput: context,
     ...(localDraftHint?.scope==='existing_public_metadata_only'&&Array.isArray(localDraftHint.tags)?{localTagHints:localDraftHint.tags.slice(0,30),localTagHintPolicy:'Existing-public-metadata suggestions only; not footage or market evidence. Do not override owner input or evidence requirements.'}:{}),
+    ...(localDraftHint?.scope==='existing_public_metadata_only'&&typeof localDraftHint.titleHint==='string'?{localTitleHint:localDraftHint.titleHint.slice(0,100),localDescriptionOpening:typeof localDraftHint.descriptionOpening==='string'?localDraftHint.descriptionOpening.slice(0,240):null,localCopyPolicy:'Advisory source-grounded copy only. Validate against current source and owner/footage evidence. Never treat as independent confirmation.'}:{}),
     videoAnalysis: analysis,
     marketEvidence: marketEvidence ? {
       game: marketEvidence.game, query: marketEvidence.query,
