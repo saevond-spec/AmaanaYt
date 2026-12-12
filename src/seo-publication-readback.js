@@ -20,11 +20,35 @@ function metadataMismatchFields(item,video){
 async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date.now}){
  const report={reviewed:0,verified:0,mismatch:0,other:0,readErrors:0,quotaBlocked:false};
  if(typeof store.listSeoReadbackCandidates!=='function'||typeof store.saveSeoReadback!=='function')return report;
- const rows=await store.listSeoReadbackCandidates(channelId,Math.min(10,Math.max(1,limit)));
- for(const item of rows){
-  if(item.source?.channelId!==channelId||item.source?.privacyStatus!=='public'||item.applied?.privacyStatus!=='public')continue;
+ const batched=typeof youtube.videoMetadata==='function';
+ const maximum=batched?50:10;
+ const bound=Math.min(maximum,Math.max(1,Number.isSafeInteger(limit)?limit:10));
+ const rows=(await store.listSeoReadbackCandidates(channelId,bound)).slice(0,bound)
+  .filter(item=>item.source?.channelId===channelId&&item.source?.privacyStatus==='public'&&item.applied?.privacyStatus==='public');
+ let byId=null;
+ if(batched&&rows.length){
   try{
-   const video=await youtube.getVideo(item.videoId);
+   const ids=[...new Set(rows.map(item=>item.videoId))];
+   if(ids.some(id=>!/^[A-Za-z0-9_-]{11}$/.test(id||'')))throw Error('Invalid video ID in readback receipt');
+   const response=await youtube.videoMetadata(ids);
+   if(!Array.isArray(response))throw Error('Invalid batch metadata response');
+   byId=new Map();
+   for(const v of response){
+    if(!ids.includes(v?.id)||byId.has(v.id))throw Error('Unexpected or duplicate batch response identity');
+    byId.set(v.id,v);
+   }
+  }catch(error){
+   report.readErrors++;
+   if(isYouTubeQuotaError(error)){report.quotaBlocked=true;report.quotaRetryAt=youtubeQuotaRetryAt(error);}
+   return report;
+  }
+ }
+ for(const item of rows){
+  try{
+   // An omitted batch result is not proof of a changed or deleted video.
+   // Leave it unchecked for a later read, rather than assigning a false state.
+   if(byId&&!byId.has(item.videoId)){report.readErrors++;continue;}
+   const video=byId?byId.get(item.videoId):await youtube.getVideo(item.videoId);
    const state=verifyPublishedMetadata(item,video,channelId);
    report.reviewed++;
    const diagnosticVersion=3;
