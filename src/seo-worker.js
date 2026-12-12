@@ -63,6 +63,12 @@ function addVidIQReviewGate(generated, evidence) {
       : 'directional_estimate_never_a_fact_or_forecast' } };
 }
 
+function seoGenerationRunLimit(remaining, autoPublishEnabled, catalogScanIncomplete) {
+  const available = Math.max(0, Math.floor(Number(remaining) || 0));
+  if (!autoPublishEnabled) return available;
+  return Math.min(available, catalogScanIncomplete ? 1 : 8);
+}
+
 function createSeoWorker({ store, youtube, env = process.env, logger = console, sleep,
   generate = generatePackage, analyze = analyzeVideo, market = null, vidiqMarket = null, playlistAuto = null,
   setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, setImmediateFn = setImmediate }) {
@@ -374,7 +380,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         logger.info?.(`SEO worker configuration: ${diagnostic}`);
         lastDiagnostic = diagnostic;
       }
-      if (!state.recentAt || Date.now() - Date.parse(state.recentAt) >= recentScanIntervalMs) {
+      if (!state.recentAt || Date.now() - Date.parse(state.recentAt) >= recentScanIntervalMs ||
+          (state.enabled !== false && !state.completed && !state.cursor)) {
         const recent = await catalogPage(channel, null);
         state.recentAt = new Date().toISOString();
         if (!state.completed && !state.cursor) {
@@ -573,10 +580,17 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         state.providerProbeTag = probeTag;
         await store.saveSeoSyncState(state);
       }
-      // Process the available daily budget even if scheduled wake-ups were delayed.
+      // Keep publication/readback and catalog scans from starving behind a daily AI batch.
+      // The persisted daily budget still applies across all runs.
       const remaining = Math.max(0, dailyLimit - counts.attemptedToday);
+      const runLimit = seoGenerationRunLimit(remaining, autoPublishEnabled, catalogScanIncomplete);
+      const generationStartedAt = Date.now();
       let channelUpdatedAfterPublish = false;
-      for (let index = 0; index < remaining; index += 1) {
+      for (let index = 0; index < runLimit; index += 1) {
+        if (autoPublishEnabled && index > 0 && Date.now() - generationStartedAt >= 120_000) {
+          logger.info?.('SEO generation yielded for catalog and publication fairness');
+          break;
+        }
         const job = await store.claimSeoVideo(channel.id);
         if (!job) break;
         try {
@@ -650,7 +664,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             if (metadataPeers.length > metadataPeerLimit) metadataPeers.pop();
           }
           logger.info?.(`SEO package ${job.videoId} generated: ${generated.missingEvidence.length ? 'needs_review' : 'ready'}`);
-          if (publisher && !(Date.parse(state.youtubeDataApiBlockedUntil) > Date.now())) {
+          if (publisher && metadataPeerCatalogComplete && !(Date.parse(state.youtubeDataApiBlockedUntil) > Date.now())) {
             const outcome = await publisher.publishVideo(job.videoId, metadataPeers,
               { catalogComplete: metadataPeerCatalogComplete })
               .catch((error) => { logger.warn?.(`SEO auto publish ${job.videoId} failed:`, error.message); });
@@ -833,4 +847,4 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   return { schedule, scheduleOfflineBacklog, run, registerUpload, status, setBackfill, resumeAfterYouTubeReconnect };
 }
 
-module.exports = { VIDIQ_OWNER_REVIEW_REASON, addVidIQReviewGate, createSeoWorker };
+module.exports = { VIDIQ_OWNER_REVIEW_REASON, addVidIQReviewGate, seoGenerationRunLimit, createSeoWorker };
