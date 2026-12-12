@@ -915,3 +915,30 @@ test('five-year daily rescan projection stays bounded for old VODs', async () =>
   assert.equal(scanIntervalForVod(vod, startAt + numberOfDays * DAY), DAY);
 });
 
+
+
+test('existing owned long batch does not suppress independent Shorts; cap, throttle and duplicate checks stay intact',async()=>{
+ const vod=makeVod('1001',{user_id:'123',stream_id:'456'});
+ const existing={id:'batch',sourceType:'twitch_highlight_batch',vodId:vod.id,targetHighlightDurationSeconds:15};
+ const clips=[makeClip('independent',300,20,30,{broadcaster_id:'123'})];
+ const h=harness({vods:[vod],initialDrafts:[existing],clipsByVod:{[vod.id]:clips}});
+ const first=await h.discovery.run();
+ assert.equal(first.alreadyExists,1);assert.equal(first.clipsChecked,1);assert.equal(first.communityClipsQueued,1);
+ assert.equal(h.enqueued.length,0);assert.equal(h.enqueuedClips.length,1);
+ h.setNow(h.getNow()+5*MINUTE);
+ assert.equal((await h.discovery.run()).throttled,1);
+ assert.equal(h.calls.clipList,1);
+ h.setNow(h.getNow()+15*MINUTE);
+ assert.equal((await h.discovery.run()).communityClipsQueued,0);
+ assert.equal(h.enqueuedClips.length,1);
+ const cap=Array.from({length:20},(_,i)=>({id:'draft-'+i,sourceType:'twitch_vod',discoverySource:'twitch_community_clip',streamId:'456',vodId:'1001'}));
+ const full=harness({vods:[vod],initialDrafts:[existing,...cap],clipsByVod:{[vod.id]:clips}});
+ assert.equal((await full.discovery.run()).alreadyExists,1);assert.equal(full.calls.clipList,0);
+});
+test('creator-excluded archive cannot reopen through direct or scheduled scans',async()=>{
+ const vod=makeVod('1001',{user_id:'123',stream_id:'456'});
+ const h=harness({vods:[vod],initialDrafts:[{id:'excluded',vodId:'1001',status:'excluded_by_owner'}],clipsByVod:{[vod.id]:[makeClip('never',300,20,30,{broadcaster_id:'123'})]}});
+ assert.equal((await h.discovery.run()).ownerExcluded,1);
+ assert.equal((await h.discovery.scanVod(vod)).status,'owner_excluded');
+ assert.equal(h.calls.clipList,0);assert.equal(h.enqueuedClips.length,0);assert.equal(h.enqueued.length,0);
+});
