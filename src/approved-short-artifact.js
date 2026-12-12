@@ -24,7 +24,7 @@ function createArtifactStore({env=process.env,Pool=require('pg').Pool}={}){
    return withDatabase(env,Pool,async pool=>{
     await pool.query('INSERT INTO public.amaana_approved_short_artifact(slot,sha256,media,evidence) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(slot) DO NOTHING',[SLOT,HASH,bytes,JSON.stringify(evidence)]);
     const r=await pool.query('SELECT sha256,media,evidence FROM public.amaana_approved_short_artifact WHERE slot=$1',[SLOT]);
-    return r.rows.length===1&&r.rows[0].sha256===HASH&&validBytes(r.rows[0].media)&&validEvidence(r.rows[0].evidence)&&JSON.stringify(r.rows[0].evidence.plan)===JSON.stringify(evidence.plan)&&r.rows[0].evidence.owner===evidence.owner;
+    return r.rows.length===1&&r.rows[0].sha256===HASH&&validBytes(r.rows[0].media)&&validEvidence(r.rows[0].evidence)&&require('node:util').isDeepStrictEqual(r.rows[0].evidence.plan,evidence.plan)&&r.rows[0].evidence.owner===evidence.owner;
    });
   },
   async load(){
