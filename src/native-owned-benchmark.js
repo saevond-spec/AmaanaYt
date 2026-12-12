@@ -25,7 +25,7 @@ async function benchmark({env=process.env,root,twitch,video,binary,claimRun=clai
   if(String(vod.user_id)!==owner)continue;
   scanned++;
   const clips=await twitch.listClipsForVod(vod,{maxPages:1});
-  const candidates=clips.filter(c=>String(c.broadcaster_id)===owner&&String(c.video_id)===String(vod.id)&&Number(c.duration)>=21&&Number(c.duration)<=60&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id||'')).sort((a,b)=>Number(b.view_count||0)-Number(a.view_count||0));
+  const candidates=clips.filter(c=>String(c.broadcaster_id)===owner&&String(c.video_id)===String(vod.id)&&Number(c.duration)>=10&&Number(c.duration)<=60&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id||'')).sort((a,b)=>Number(b.view_count||0)-Number(a.view_count||0));
   if(candidates.length){selected=candidates[0];archive=vod;break;}
  }
  if(!selected){log({state:'no_eligible_owned_clip',archivesScanned:scanned});return;}
@@ -39,9 +39,9 @@ async function benchmark({env=process.env,root,twitch,video,binary,claimRun=clai
  await twitch.downloadClip(d.landscape_download_url,source,{maxBytes:80*1024*1024});
  const downloadMs=Math.round(performance.now()-downloadStart),st=await fs.stat(source);
  const media=await video.inspectMedia(source);
- if(media.durationSeconds<21||media.durationSeconds>60||media.width/media.height<1.6||Math.abs(media.durationSeconds-Number(verified.duration))>1.5)throw Error('media_outside_bounds');
+ if(media.durationSeconds<10||media.durationSeconds>60||media.width/media.height<1.6||Math.abs(media.durationSeconds-Number(verified.duration))>1.5)throw Error('media_outside_bounds');
  const scanStart=performance.now();
- const samples=await sampleMotion(binary,source,media.durationSeconds),windows=motionWindows(samples,media.durationSeconds);
+ const samples=media.durationSeconds>20?await sampleMotion(binary,source,media.durationSeconds):[],windows=motionWindows(samples,media.durationSeconds);
  const [best]=selectHighlights(windows,media.durationSeconds,1);
  const scanMs=Math.round(performance.now()-scanStart);
  if(!best)throw Error('no_candidate');
@@ -51,6 +51,7 @@ async function benchmark({env=process.env,root,twitch,video,binary,claimRun=clai
  const nativeMedia=await video.validateShort(output,length),nativeMs=Math.round(performance.now()-t);
  const l=performance.now();
  await video.shortFromHighlight(source,best.start,length,legacy);
+ await require('node:util').promisify(require('node:child_process').execFile)(binary,['-nostdin','-v','error','-xerror','-i',legacy,'-f','null','-'],{timeout:120000,maxBuffer:65536});
  const legacyMedia=await video.validateShort(legacy,length),legacyMs=Math.round(performance.now()-l);
  const nativeBytes=(await fs.stat(output)).size,legacyBytes=(await fs.stat(legacy)).size;
  const hash=createHash('sha256');for await(const chunk of require('node:fs').createReadStream(output))hash.update(chunk);
