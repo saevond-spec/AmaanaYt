@@ -62,8 +62,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
      const recent=await store.listRecentPublicReview(TARGET,200);
      for(let offset=0;offset<recent.length&&canWork();offset+=25){
       const batch=recent.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public').map(item=>{
-       let result=localMetadataDraft(item.source,item.context);
-       if(result.state==='needs_evidence')result=recoverLocalDraft(item.source,item.analysis);
+       const result=require('./recent-seo-draft').recentSeoDraft(item.source,item.context,item.analysis);
        return {item,result};
       });
       report.recentPublic.reviewedThisCycle+=batch.length;
