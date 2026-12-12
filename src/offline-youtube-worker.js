@@ -74,6 +74,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
      else report.recovery.stillHeld++;
     }
     report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
+    if(typeof store.offlineHeldReasons==='function')report.heldReasons=await store.offlineHeldReasons(TARGET,RECOVERY_VERSION);
    }
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
    if(state.enabled!==false&&env.AMAANA_GEMMA_WORKERS==='true'){
