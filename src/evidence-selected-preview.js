@@ -20,6 +20,7 @@ function sourceMatches(d,plan,clip,owner,drafts){
 }
 function createEvidencePreview({root,store,twitch,video,binary,env=process.env,now=Date.now,logger=console,render=renderNative}){
  let state='pending',attempted=false,running=false;
+ let evidence=null;
  const target=()=>path.join(root,'.evidence-preview','selected.mp4');
  const log=(s,extra={})=>{state=s;logger.info(JSON.stringify({event:'amaana_evidence_selected_preview',state:s,...extra}));};
  async function available(){
@@ -67,10 +68,21 @@ function createEvidencePreview({root,store,twitch,video,binary,env=process.env,n
    if(!sourceMatches(fresh,plan,clip,owner,current))throw Error('source changed');
    const hash=crypto.createHash('sha256');for await(const b of require('node:fs').createReadStream(output))hash.update(b);
    await fs.chmod(output,0o600);await fs.rename(output,target());
-   log('ready',{width:v.width,height:v.height,duration:v.durationSeconds,bytes:st.size,sha256:hash.digest('hex'),published:false,additionalVisionCalls:0});
+   evidence={plan,owner,sha256:hash.digest('hex'),duration:v.durationSeconds};
+   log('ready',{width:v.width,height:v.height,duration:v.durationSeconds,bytes:st.size,sha256:evidence.sha256,published:false,additionalVisionCalls:0});
   }catch(e){log('blocked',{stage,httpStatus:Number(e.status)||null});}
   finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});running=false;}
  }
- return {run,status,available};
+ async function publicationEvidence(){
+  if(!evidence)return null;
+  const file=await available();if(!file)return null;
+  const drafts=await store.listDrafts(),d=drafts.find(x=>x.id===evidence.plan.draftId);
+  const identity=await twitch.connectionStatus();
+  if(!identity.connected||String(identity.ownerId)!==evidence.owner)return null;
+  const clip=await twitch.getClip(evidence.plan.clipId);
+  if(!sourceMatches(d,evidence.plan,clip,evidence.owner,drafts))return null;
+  return {...evidence,file,vodId:String(d.vodId)};
+ }
+ return {run,status,available,publicationEvidence};
 }
 module.exports={sourceMatches,createEvidencePreview};

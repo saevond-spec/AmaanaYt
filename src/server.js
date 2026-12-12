@@ -61,6 +61,7 @@ const nativeClips = createNativeClips({ root: uploadDir, video, binary: require(
 const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube,video,binary:require('ffmpeg-static'),root:uploadDir});
 const ownerEditReview=require('./owner-edit-review').createEditReview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
 const evidencePreview=require('./evidence-selected-preview').createEvidencePreview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
+const approvedEvidencePublication=require('./approved-evidence-publication').createApprovedEvidencePublication({store,twitch,youtube,preview:evidencePreview});
 
 const upload = multer({
   dest: uploadDir,
@@ -662,7 +663,7 @@ async function scheduleDueHighlightRetries() {
     highlightRetryScanRunning = false;
   }
 }
-const highlightRetryTimer = setInterval(() => { void scheduleDueHighlightRetries(); void approvedPreviewJob.run(); }, 30 * 1000);
+const highlightRetryTimer = setInterval(() => { void scheduleDueHighlightRetries(); void approvedPreviewJob.run(); void approvedEvidencePublication.run(); }, 30 * 1000);
 highlightRetryTimer.unref();
 
 app.get('/', (_req, res) => {
@@ -1768,7 +1769,7 @@ store.init()
       void scheduleDueHighlightRetries();
       void approvedPreviewJob.run();
       void ownerEditReview.run();
-      void evidencePreview.run();
+      void evidencePreview.run().then(()=>approvedEvidencePublication.run()).catch(()=>console.warn('Approved evidence preview unavailable'));
       if(process.env.AMAANA_EVIDENCE_EDIT_PLANNER==='true')void require('./evidence-first-edit-planner').report(store).catch(()=>console.warn('Evidence-first edit inventory unavailable'));
       const gameplayVision = video.gameplayVisionStatus();
       console.info(JSON.stringify({
