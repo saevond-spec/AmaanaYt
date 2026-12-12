@@ -705,7 +705,20 @@ async function ping() {
 async function saveSeoSyncState(value) {
   await init();
   await pool.query(`INSERT INTO amaana_state (key, value, updated_at) VALUES ('seo_sync', $1::jsonb, NOW())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [JSON.stringify(value)]);
+    ON CONFLICT (key) DO UPDATE SET value = (EXCLUDED.value - 'creatorTagSync') ||
+      CASE WHEN amaana_state.value ? 'creatorTagSync'
+        THEN jsonb_build_object('creatorTagSync', amaana_state.value->'creatorTagSync')
+        ELSE '{}'::jsonb END, updated_at = NOW()`, [JSON.stringify(value)]);
+}
+
+// Creator-tag progress is owned by its worker; never replace an SEO catalog snapshot.
+async function saveCreatorTagSyncState(progress) {
+  await init();
+  await pool.query(`INSERT INTO amaana_state (key, value, updated_at)
+    VALUES ('seo_sync', jsonb_build_object('cursor', NULL, 'completed', false, 'enabled', true,
+      'creatorTagSync', $1::jsonb), NOW())
+    ON CONFLICT (key) DO UPDATE SET value = jsonb_set(amaana_state.value,
+      '{creatorTagSync}', $1::jsonb, true), updated_at = NOW()`, [JSON.stringify(progress)]);
 }
 
 async function getYoutubeDataApiQuotaBlock() {
@@ -2032,6 +2045,7 @@ module.exports = {
   finishDraftPublicationClaim,
   claimTikTokDelivery,
   saveSeoSyncState,
+  saveCreatorTagSyncState,
   getSeoSyncState,
   getYoutubeDataApiQuotaBlock,
   saveYoutubeDataApiQuotaBlock,
