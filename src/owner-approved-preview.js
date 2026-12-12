@@ -12,7 +12,7 @@ const CONSENT='owned-media-v148-dec12';
 const TITLE='Saevond Twitch clip | Phonk edit #Shorts';
 const DESC='A 10-second edit from my Twitch archive, with original audio and CC0 phonk music and percussion.\nSource: https://clips.twitch.tv/'+CLIP+'\nMusic: Phonk sample — Zanahary (CC0 1.0)\nPercussion: Phonk Perc Metal (2) Sample audio — UnKnownrNone (CC0 1.0)\n#Gaming #Shorts';
 const TAGS=['@saevond','gaming','phonk','Shorts'];
-function approved(env,now){return env.AMAANA_APPROVED_PREVIEW_RUN===CONSENT&&active(now);}
+function approved(env,now){return env.AMAANA_APPROVED_PREVIEW_RUN===CONSENT&&now>=Date.parse('2026-12-12T08:01:00Z')&&active(now);}
 function ownsClip(clip,owner){
  return /^\d+$/.test(owner)&&clip?.id===CLIP&&String(clip.broadcaster_id)===owner&&/^\d+$/.test(String(clip.video_id||''))&&Number(clip.duration)===60&&!isNonGameplayTestClip({clipTitle:clip.title});
 }
