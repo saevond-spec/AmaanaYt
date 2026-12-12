@@ -1539,6 +1539,28 @@ async function vidiqTrendCoverage(channelId) {
 }
 
 // Local receipts and owned public catalog only; never query YouTube or expose draft contents.
+async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')return null;
+  await init();
+  const d=await pool.query(`SELECT payload FROM amaana_drafts WHERE
+    (payload->>'sourceType'='twitch_highlight_short' OR (payload->>'sourceType'='twitch_vod'
+      AND payload->>'discoverySource' IN ('twitch_community_clip','twitch_live_capture','twitch_auto_marker')))
+    AND payload->>'status' IS DISTINCT FROM 'excluded_by_owner'
+    AND NULLIF(payload->>'youtubeVideoId','') IS NULL
+    AND (payload->>'status' IN ('youtube_upload_uncertain','clip_upload_uncertain','uploading_private_to_youtube')
+      OR NULLIF(payload->>'youtubeUploadIntentId','') IS NOT NULL)
+    ORDER BY id LIMIT 101`);
+  const drafts=d.rows.map(r=>r.payload);
+  if(drafts.length>100)return {state:'review_limit_exceeded',automaticBinding:false,automaticRetry:false};
+  const titles=[...new Set(drafts.map(x=>x.title).filter(x=>typeof x==='string'&&x.trim()))];
+  const v=await pool.query(`SELECT p.video_id AS "videoId",p.source,
+    EXISTS(SELECT 1 FROM amaana_drafts d WHERE d.payload->>'youtubeVideoId'=p.video_id) AS linked
+    FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
+    AND p.source->>'title'=ANY($2::text[]) LIMIT 1001`,[channelId,titles]);
+  if(v.rows.length>1000)return {state:'candidate_limit_exceeded',automaticBinding:false,automaticRetry:false};
+  return require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
+}
+
 async function millionViewCampaignCoverage(channelId) {
   await init();
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')return null;
@@ -2094,6 +2116,7 @@ module.exports = {
   offlineHeldReasons,
   offlineChannelCoverage,
   millionViewCampaignCoverage,
+  auditAmbiguousUploadCandidates,
   vidiqTrendCoverage,
   offlineViralBenchmark,
   getOfflineSeoHint,
