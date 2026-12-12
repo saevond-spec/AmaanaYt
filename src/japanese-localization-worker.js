@@ -65,7 +65,9 @@ function createJapaneseLocalizationWorker({
   errorBackoffMs = DEFAULT_ERROR_BACKOFF_MS,
   maxVideoPagesPerRun = DEFAULT_VIDEO_PAGES_PER_RUN,
   dailyUpdateLimit,
-  runUpdateLimit
+  runUpdateLimit,
+  targetChannelId = null,
+  verifySaved = false
 } = {}) {
   if (!store?.getJapaneseLocalizationAutopilotState || !store?.saveJapaneseLocalizationAutopilotState || !youtube) {
     throw new TypeError('Japanese localization autopilot requires a store and YouTube client');
@@ -160,6 +162,7 @@ function createJapaneseLocalizationWorker({
       attemptedThisRun += 1;
       try {
         if (kind === 'channel') {
+          if(targetChannelId && item.id!==targetChannelId) throw Object.assign(new Error('Japanese channel identity mismatch'),{status:403});
           await callYouTubeDataApi(store, () => youtube.updateJapaneseChannelLocalization(
             { id: item.id, etag: item.etag }, localization), now());
           stats.channel += 1;
@@ -173,6 +176,22 @@ function createJapaneseLocalizationWorker({
           stats.playlists += 1;
         }
         state.updatesToday += 1;
+        if(verifySaved){
+          const actual=await callYouTubeDataApi(store,async()=>{
+            if(kind==='channel')return youtube.channelSeo();
+            if(kind==='video')return (await youtube.videoMetadata([item.id])).find(v=>v.id===item.id);
+            return (await youtube.listOwnedPlaylists()).find(v=>v.id===item.id);
+          },now()).catch(()=>null);
+          const ja=actual?.localizations?.ja;
+          const original=kind==='video'?item.snippet:item;
+          const saved=kind==='video'?actual?.snippet:actual;
+          const sameOwner=!targetChannelId||kind==='channel'? !targetChannelId||actual?.id===targetChannelId : kind==='video'?actual?.snippet?.channelId===targetChannelId:true;
+          const verified=actual?.id===item.id&&sameOwner&&ja?.title===localization.title&&ja?.description===localization.description&&saved?.title===original?.title&&saved?.description===original?.description;
+          state.lastVerification={kind,id:item.id,verified,at:timestamp()};
+          state.verifiedTotal=(Number(state.verifiedTotal)||0)+(verified?1:0);
+          state.unverifiedTotal=(Number(state.unverifiedTotal)||0)+(verified?0:1);
+          logger.info?.(JSON.stringify({event:'amaana_japanese_localization_readback',kind,id:item.id,verified}));
+        }
         state.totalUpdated += 1;
         state.quotaDate = runDate;
         await persistProgress();
@@ -236,6 +255,7 @@ function createJapaneseLocalizationWorker({
           }
           throw error;
         }
+        if(targetChannelId&&page?.channelId!==targetChannelId)throw Object.assign(new Error('Japanese video inventory channel identity mismatch'),{status:403});
         const videos = Array.isArray(page?.items) ? page.items : [];
         const missing = videos.filter((item) => item?.id && item.snippet?.channelId === page.channelId &&
           !hasJapaneseLocalization(item));
@@ -294,6 +314,7 @@ function createJapaneseLocalizationWorker({
       }
 
       if (remaining() > 0) {
+        if(targetChannelId){const channel=await callYouTubeDataApi(store,()=>youtube.channelSeo(),now());if(channel?.id!==targetChannelId)throw Object.assign(new Error('Japanese playlist channel identity mismatch'),{status:403});}
         const playlists = await callYouTubeDataApi(store, () => youtube.listOwnedPlaylists(), now());
         const missing = (Array.isArray(playlists) ? playlists : [])
           .filter((item) => item?.id && !hasJapaneseLocalization(item));
@@ -304,7 +325,7 @@ function createJapaneseLocalizationWorker({
             id: item.id,
             title: item.title || '',
             description: item.description || '',
-            titleLimit: 150
+            titleLimit: 150, kind: 'playlist'
           })));
           const byId = new Map(translations.map((item) => [item.id, item]));
           for (const item of batch) {
@@ -327,6 +348,7 @@ function createJapaneseLocalizationWorker({
       state.status = state.enabled
         ? state.updatesToday >= dailyLimit ? 'quota_wait' : 'monitoring'
         : 'paused';
+      logger.info?.(JSON.stringify({event:'amaana_japanese_localization_progress',status:state.status,updatesToday:state.updatesToday,totalUpdated:state.totalUpdated,verifiedTotal:state.verifiedTotal||0,unverifiedTotal:state.unverifiedTotal||0,lastRun:stats,cursorPresent:Boolean(state.videoPageToken)}));
       return await writeState(state);
     } catch (error) {
       const quotaBlock = error?.youtubeDataApiQuotaBlock || null;
