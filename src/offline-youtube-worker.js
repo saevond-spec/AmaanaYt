@@ -41,9 +41,24 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(state.enabled!==false&&queue?.total>0&&(channelWide||progress.prepared<CAMPAIGN_TARGET)){
     const limit=channelWide?MAX_BATCH:Math.min(MAX_BATCH,CAMPAIGN_TARGET-progress.prepared);
     const items=await store.listOfflineYoutubeCandidates(TARGET,LOCAL_PREFLIGHT_VERSION,limit,channelWide);
+    const bulk=channelWide&&typeof store.saveOfflinePublicBatch==='function';
+    const prepared=[];
+    const record=(entry)=>{
+     report.localSaved++;
+     if(entry.result.localDraft.state==='draft_ready')report.localDraftsReady++;
+     if(entry.recovered){report.inlineRecovered++;report.inlineCachedTerms+=entry.recovered.evidence.cachedAnalysisTermsReused;}
+    };
+    const flush=async()=>{
+     if(!prepared.length)return;
+     if(now()>=localDeadline||offlineMode(liveStatus(),now())!=='offline'){prepared.length=0;return;}
+     const batch=prepared.splice(0);
+     const saved=new Set(await store.saveOfflinePublicBatch(batch,TARGET));
+     for(const entry of batch)if(saved.has(entry.item.videoId))record(entry);
+     report.bulkTransactions=(report.bulkTransactions||0)+1;
+    };
     for(const item of items.slice(0,limit)){
      if(now()>=localDeadline)break;
-     if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
+     if(offlineMode(liveStatus(),now())!=='offline')break;
      if(item.source?.channelId!==TARGET||item.source?.privacyStatus!=='public')continue;
      const result=localMetadataPreflight(item.source,item.context);
      result.localDraft=localMetadataDraft(item.source,item.context);
@@ -53,11 +68,11 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
       if(candidate.state==='draft_ready'){recovered=candidate;result.localDraft={...candidate,recoveryVersion:RECOVERY_VERSION};}
      }
      report.localInspected++;
-     if(!await store.saveOfflineYoutubePreparation(item,result,TARGET,channelWide))continue;
-     report.localSaved++;
-     if(result.localDraft.state==='draft_ready')report.localDraftsReady++;
-     if(recovered){report.inlineRecovered++;report.inlineCachedTerms+=recovered.evidence.cachedAnalysisTermsReused;}
+     const entry={item,result,recovered};
+     if(bulk){prepared.push(entry);if(prepared.length>=25)await flush();}
+     else if(await store.saveOfflineYoutubePreparation(item,result,TARGET,channelWide))record(entry);
     }
+    if(bulk)await flush();
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
