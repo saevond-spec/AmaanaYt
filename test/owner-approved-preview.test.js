@@ -5,6 +5,7 @@ const at=Date.parse('2026-12-12T08:01:00Z');
 const clip={id:'InnocentBrightMosquitoNotATK-S7RBJAdurl1Z1wes',broadcaster_id:'123',video_id:'456',duration:60,title:'Gameplay clip'};
 test('approval is exact and expires with dated research',()=>{
  assert.equal(approved({},at),false);
+ assert.equal(approved({AMAANA_APPROVED_PREVIEW_RUN:'owned-media-v148-dec12'},at-1),false);
  assert.equal(approved({AMAANA_APPROVED_PREVIEW_RUN:'true'},at),false);
  assert.equal(approved({AMAANA_APPROVED_PREVIEW_RUN:'owned-media-v148-dec12'},at),true);
  assert.equal(approved({AMAANA_APPROVED_PREVIEW_RUN:'owned-media-v148-dec12'},Date.parse('2026-12-19')),false);
