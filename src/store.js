@@ -1441,24 +1441,27 @@ const recentPublicCohort = `SELECT p.video_id FROM amaana_seo_packages p
  WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
  AND p.source->>'publishedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
  ORDER BY p.source->>'publishedAt' DESC,p.video_id LIMIT 200`;
-async function listRecentPublicReview(channelId,limit=200) {
+// Share versioned review receipts across the newest-200 and all-public lanes.
+const allPublicCohort = `SELECT p.video_id FROM amaana_seo_packages p
+ WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'`;
+async function listRecentPublicReview(channelId,limit=200,allPublic=false) {
   await init();
-  const bound=Math.max(1,Math.min(200,Number.isSafeInteger(limit)?limit:200));
-  const r=await pool.query(`WITH recent AS (${recentPublicCohort})
+  const bound=Math.max(1,Math.min(allPublic===true?500:200,Number.isSafeInteger(limit)?limit:200));
+  const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort})
     SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recentReviewFingerprint} AS "evidenceFingerprint"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
     WHERE r.fingerprint IS DISTINCT FROM ${recentReviewFingerprint}
-    ORDER BY p.source->>'publishedAt' DESC,p.video_id LIMIT $2`,[channelId,bound]);
+    ORDER BY p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
-async function saveRecentPublicReview(entries,channelId) {
+async function saveRecentPublicReview(entries,channelId,allPublic=false) {
   await init();
   if(!Array.isArray(entries)||!entries.length||entries.length>25)return [];
   const payload=entries.map(({item,result})=>({video_id:item.videoId,fingerprint:item.evidenceFingerprint,result}));
   if(new Set(payload.map(x=>x.video_id)).size!==payload.length)return [];
-  const r=await pool.query(`WITH recent AS (${recentPublicCohort}), incoming AS (
+  const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort}), incoming AS (
     SELECT * FROM jsonb_to_recordset($2::jsonb) AS i(video_id text,fingerprint text,result jsonb)
   ) INSERT INTO amaana_recent_public_review(video_id,channel_id,fingerprint,result)
     SELECT p.video_id,$1,i.fingerprint,i.result FROM incoming i JOIN recent USING(video_id)
@@ -1470,9 +1473,9 @@ async function saveRecentPublicReview(entries,channelId) {
     RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
   return r.rows.map(row=>row.videoId);
 }
-async function recentPublicReviewProgress(channelId) {
+async function recentPublicReviewProgress(channelId,allPublic=false) {
   await init();
-  const r=await pool.query(`WITH recent AS (${recentPublicCohort})
+  const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort})
     SELECT COUNT(*)::integer AS discovered,COUNT(*) FILTER(WHERE r.video_id IS NOT NULL)::integer AS reviewed,
       COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready')::integer AS "draftsReady",
       COUNT(*) FILTER(WHERE r.result->>'state'='no_change')::integer AS "noChange",
@@ -1481,7 +1484,10 @@ async function recentPublicReviewProgress(channelId) {
       COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true')::integer AS "narrowDrafts",
       COUNT(*) FILTER(WHERE r.result->'proposal'->>'title' IS DISTINCT FROM p.source->>'title' AND r.result->>'substantive'='true')::integer AS "titleDrafts",
       COUNT(*) FILTER(WHERE r.result->'proposal'->>'description' IS DISTINCT FROM p.source->>'description' AND r.result->>'substantive'='true')::integer AS "descriptionDrafts",
-      COUNT(*) FILTER(WHERE p.applied IS NOT NULL)::integer AS "historicalApplied"
+      COUNT(*) FILTER(WHERE p.applied IS NOT NULL)::integer AS "historicalApplied",
+      COUNT(*) FILTER(WHERE r.video_id IS NULL)::integer AS "unreviewed",
+      COUNT(*) FILTER(WHERE r.result->>'substantiveReason'='insufficient_topic_evidence')::integer AS "insufficientTopicEvidence",
+      COUNT(*) FILTER(WHERE r.result->>'substantiveReason'='no_substantive_evidence_supported_change')::integer AS "noSubstantiveEvidenceSupportedChange"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recentReviewFingerprint}`,[channelId]);
