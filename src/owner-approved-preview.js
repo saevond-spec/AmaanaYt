@@ -23,11 +23,11 @@ function blockedDraft(drafts,vodId){
 }
 function publicReceipt(v,id){return v?.id===id&&v.snippet?.channelId===CHANNEL&&v.status?.privacyStatus==='public';}
 function createApprovedPreviewJob({store,twitch,youtube,video,binary,root,env=process.env,now=Date.now,logger=console}){
- let running=false,last=null;
+ let running=false,last=null,finished=false;
  const log=(state,more={})=>logger.info(JSON.stringify({event:'amaana_owner_approved_preview',state,...more}));
  const api=fn=>callYouTubeDataApi(store,fn,now());
  async function run(){
-  const t=now();if(running||!approved(env,t)||last!==null&&t-last<300000)return;
+  const t=now();if(finished||running||!approved(env,t)||last!==null&&t-last<300000)return;
   running=true;last=t;let work;
   try{
    const block=await getYouTubeDataApiQuotaBlock(store,t);
@@ -35,9 +35,9 @@ function createApprovedPreviewJob({store,twitch,youtube,video,binary,root,env=pr
    let draft=await store.getDraft(ID);
    if(draft?.status==='excluded_by_owner'||draft?.publicationStatus==='excluded'||draft?.publicationStatus==='ambiguous'||draft?.status==='preview_upload_uncertain')return;
    if(draft?.publicationStatus==='published'){
-    if(draft.previewPublicReadback===true)return;
+    if(draft.previewPublicReadback===true){finished=true;return;}
     const v=await api(()=>youtube.getVideo(draft.youtubeVideoId));
-    if(publicReceipt(v,draft.youtubeVideoId)){await store.updateDraft(ID,{previewPublicReadback:true});log('public_verified',{videoId:draft.youtubeVideoId,url:'https://youtu.be/'+draft.youtubeVideoId});}
+    if(publicReceipt(v,draft.youtubeVideoId)){await store.updateDraft(ID,{previewPublicReadback:true});log('public_verified',{videoId:draft.youtubeVideoId,url:'https://youtu.be/'+draft.youtubeVideoId});finished=true;}
     return;
    }
    if(draft&&(draft.youtubeUploadIntentId&&!draft.youtubeVideoId||draft.status==='uploading_private_to_youtube'||draft.publicationStatus==='publishing')){log('reconciliation_required');return;}
@@ -56,6 +56,9 @@ function createApprovedPreviewJob({store,twitch,youtube,video,binary,root,env=pr
      draft=await store.addDraft({id:ID,sourceType:'twitch_vod',discoverySource:'twitch_owner_approved_trend_preview',vodId,twitchClipId:CLIP,twitchBroadcasterId:owner,twitchEditorId:owner,duration:10,title:TITLE,description:DESC,tags:TAGS,ownerApprovedPreview:CONSENT,status:'preview_preparing',publicationStatus:'pending',autoPublishEligible:false,createdAt:new Date(t).toISOString()});
     }
     if(draft.ownerApprovedPreview!==CONSENT||draft.twitchClipId!==CLIP||String(draft.vodId)!==vodId)return;
+    if((Number(draft.previewRenderAttempts)||0)>=2){log('render_attempt_cap');return;}
+    const attempt=await store.updateDraft(ID,{previewRenderAttempts:(Number(draft.previewRenderAttempts)||0)+1});
+    if(attempt?.status==='excluded_by_owner'||attempt?.ownerApprovedPreview!==CONSENT)return;
     work=await fs.mkdtemp(path.join(await fs.realpath(root),'.approved-preview-'));
     const input=path.join(work,'source.mp4'),output=path.join(work,'preview.mp4');
     const dl=await twitch.waitForClipDownload({clipId:CLIP,broadcasterId:owner,editorId:owner,maxAttempts:2,pollIntervalMs:500});
