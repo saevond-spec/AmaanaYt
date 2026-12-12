@@ -25,9 +25,16 @@ const pool = new Pool({
 
 let initialized;
 
-function init() {
-  if (!initialized) {
-    initialized = pool.query(`
+// Rollouts can overlap the old instance's queue transactions. Serialize schema
+// initialization and retry only transient PostgreSQL lock conflicts.
+async function initializeSchema() {
+  for(let attempt=0;attempt<5;attempt++){
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '8s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-schema-v1',0))");
+      await client.query(`
       CREATE TABLE IF NOT EXISTS amaana_state (
         key TEXT PRIMARY KEY,
         value JSONB NOT NULL,
@@ -81,6 +88,11 @@ function init() {
       CREATE INDEX IF NOT EXISTS amaana_offline_receipts_channel_idx ON amaana_offline_youtube_receipts(channel_id,outcome,prepared_at);
       CREATE INDEX IF NOT EXISTS amaana_seo_channel_privacy_status_idx
         ON amaana_seo_packages ((source->>'channelId'),(source->>'privacyStatus'),status);
+      CREATE TABLE IF NOT EXISTS amaana_recent_public_review (
+        video_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        result JSONB NOT NULL, reviewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS amaana_recent_public_review_channel_idx ON amaana_recent_public_review(channel_id);
       CREATE TABLE IF NOT EXISTS amaana_offline_recovery (
         video_id TEXT NOT NULL, channel_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
         version INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('held','draft_ready')),
@@ -139,7 +151,17 @@ function init() {
       CREATE INDEX IF NOT EXISTS amaana_youtube_search_snapshots_recent_idx
         ON amaana_youtube_search_snapshots (video_id, period_end DESC);
     `);
+      await client.query('COMMIT');
+      return;
+    }catch(error){
+      await client.query('ROLLBACK').catch(()=>{});
+      if(!['40P01','55P03','40001'].includes(error.code)||attempt===4)throw error;
+    }finally{client.release();}
+    await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
   }
+}
+function init() {
+  if(!initialized)initialized=initializeSchema().catch(error=>{initialized=undefined;throw error;});
   return initialized;
 }
 
@@ -1304,12 +1326,57 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId,channelW
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Channel-wide batches keep the same owned-public, status and fingerprint gates
+// as single-record writes. A single locked transaction replaces many round trips.
+async function saveOfflinePublicBatch(entries,channelId) {
+  await init();
+  if(!Array.isArray(entries)||entries.length===0||entries.length>25||typeof channelId!=='string'||!channelId)return [];
+  const payload=entries.map(({item,result})=>({video_id:item.videoId,fingerprint:item.fingerprint,version:result.version,
+    outcome:['draft_ready','no_change'].includes(result.localDraft?.state)?result.localDraft.state:'held',preparation:result,
+    source:item.source,analysis:item.analysis??null}));
+  if(new Set(payload.map(x=>x.video_id)).size!==payload.length)return [];
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-offline-youtube-v1:' || $1,0))",[channelId]);
+    const saved=await client.query(`WITH incoming AS (
+      SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(video_id text,fingerprint text,version integer,outcome text,preparation jsonb,source jsonb,analysis jsonb)
+    ), eligible AS MATERIALIZED (
+      SELECT p.video_id,i.fingerprint,i.version,i.outcome,i.preparation FROM incoming i
+      JOIN amaana_seo_packages p ON p.video_id=i.video_id
+      LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
+      LEFT JOIN amaana_video_analysis v ON v.video_id=p.video_id
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+        AND p.status IN ('queued','retry') AND p.source=i.source
+        AND ${localPreflightFingerprint}=i.fingerprint AND v.analysis IS NOT DISTINCT FROM i.analysis
+        AND (r.video_id IS NULL OR (r.channel_id=$1 AND r.outcome<>'held' AND r.fingerprint IS DISTINCT FROM i.fingerprint))
+      FOR UPDATE OF p
+    ), preflight AS (
+      INSERT INTO amaana_seo_local_preflight(video_id,fingerprint,version,result)
+      SELECT video_id,fingerprint,version,preparation FROM eligible
+      ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,version=EXCLUDED.version,
+        result=EXCLUDED.result,checked_at=NOW()
+      WHERE amaana_seo_local_preflight.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+        OR amaana_seo_local_preflight.version IS DISTINCT FROM EXCLUDED.version
+      RETURNING video_id
+    )
+    INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome,preparation)
+    SELECT video_id,$1,fingerprint,outcome,preparation FROM eligible
+    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,outcome=EXCLUDED.outcome,preparation=EXCLUDED.preparation
+      WHERE amaana_offline_youtube_receipts.channel_id=EXCLUDED.channel_id AND amaana_offline_youtube_receipts.outcome<>'held'
+        AND amaana_offline_youtube_receipts.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+    RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
+    await client.query('COMMIT');
+    return saved.rows.map(row=>row.videoId);
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 // Recovery v2 keys attempts by both metadata and cached evidence. New analysis
 // or an owner metadata edit makes a held item eligible again, never a new receipt.
 const recoveryEvidenceFingerprint = `md5(jsonb_build_array(${localPreflightFingerprint},a.analysis)::text)`;
 async function listOfflineRecoveryCandidates(channelId,version,limit=25) {
   await init();
-  const bound=Math.max(1,Math.min(25,Number.isSafeInteger(limit)?limit:25));
+  const bound=Math.max(1,Math.min(100,Number.isSafeInteger(limit)?limit:25));
   const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,a.analysis,
     ${localPreflightFingerprint} AS fingerprint,r.fingerprint AS "priorFingerprint",${recoveryEvidenceFingerprint} AS "evidenceFingerprint"
     FROM amaana_offline_youtube_receipts r JOIN amaana_seo_packages p ON p.video_id=r.video_id
@@ -1340,6 +1407,81 @@ async function saveOfflineRecovery(item,result,channelId) {
         JSON.stringify({...result,sourceFingerprint:item.fingerprint}),item.evidenceFingerprint,item.priorFingerprint]);
   return r.rowCount===1;
 }
+// Reconcile up to 25 previously held items per database transaction.
+async function saveOfflineRecoveryBatch(entries,channelId) {
+  await init();
+  if(!Array.isArray(entries)||!entries.length||entries.length>25)return [];
+  const payload=entries.map(({item,result})=>({video_id:item.videoId,fingerprint:item.fingerprint,prior:item.priorFingerprint,evidence:item.evidenceFingerprint,
+    version:result.version,outcome:result.state,result:{...result,sourceFingerprint:item.fingerprint}}));
+  if(new Set(payload.map(x=>x.video_id)).size!==payload.length||payload.some(x=>x.version!==2||!['held','draft_ready'].includes(x.outcome)))return [];
+  const r=await pool.query(`WITH incoming AS (
+    SELECT * FROM jsonb_to_recordset($2::jsonb) AS i(video_id text,fingerprint text,prior text,evidence text,version integer,outcome text,result jsonb)
+  ), eligible AS MATERIALIZED (
+    SELECT i.* FROM incoming i JOIN amaana_seo_packages p ON p.video_id=i.video_id
+    JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    WHERE r.channel_id=$1 AND r.outcome='held' AND r.fingerprint=i.prior
+      AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND p.status IN ('queued','retry')
+      AND ${localPreflightFingerprint}=i.fingerprint AND ${recoveryEvidenceFingerprint}=i.evidence
+    FOR UPDATE OF r
+  ), saved AS (
+    INSERT INTO amaana_offline_recovery(video_id,channel_id,fingerprint,version,outcome,result)
+    SELECT video_id,$1,evidence,version,outcome,result FROM eligible
+    ON CONFLICT DO NOTHING RETURNING video_id,outcome,fingerprint
+  ) UPDATE amaana_offline_youtube_receipts r SET outcome=s.outcome,fingerprint=i.fingerprint
+    FROM saved s JOIN eligible i ON i.video_id=s.video_id AND i.evidence=s.fingerprint
+    WHERE r.video_id=s.video_id AND r.channel_id=$1 AND r.outcome='held' AND r.fingerprint=i.prior
+    RETURNING r.video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
+  return r.rows.map(row=>row.videoId);
+}
+// Define the cohort as the newest 200 *discovered public* videos, regardless
+// of the existing full SEO package state. No changes to visibility or publishing.
+const recentPublicCohort = `SELECT p.video_id FROM amaana_seo_packages p
+ WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+ AND p.source->>'publishedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+ ORDER BY p.source->>'publishedAt' DESC,p.video_id LIMIT 200`;
+async function listRecentPublicReview(channelId,limit=200) {
+  await init();
+  const bound=Math.max(1,Math.min(200,Number.isSafeInteger(limit)?limit:200));
+  const r=await pool.query(`WITH recent AS (${recentPublicCohort})
+    SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recoveryEvidenceFingerprint} AS "evidenceFingerprint"
+    FROM recent JOIN amaana_seo_packages p USING(video_id)
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
+    WHERE r.fingerprint IS DISTINCT FROM ${recoveryEvidenceFingerprint}
+    ORDER BY p.source->>'publishedAt' DESC,p.video_id LIMIT $2`,[channelId,bound]);
+  return r.rows;
+}
+async function saveRecentPublicReview(entries,channelId) {
+  await init();
+  if(!Array.isArray(entries)||!entries.length||entries.length>25)return [];
+  const payload=entries.map(({item,result})=>({video_id:item.videoId,fingerprint:item.evidenceFingerprint,result}));
+  if(new Set(payload.map(x=>x.video_id)).size!==payload.length)return [];
+  const r=await pool.query(`WITH recent AS (${recentPublicCohort}), incoming AS (
+    SELECT * FROM jsonb_to_recordset($2::jsonb) AS i(video_id text,fingerprint text,result jsonb)
+  ) INSERT INTO amaana_recent_public_review(video_id,channel_id,fingerprint,result)
+    SELECT p.video_id,$1,i.fingerprint,i.result FROM incoming i JOIN recent USING(video_id)
+    JOIN amaana_seo_packages p USING(video_id)
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND ${recoveryEvidenceFingerprint}=i.fingerprint
+    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=EXCLUDED.result,reviewed_at=NOW()
+      WHERE amaana_recent_public_review.channel_id=EXCLUDED.channel_id AND amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+    RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
+  return r.rows.map(row=>row.videoId);
+}
+async function recentPublicReviewProgress(channelId) {
+  await init();
+  const r=await pool.query(`WITH recent AS (${recentPublicCohort})
+    SELECT COUNT(*)::integer AS discovered,COUNT(*) FILTER(WHERE r.video_id IS NOT NULL)::integer AS reviewed,
+      COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready')::integer AS "draftsReady",
+      COUNT(*) FILTER(WHERE r.result->>'state'='no_change')::integer AS "noChange",
+      COUNT(*) FILTER(WHERE r.result->>'state'='held')::integer AS held
+    FROM recent JOIN amaana_seo_packages p USING(video_id)
+    LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recoveryEvidenceFingerprint}`,[channelId]);
+  return r.rows[0];
+}
+
 async function offlineHeldReasons(channelId,version) {
   await init();
   const r=await pool.query(`SELECT CASE
@@ -1813,6 +1955,10 @@ module.exports = {
   offlineYoutubeProgress,
   listOfflineRecoveryCandidates,
   saveOfflineRecovery,
+  saveOfflineRecoveryBatch,
+  listRecentPublicReview,
+  saveRecentPublicReview,
+  recentPublicReviewProgress,
   offlineHeldReasons,
   offlineChannelCoverage,
   offlineViralBenchmark,
@@ -1822,6 +1968,7 @@ module.exports = {
   finishGemmaCandidate,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
+  saveOfflinePublicBatch,
   saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
   updateSeoContext,

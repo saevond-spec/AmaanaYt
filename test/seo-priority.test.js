@@ -50,12 +50,14 @@ test('fresh uploads outrank the archive so new packages do not wait behind old l
 
 test('database queues put fresh uploads first and keep automatic publishing public-only', async (t) => {
   const originalQuery = store.pool.query;
+  const originalConnect = store.pool.connect;
+  store.pool.connect = async () => ({ query: (...args) => store.pool.query(...args), release() {} });
   const calls = [];
   store.pool.query = async (sql, params) => {
     calls.push({ sql, params });
     return { rows: [] };
   };
-  t.after(() => { store.pool.query = originalQuery; });
+  t.after(() => { store.pool.query = originalQuery; store.pool.connect = originalConnect; });
 
   await store.listSeoVideos();
   await store.upsertSeoVideo('video-1', { title: 'Updated title', description: 'Updated description',
