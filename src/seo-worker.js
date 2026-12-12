@@ -471,7 +471,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if (coverageAudit?.requeuedCount) await assignCatalogPlaylists(state);
       if (publisher && state.enabled !== false) {
         if (env.AMAANA_SEO_READBACK==='true' && typeof store.listSeoReadbackCandidates==='function') {
-          const audit=await auditPublishedMetadata({store,youtube,channelId:channel.id})
+          const audit=await auditPublishedMetadata({store,youtube,channelId:channel.id,limit:50})
             .catch(()=>({readErrors:1,quotaBlocked:false}));
           const coverage=typeof store.seoReadbackCoverage==='function'?await store.seoReadbackCoverage(channel.id).catch(()=>null):null;
           logger.info?.(JSON.stringify({event:'amaana_seo_publication_readback',...audit,coverage}));
