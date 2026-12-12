@@ -293,7 +293,8 @@ async function listClipsForVod(vod, { maxPages = 10 } = {}) {
   const pageLimitValue = Math.floor(Number(maxPages));
   const pageLimit = Number.isFinite(pageLimitValue) && pageLimitValue > 0
     ? Math.min(10, pageLimitValue) : 10;
-  const clips = [];
+  const clips = [], matchedIds=new Set();
+  let pages=0, returned=0, missingArchiveId=0, foreignArchive=0, duplicates=0;
   const seenCursors = new Set();
   let after;
   for (let page = 0; page < pageLimit; page += 1) {
@@ -306,12 +307,21 @@ async function listClipsForVod(vod, { maxPages = 10 } = {}) {
         after
       }
     });
-    clips.push(...(payload.data || []).filter((clip) => String(clip.video_id || '') === String(archive.id)));
+    pages++;
+    for(const clip of payload.data||[]){
+      returned++;
+      if(!clip?.video_id){missingArchiveId++;continue;}
+      if(String(clip.video_id)!==String(archive.id)){foreignArchive++;continue;}
+      if(!/^[A-Za-z0-9_-]{1,100}$/.test(clip.id||'')||String(clip.broadcaster_id||'')!==String(user.id))continue;
+      if(matchedIds.has(clip.id)){duplicates++;continue;}
+      matchedIds.add(clip.id);clips.push(clip);
+    }
     const cursor = payload.pagination && payload.pagination.cursor;
     if (!cursor || seenCursors.has(cursor)) break;
     seenCursors.add(cursor);
     after = cursor;
   }
+  console.info(JSON.stringify({event:'amaana_archive_clip_lookup',pages,returned,missingArchiveId,foreignArchive,duplicates,matched:clips.length}));
   return clips;
 }
 
