@@ -93,3 +93,18 @@ test('full 1000-video actionable simulation completes 1000 verified local drafts
  }
  const r=await make().run();assert.equal(r.campaign.remaining,0);assert.equal(writes,1000);assert.equal(receipts.size,1000);assert.equal(dispatches,0);
 });
+
+test('channel-wide mode extends beyond milestone but only processes discovered owned public work',async()=>{
+ const clock=Date.parse('2026-12-12T03:10:00Z');let count=1000,requested=0,writes=0;
+ const source={channelId:TARGET,privacyStatus:'public',title:'Fortnite Battle Royale Ranked Match',description:'',tags:['Fortnite']};
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:false}),seoQueueEligibility:async()=>({total:5}),seoCounts:async()=>({}),
+ offlineYoutubeProgress:async()=>({prepared:count,draftsReady:count,noChange:0,held:0}),
+ listOfflineYoutubeCandidates:async(_c,_v,limit,wide)=>{assert.equal(wide,true);requested=limit;return [{source,videoId:'owned',fingerprint:'f'},{source:{...source,channelId:'foreign'},videoId:'other'},{source:{...source,privacyStatus:'private'},videoId:'private'}];},
+ saveOfflineYoutubePreparation:async(_c,_r,channel,wide)=>{assert.equal(channel,TARGET);assert.equal(wide,true);writes++;count++;return true;},
+ offlineChannelCoverage:async(channel)=>{assert.equal(channel,TARGET);return {databaseProvider:'neon',publicCatalog:1400,currentReceipts:count,unpreparedPublicQueue:399};}};
+ const w=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),
+ youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
+ const r=await w.run();assert.equal(requested,100);assert.equal(writes,1);assert.equal(r.campaign.prepared,1001);assert.equal(r.campaign.remaining,0);
+ assert.equal(r.channelCoverage.currentReceipts,1001);assert.equal(r.channelCoverage.catalogScanComplete,false);assert.equal(r.directYouTubeApiCalls,0);
+});
