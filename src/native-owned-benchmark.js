@@ -92,6 +92,15 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
  const nativeBytes=(await fs.stat(output)).size;
  facts={...facts,nativeMs,nativeBytes,nativeWidth:nativeMedia.width,nativeHeight:nativeMedia.height,nativeDuration:nativeMedia.durationSeconds,windowStart:best.start,windowEnd:best.end,signal:best.signal,scanMs};
  log({state:'native_render_verified',...facts,clipId:selected.id});
+ if(env.AMAANA_TREND_AUDIO_BENCHMARK==='true'){
+  mark('trend_audio_edit');
+  const mixed=path.join(work,'trend-audio.mp4'),at=performance.now();
+  const receipt=await require('./trend-audio-editor').edit({binary,input:output,output:mixed,duration:nativeMedia.durationSeconds,work});
+  const checked=await video.validateShort(mixed,length);
+  const editedBytes=(await fs.stat(mixed)).size;
+  const digest=createHash('sha256');for await(const chunk of require('node:fs').createReadStream(mixed))digest.update(chunk);
+  log({state:'trend_audio_render_verified',...receipt,clipId:selected.id,width:checked.width,height:checked.height,duration:checked.durationSeconds,editedBytes,sha256:digest.digest('hex'),editMs:Math.round(performance.now()-at)});
+ }
  const l=performance.now();
  mark('legacy_render');
  await video.shortFromHighlight(source,best.start,length,legacy);
