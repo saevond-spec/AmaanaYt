@@ -44,6 +44,7 @@ const { analyzeGameplayFrames } = require('./video-analysis');
 const { gameplayEventLabel } = require('./gameplay-vision');
 const { planScreenCaptureShort, MAX_CAPTURE_SEGMENTS } = require('./live-screen-capture');
 const { createNativeClips } = require('./native-clips-shadow');
+const { createNativeBatchShort } = require('./native-batch-short');
 
 for (const name of ['BASE_URL', 'DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SESSION_SECRET', 'TOKEN_ENCRYPTION_KEY', 'AGENT_KEY', 'ADMIN_KEY']) {
   if (!process.env[name]) throw new Error(`Missing required environment variable: ${name}`);
@@ -554,7 +555,9 @@ function enqueueClipProcessing(id) {
   setImmediate(() => runClipQueue().catch((error) => console.error('Clip queue failed:', error.message)));
 }
 
+const nativeBatchShort = createNativeBatchShort({ video, binary: require('ffmpeg-static'), ready: () => nativeClips.status().ready });
 const processHighlightBatch = createHighlightProcessor({
+  nativeBatchShort,
   uploadDir, store, twitch, video, youtube, seo, autoAssignPlaylist,
   buildHighlightTimeline, buildHighlightDescription, cleanText,
   maxAutoAttempts: highlightMaxAutoAttempts,
