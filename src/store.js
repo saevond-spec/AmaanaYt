@@ -1908,7 +1908,7 @@ async function listSeoReadbackCandidates(channelId,limit=10) {
     WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
     AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL
     AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
-      AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '3'))
+      AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '4'))
     ORDER BY CASE WHEN applied->'readback' IS NULL THEN 1 ELSE 0 END, applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
@@ -1917,7 +1917,7 @@ async function saveSeoReadback(item,channelId,result) {
   const r=await pool.query(`UPDATE amaana_seo_packages SET applied=jsonb_set(applied,'{readback}',$4::jsonb,true)
     WHERE video_id=$1 AND source->>'channelId'=$2 AND source->>'privacyStatus'='public'
     AND applied=$3::jsonb AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
-    AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '3'))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
+    AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '4'))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
   return r.rowCount===1;
 }
 async function seoReadbackCoverage(channelId) {
@@ -1931,6 +1931,7 @@ async function seoReadbackCoverage(channelId) {
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->'mismatchFields' ? 'tags')::integer AS "tagMismatches",
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->>'tagDrift'='case_or_whitespace')::integer AS "tagCaseOrWhitespace",
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->>'tagDrift'='creator_normalization')::integer AS "tagCreatorNormalization",
+    COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->>'losslessCreatorNormalization'='true')::integer AS "losslessCreatorNormalization",
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->>'tagDrift' IN ('added_only','removed_only','mixed','multiplicity_changed'))::integer AS "tagContentDrift",
     COUNT(*) FILTER(WHERE applied->'readback'->>'state'='metadata_mismatch' AND applied->'readback'->>'tagDrift'='missing_tag_evidence')::integer AS "tagEvidenceMissing",
     COUNT(*) FILTER(WHERE applied->'readback' IS NOT NULL AND applied->'readback'->>'state' NOT IN ('verified','metadata_mismatch'))::integer AS other
