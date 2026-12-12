@@ -1,0 +1,24 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {reviewUploadCandidates}=require('../src/upload-reconciliation-audit');
+const draft={id:'d',title:'Game highlight',description:'Actual clip',duration:30,youtubeUploadIntentCreatedAt:'2026-12-12T01:00:00Z'};
+const video={videoId:'abcdefghijk',linked:false,source:{channelId:'c',privacyStatus:'private',title:draft.title,description:draft.description,durationSeconds:30,publishedAt:'2026-12-12T01:01:00Z'}};
+test('candidate review rejects identity, visibility, timing, duration and metadata mismatches',()=>{
+ for(let mask=0;mask<256;mask++){
+  const v={...video,linked:!!(mask&1),source:{...video.source,channelId:mask&2?'other':'c',privacyStatus:mask&4?'public':'private',title:mask&8?'different':draft.title,description:mask&16?'different':draft.description,durationSeconds:mask&32?50:30,publishedAt:mask&64?'2026-12-10T01:00:00Z':video.source.publishedAt}};
+  const r=reviewUploadCandidates([draft],[v],'c',!(mask&128));
+  assert.equal(r.uniqueReviewCandidates,mask===0?1:0);
+  assert.equal(r.automaticBinding,false);assert.equal(r.automaticRetry,false);
+ }
+});
+test('shared and duplicate candidates are never bound',()=>{
+ const r=reviewUploadCandidates([draft,{...draft,id:'other'}],[video],'c',true);
+ assert.equal(r.uniqueReviewCandidates,0);assert.equal(r.ambiguous,2);
+ const s=reviewUploadCandidates([draft],[video,{...video,videoId:'abcdefghij2'}],'c',true);
+ assert.equal(s.uniqueReviewCandidates,0);assert.equal(s.ambiguous,1);
+});
+test('missing evidence stays held; incomplete catalog cannot authorize a match',()=>{
+ assert.equal(reviewUploadCandidates([{...draft,description:''}],[video],'c',true).insufficientEvidence,1);
+ assert.equal(reviewUploadCandidates([draft],[video],'c',false).rows[0].state,'catalog_incomplete');
+ assert.equal(reviewUploadCandidates([draft],[],'c',true).noCachedMatch,1);
+});
