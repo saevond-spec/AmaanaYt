@@ -58,6 +58,7 @@ const uploadDir = path.resolve(process.env.UPLOAD_DIR || './uploads');
 const publicDir = path.resolve(__dirname, '../public');
 fs.mkdirSync(uploadDir, { recursive: true });
 const nativeClips = createNativeClips({ root: uploadDir, video, binary: require('ffmpeg-static'), verifyExisting: isVerifiedGameplayResult });
+const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube,video,binary:require('ffmpeg-static'),root:uploadDir});
 
 const upload = multer({
   dest: uploadDir,
@@ -670,7 +671,7 @@ async function scheduleDueHighlightRetries() {
     highlightRetryScanRunning = false;
   }
 }
-const highlightRetryTimer = setInterval(() => { void scheduleDueHighlightRetries(); }, 30 * 1000);
+const highlightRetryTimer = setInterval(() => { void scheduleDueHighlightRetries(); void approvedPreviewJob.run(); }, 30 * 1000);
 highlightRetryTimer.unref();
 
 app.get('/', (_req, res) => {
@@ -1746,6 +1747,7 @@ store.init()
       monetization.schedule();
       market.schedule();
       void scheduleDueHighlightRetries();
+      void approvedPreviewJob.run();
       const gameplayVision = video.gameplayVisionStatus();
       console.info(JSON.stringify({
         event: 'gameplay_vision_config',
