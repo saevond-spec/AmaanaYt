@@ -5,6 +5,8 @@ const store = require('../src/store');
 test('candidate scan requeues results written by an older autopilot version', async () => {
   const calls = [];
   const originalQuery = store.pool.query;
+  const originalConnect = store.pool.connect;
+  store.pool.connect = async () => ({ query: (...args) => store.pool.query(...args), release() {} });
   store.pool.query = async (...args) => {
     calls.push(args);
     return { rows: [] };
@@ -23,5 +25,6 @@ test('candidate scan requeues results written by an older autopilot version', as
     assert.deepEqual(candidateQuery[1], ['public-seo-metadata-test-v2']);
   } finally {
     store.pool.query = originalQuery;
+    store.pool.connect = originalConnect;
   }
 });
