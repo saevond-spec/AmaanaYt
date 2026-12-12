@@ -1857,14 +1857,16 @@ async function claimSeoVideo(channelId = null) {
             AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'))
         AND ((status IN ('queued', 'retry') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()))
         OR (status = 'generating' AND claimed_at < NOW() - INTERVAL '20 minutes'))
-      ORDER BY CASE WHEN $2::text IS NOT NULL AND video_id IN (
+      ORDER BY ${require('./seo-generation-priority').generationPrioritySql({
+        marketEnabled:process.env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&channelId==='UC8C-RJ78JgAYHcNzptz2r7w'
+      })},
+        CASE WHEN $2::text IS NOT NULL AND video_id IN (
         SELECT p.video_id FROM amaana_seo_packages p WHERE p.source->>'channelId'=$2
         AND p.source->>'privacyStatus'='public' ORDER BY p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 200
       ) THEN 0 ELSE 1 END,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day' THEN 0 ELSE 1 END,
         CASE WHEN last_attempt_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN 1 ELSE 0 END,
-        ${process.env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&channelId==='UC8C-RJ78JgAYHcNzptz2r7w'?trendPrioritySql():'(CASE WHEN 1=1 THEN 0 END)'} DESC,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'
           THEN (source->>'publishedAt')::timestamptz END DESC NULLS LAST,
