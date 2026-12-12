@@ -15,6 +15,7 @@ function offlineMode(live,now){
 function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,liveStatus,env=process.env,now=Date.now,logger=console,quotaBlock=getYouTubeDataApiQuotaBlock}){
  const enabled=env.AMAANA_OFFLINE_YOUTUBE_WORKER==='true';
  const channelWide=env.AMAANA_CHANNEL_WIDE_COVERAGE==='true';
+ const fullDrain=channelWide&&env.AMAANA_FULL_PUBLIC_DRAIN==='true';
  const team=createCooperativeWorkers({store,env,now});
  let running=false,timer=null,lastStart=null,last={enabled,mode:enabled?'not_checked':'disabled'};
  const status=()=>({...last,running});
@@ -78,18 +79,26 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(state.enabled!==false&&channelWide&&typeof store.listRecentPublicReview==='function'&&typeof store.saveRecentPublicReview==='function'&&typeof store.recentPublicReviewProgress==='function'){
     report.publicCopyCoverage={reviewedThisCycle:0,savedThisCycle:0,aiCalls:0};
     if(canWork()){
-     const archive=await store.listRecentPublicReview(TARGET,500,true);
-     for(let offset=0;offset<archive.length&&canWork();offset+=25){
-      const batch=archive.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public')
-        .map(item=>({item,result:require('./recent-seo-draft').recentSeoDraft(item.source,item.context,item.analysis)}));
-      report.publicCopyCoverage.reviewedThisCycle+=batch.length;
-      if(!canWork())break;
-      const saved=new Set(await store.saveRecentPublicReview(batch,TARGET,true));
-      for(const entry of batch)if(saved.has(entry.item.videoId))report.publicCopyCoverage.savedThisCycle++;
+     const pageCap=fullDrain?4:1;
+     for(let page=0;page<pageCap&&canWork();page++){
+      const archive=await store.listRecentPublicReview(TARGET,500,true);
+      if(!archive.length)break;
+      const before=report.publicCopyCoverage.savedThisCycle;
+      for(let offset=0;offset<archive.length&&canWork();offset+=25){
+       const batch=archive.slice(offset,offset+25).filter(item=>item.source?.channelId===TARGET&&item.source?.privacyStatus==='public')
+         .map(item=>({item,result:require('./recent-seo-draft').recentSeoDraft(item.source,item.context,item.analysis)}));
+       report.publicCopyCoverage.reviewedThisCycle+=batch.length;
+       if(!canWork())break;
+       const saved=new Set(await store.saveRecentPublicReview(batch,TARGET,true));
+       for(const entry of batch)if(saved.has(entry.item.videoId))report.publicCopyCoverage.savedThisCycle++;
+      }
+      if(archive.length<500||report.publicCopyCoverage.savedThisCycle===before)break;
      }
     }
     Object.assign(report.publicCopyCoverage,await store.recentPublicReviewProgress(TARGET,true));
     report.publicCopyCoverage.catalogScanComplete=state.completed===true;
+    report.publicCopyCoverage.discoveredCoverageComplete=report.publicCopyCoverage.discovered>0&&report.publicCopyCoverage.reviewed===report.publicCopyCoverage.discovered;
+    report.publicCopyCoverage.fullDrainEnabled=fullDrain;
    }
 
    if(priorityRecovery){
@@ -98,7 +107,11 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    }
    if(state.enabled!==false&&queue?.total>0&&(channelWide||progress.prepared<CAMPAIGN_TARGET)){
     const limit=channelWide?MAX_BATCH:Math.min(MAX_BATCH,CAMPAIGN_TARGET-progress.prepared);
+    const pageCap=fullDrain&&typeof store.saveOfflinePublicBatch==='function'?16:1;
+    for(let page=0;page<pageCap&&canWork();page++){
+    const before=report.localSaved;
     const items=await store.listOfflineYoutubeCandidates(TARGET,LOCAL_PREFLIGHT_VERSION,limit,channelWide);
+    if(!items.length)break;
     const bulk=channelWide&&typeof store.saveOfflinePublicBatch==='function';
     const prepared=[];
     const record=(entry)=>{
@@ -131,6 +144,8 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
      else if(await store.saveOfflineYoutubePreparation(item,result,TARGET,channelWide))record(entry);
     }
     if(bulk)await flush();
+    if(items.length<limit||report.localSaved===before)break;
+    }
    }
    report.campaign=summarize(await store.offlineYoutubeProgress(TARGET));
    if(offlineMode(liveStatus(),now())!=='offline'){report.mode='stream_state_changed';return;}
