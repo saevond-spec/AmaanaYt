@@ -77,6 +77,10 @@ function init() {
         outcome TEXT NOT NULL CHECK (outcome IN ('draft_ready','no_change','held')),
         prepared_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE amaana_offline_youtube_receipts ADD COLUMN IF NOT EXISTS preparation JSONB;
+      CREATE INDEX IF NOT EXISTS amaana_offline_receipts_channel_idx ON amaana_offline_youtube_receipts(channel_id,outcome,prepared_at);
+      CREATE INDEX IF NOT EXISTS amaana_seo_channel_privacy_status_idx
+        ON amaana_seo_packages ((source->>'channelId'),(source->>'privacyStatus'),status);
       CREATE TABLE IF NOT EXISTS amaana_offline_recovery (
         video_id TEXT NOT NULL, channel_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
         version INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('held','draft_ready')),
@@ -1249,7 +1253,7 @@ async function offlineYoutubeProgress(channelId) {
   const r=await pool.query("SELECT COUNT(*)::integer AS prepared, COUNT(*) FILTER (WHERE outcome='draft_ready')::integer AS \"draftsReady\", COUNT(*) FILTER (WHERE outcome='no_change')::integer AS \"noChange\", COUNT(*) FILTER (WHERE outcome='held')::integer AS held FROM amaana_offline_youtube_receipts WHERE channel_id=$1",[channelId]);
   return r.rows[0];
 }
-async function listOfflineYoutubeCandidates(channelId, version, limit=50) {
+async function listOfflineYoutubeCandidates(channelId, version, limit=50, channelWide=false) {
   await init();
   const bounded=Math.max(1,Math.min(100,Number.isSafeInteger(limit)?limit:50));
   const r=await pool.query(
@@ -1260,20 +1264,20 @@ async function listOfflineYoutubeCandidates(channelId, version, limit=50) {
       LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
       WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
         AND p.status IN ('queued','retry') AND r.video_id IS NULL
-        AND (a.fingerprint IS DISTINCT FROM ${localPreflightFingerprint} OR a.version IS DISTINCT FROM $2)
+        AND ($4::boolean OR a.fingerprint IS DISTINCT FROM ${localPreflightFingerprint} OR a.version IS DISTINCT FROM $2)
       ORDER BY CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
         CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
-        p.created_at ASC,p.video_id ASC LIMIT $3`,[channelId,version,bounded]);
+        p.created_at ASC,p.video_id ASC LIMIT $3`,[channelId,version,bounded,channelWide===true]);
   return r.rows;
 }
-async function saveOfflineYoutubePreparation(candidate,result,channelId) {
+async function saveOfflineYoutubePreparation(candidate,result,channelId,channelWide=false) {
   await init();
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-offline-youtube-v1:' || $1,0))",[channelId]);
     const count=await client.query('SELECT COUNT(*)::integer AS n FROM amaana_offline_youtube_receipts WHERE channel_id=$1',[channelId]);
-    if(count.rows[0].n>=1000){await client.query('COMMIT');return false;}
+    if(channelWide!==true&&count.rows[0].n>=1000){await client.query('COMMIT');return false;}
     const prior=await client.query('SELECT 1 FROM amaana_offline_youtube_receipts WHERE video_id=$1',[candidate.videoId]);
     if(prior.rowCount){await client.query('COMMIT');return false;}
     const saved=await client.query(
@@ -1285,9 +1289,14 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId) {
         result=EXCLUDED.result,checked_at=NOW()
       WHERE amaana_seo_local_preflight.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
          OR amaana_seo_local_preflight.version IS DISTINCT FROM EXCLUDED.version`,[candidate.videoId,candidate.fingerprint,result.version,JSON.stringify(result),channelId]);
-    if(saved.rowCount!==1){await client.query('COMMIT');return false;}
+    if(saved.rowCount!==1&&channelWide!==true){await client.query('COMMIT');return false;}
     const outcome=['draft_ready','no_change'].includes(result.localDraft?.state)?result.localDraft.state:'held';
-    await client.query('INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome) VALUES($1,$2,$3,$4)',[candidate.videoId,channelId,candidate.fingerprint,outcome]);
+    const receipt=await client.query(`INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome,preparation)
+      SELECT p.video_id,$2,$3,$4,$5::jsonb FROM amaana_seo_packages p
+      WHERE p.video_id=$1 AND p.source->>'channelId'=$2 AND p.source->>'privacyStatus'='public'
+        AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3 ON CONFLICT DO NOTHING`,
+        [candidate.videoId,channelId,candidate.fingerprint,outcome,JSON.stringify(result)]);
+    if(receipt.rowCount!==1){await client.query('ROLLBACK');return false;}
     await client.query('COMMIT');return true;
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
@@ -1341,6 +1350,46 @@ async function offlineHeldReasons(channelId,version) {
     LEFT JOIN amaana_offline_recovery e ON e.video_id=p.video_id AND e.fingerprint=${recoveryEvidenceFingerprint} AND e.version=$2
     WHERE r.channel_id=$1 AND r.outcome='held' GROUP BY 1 ORDER BY 2 DESC,1`,[channelId,version]);
   return r.rows;
+}
+
+// One set-based channel inventory. Historical receipts and applied markers
+// are not proof that the current YouTube metadata has been published.
+async function offlineChannelCoverage(channelId,version) {
+  await init();
+  let databaseProvider='unverified';
+  try {
+    const hostname=new URL(process.env.DATABASE_URL).hostname.toLowerCase();
+    databaseProvider=hostname.endsWith('.neon.tech')?'neon':'postgres_other';
+  } catch {}
+  const r=await pool.query(`WITH owned AS (
+    SELECT p.source->>'privacyStatus' AS privacy,p.status,p.applied,
+      p.package IS NOT NULL AS has_package,v.video_id IS NOT NULL AS cached_analysis,
+      r.video_id IS NOT NULL AS has_receipt,r.outcome,
+      r.fingerprint=${localPreflightFingerprint} AS current_receipt,
+      a.fingerprint=${localPreflightFingerprint} AND a.version=$2 AS current_preflight
+    FROM amaana_seo_packages p
+    LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id AND r.channel_id=$1
+    LEFT JOIN amaana_seo_local_preflight a ON a.video_id=p.video_id
+    LEFT JOIN amaana_video_analysis v ON v.video_id=p.video_id
+    WHERE p.source->>'channelId'=$1
+  ) SELECT COUNT(*)::integer AS "ownedCatalog",
+    COUNT(*) FILTER(WHERE privacy='public')::integer AS "publicCatalog",
+    COUNT(*) FILTER(WHERE privacy='private')::integer AS "privateCatalog",
+    COUNT(*) FILTER(WHERE privacy='unlisted')::integer AS "unlistedCatalog",
+    COUNT(*) FILTER(WHERE privacy IS NULL OR privacy NOT IN ('public','private','unlisted'))::integer AS "unknownPrivacy",
+    COUNT(*) FILTER(WHERE privacy='public' AND status IN ('queued','retry'))::integer AS "publicQueue",
+    COUNT(*) FILTER(WHERE privacy='public' AND status IN ('queued','retry') AND NOT has_receipt)::integer AS "unpreparedPublicQueue",
+    COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE)::integer AS "currentReceipts",
+    COUNT(*) FILTER(WHERE privacy='public' AND has_receipt AND current_receipt IS NOT TRUE)::integer AS "staleReceipts",
+    COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE AND outcome='draft_ready')::integer AS "currentDrafts",
+    COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE AND outcome='held')::integer AS "currentHeld",
+    COUNT(*) FILTER(WHERE privacy='public' AND current_receipt IS TRUE AND outcome='no_change')::integer AS "currentNoChange",
+    COUNT(*) FILTER(WHERE privacy='public' AND current_preflight IS TRUE)::integer AS "currentPreflights",
+    COUNT(*) FILTER(WHERE privacy='public' AND cached_analysis)::integer AS "cachedAnalysis",
+    COUNT(*) FILTER(WHERE privacy='public' AND has_package)::integer AS "existingSeoPackages",
+    COUNT(*) FILTER(WHERE privacy='public' AND applied IS NOT NULL)::integer AS "historicalApplied"
+    FROM owned`,[channelId,version]);
+  return {databaseProvider,...r.rows[0]};
 }
 
 async function nextGemmaCandidate(channelId) {
@@ -1707,6 +1756,7 @@ module.exports = {
   listOfflineRecoveryCandidates,
   saveOfflineRecovery,
   offlineHeldReasons,
+  offlineChannelCoverage,
   nextGemmaCandidate,
   claimGemmaCandidate,
   finishGemmaCandidate,
