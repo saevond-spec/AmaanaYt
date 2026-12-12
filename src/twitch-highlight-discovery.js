@@ -1101,7 +1101,8 @@ function createTwitchHighlightDiscovery({
     const result = {
       vodsSeen: 0, scanned: 0, queued: 0, testStreamsSkipped: 0, noCandidates: 0, insufficientGameplayDuration: 0,
       qualityFloorRejected: 0, visualScreeningUnavailable: 0,
-      alreadyExists: 0, throttled: 0, errors: 0
+      alreadyExists: 0, throttled: 0, errors: 0,
+      clipsChecked: 0, communityClipsQueued: 0
     };
     lastRunError = null;
     try {
@@ -1158,6 +1159,8 @@ function createTwitchHighlightDiscovery({
         result.scanned += 1;
         try {
           const scan = await scanVod(vod, { drafts });
+          result.clipsChecked += Number.isSafeInteger(scan.clipsChecked) ? scan.clipsChecked : 0;
+          result.communityClipsQueued += Number.isSafeInteger(scan.communityClipsQueued) ? scan.communityClipsQueued : 0;
           if (scan.status === 'queued') result.queued += 1;
           else if (scan.status === 'no_gameplay_candidates') result.noCandidates += 1;
           else if (scan.status === 'insufficient_gameplay_duration') result.insufficientGameplayDuration += 1;
@@ -1182,6 +1185,7 @@ function createTwitchHighlightDiscovery({
       return result;
     } finally {
       running = false;
+      logger?.info?.(JSON.stringify({event:'amaana_archive_gameplay_funnel', ...result, checkedAt:new Date(now()).toISOString()}));
     }
   }
 
