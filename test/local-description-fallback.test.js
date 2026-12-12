@@ -1,0 +1,29 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {localDescriptionEdit,localDescriptionPackage}=require('../src/local-description-fallback');
+const {automaticVideoEdit}=require('../src/seo-publish');
+const a='Here is a longer account of the session and some of our experiences during the evening.';
+const b='ARC Raiders extraction takes us through the northern sector with our squad before the final encounter.';
+const source={privacyStatus:'public',title:'ARC Raiders extraction',description:a+'\n\n'+b+'\n\nAffiliate disclosure: https://example.com',tags:['old keyword','@saevond']};
+test('reorders verbatim lines, preserves all text and never invents metadata',()=>{
+ const edit=localDescriptionEdit(source);
+ assert.equal(edit.description,b+'\n\n'+a+'\n\nAffiliate disclosure: https://example.com');
+ assert.equal(edit.title,source.title);assert.deepEqual(edit.tags,source.tags);
+ assert.deepEqual(edit.description.split('\n').sort(),source.description.split('\n').sort());
+ assert.equal(localDescriptionEdit({...source,...edit}),null);
+});
+test('does not cross disclosures, links, chapters, short lines or nonpublic content',()=>{
+ for(const protectedText of ['Affiliate disclosure: paid link','https://example.com','00:00 - Introduction','Chapters','Subscribe for more','Short note']){
+  assert.equal(localDescriptionEdit({...source,description:a+'\n'+protectedText+'\n'+b}),null);
+ }
+ assert.equal(localDescriptionEdit({...source,privacyStatus:'private'}),null);
+ assert.equal(localDescriptionEdit({...source,description:b+'\n'+a}),null);
+});
+test('normal publisher revalidates the source-only package and existing owner review gates',()=>{
+ const pkg=localDescriptionPackage(source);
+ const item={source,package:pkg,status:'ready'};
+ assert.deepEqual(automaticVideoEdit(item),localDescriptionEdit(source));
+ assert.throws(()=>automaticVideoEdit({...item,package:{...pkg,description:'invented'}}),/evidence changed/);
+ assert.throws(()=>automaticVideoEdit({...item,package:{...pkg,metadataCatalogComplete:false}}),/catalog is incomplete/i);
+ assert.throws(()=>automaticVideoEdit({...item,package:{...pkg,metadataConflicts:[{kind:'title'}]}}),/owner review/i);
+});

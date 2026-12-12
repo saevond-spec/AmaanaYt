@@ -173,6 +173,12 @@ function automaticVideoEdit(item) {
   if (!pkg || !['ready', 'needs_review'].includes(item.status)) throw problem('No generated SEO package');
   const ownerReviewReason = metadataOwnerReviewReason(item);
   if (ownerReviewReason) throw problem(ownerReviewReason);
+  if (pkg.localDescriptionOnly === true) {
+    const edit = require('./local-description-fallback').localDescriptionEdit(source);
+    if (!edit || edit.description !== pkg.description || edit.title !== pkg.titles?.search?.[0] ||
+        !sameTags(edit.tags, pkg.tags)) throw problem('Local description evidence changed; owner review is required');
+    return edit;
+  }
   const hasOwnerContext = Boolean(item.context?.takeaways?.trim());
   const hasVideoAnalysis = Boolean(item.analysis);
   const hasDescriptionEvidence = String(source.description || '').trim().length >= 100;
@@ -268,6 +274,7 @@ function safeHeadline(value) {
 }
 
 function thumbnailChoiceFor(item) {
+  if (item.package?.localDescriptionOnly === true) return null;
   const source = item.source || {};
   const result = rateThumbnailBriefs(item.package?.thumbnails || [], {
     source, context: item.context, analysis: item.analysis
@@ -539,12 +546,13 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
         const originalTags = oldApplied && sameTags(item.source.tags, oldApplied.tags)
           ? oldApplied.originalTags : item.source.tags;
         const applied = { ...edit, originalDescription, originalTags, at: new Date().toISOString(),
-          packageGeneratedAt: generation, privacyStatus, ...(providerReceipt ? { providerReceipt } : {}) };
+          packageGeneratedAt: generation, privacyStatus, ...(item.package.localDescriptionOnly === true ? {scope:'existing_description_reorder_only'} : {}), ...(providerReceipt ? { providerReceipt } : {}) };
         await store.markSeoApplied(videoId, applied);
         await store.upsertSeoVideo(videoId, { ...item.source, ...edit });
         video.snippet = { ...video.snippet, ...edit };
         metadata = { state: 'applied' };
         logger.info?.('SEO metadata applied to public video ' + videoId);
+        if (item.package.localDescriptionOnly === true) logger.info?.('Local description-only fallback applied to public video ' + videoId);
       } catch (error) {
         const retry = retryablePublishError(error);
         if (isYouTubeQuotaError(error)) quotaFailure = error;

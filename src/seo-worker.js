@@ -460,6 +460,31 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           logger.warn?.('YouTube video quality autopilot failed:', error.message);
         }
       }
+      // Existing owner-approved public SEO lane, independent of the AI provider.
+      // Stage at most three source-only packages; the normal publisher enforces
+      // ownership, complete catalog, duplicate checks, live freshness and daily budget.
+      if (publisher && autoPublishEnabled && metadataPeerCatalogComplete &&
+          env.AMAANA_FULL_PUBLIC_DRAIN==='true' && state.enabled!==false &&
+          Date.parse(state.providerBlockedUntil || '')>Date.now() &&
+          typeof store.listLocalDescriptionCandidates==='function' &&
+          typeof store.stageLocalDescriptionPackage==='function') {
+        try {
+        const {localDescriptionPackage}=require('./local-description-fallback');
+        const {findMetadataConflicts}=require('./metadata-uniqueness');
+        let staged=0,inspected=0,held=0;
+        for(const candidate of await store.listLocalDescriptionCandidates(channel.id,500)){
+          if(staged>=3)break;
+          inspected++;
+          if(candidate.source?.channelId!==channel.id)continue;
+          const pkg=localDescriptionPackage(candidate.source);
+          if(!pkg||findMetadataConflicts({title:pkg.titles.search[0],description:pkg.description,videoId:candidate.videoId,peers:metadataPeers}).length){held++;continue;}
+          if(await store.stageLocalDescriptionPackage(candidate,channel.id,pkg))staged++;
+        }
+        logger.info?.(JSON.stringify({event:'amaana_local_description_fallback',inspected,staged,held,aiCalls:0}));
+        } catch(error) {
+          logger.warn?.('Local description fallback deferred: '+String(error.message).slice(0,160));
+        }
+      }
       if (typeof store.recoverStaleSeoClaims === 'function') {
         const recovered = await store.recoverStaleSeoClaims();
         if (recovered) logger.info?.('Recovered ' + recovered + ' expired SEO processing claims; existing queued jobs unchanged');
