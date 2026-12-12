@@ -4,7 +4,7 @@ const {localDescriptionEdit,localDescriptionPackage}=require('../src/local-descr
 const {automaticVideoEdit}=require('../src/seo-publish');
 const a='Here is a longer account of the session and some of our experiences during the evening.';
 const b='ARC Raiders extraction takes us through the northern sector with our squad before the final encounter.';
-const source={privacyStatus:'public',title:'ARC Raiders extraction',description:a+'\n\n'+b+'\n\nAffiliate disclosure: https://example.com',tags:['old keyword','@saevond']};
+const source={channelId:'owned',privacyStatus:'public',title:'ARC Raiders extraction',description:a+'\n\n'+b+'\n\nAffiliate disclosure: https://example.com',tags:['old keyword','@saevond']};
 test('reorders verbatim lines, preserves all text and never invents metadata',()=>{
  const edit=localDescriptionEdit(source);
  assert.equal(edit.description,b+'\n\n'+a+'\n\nAffiliate disclosure: https://example.com');

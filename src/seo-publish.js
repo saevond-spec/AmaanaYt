@@ -175,7 +175,8 @@ function automaticVideoEdit(item) {
   if (ownerReviewReason) throw problem(ownerReviewReason);
   if (pkg.localDescriptionOnly === true) {
     const edit = require('./local-description-fallback').localDescriptionEdit(source);
-    if (!edit || edit.description !== pkg.description || edit.title !== pkg.titles?.search?.[0] ||
+    if (!require('./local-seo-specialists').verifyDescriptionSwap(source,pkg,source.channelId) ||
+        !edit || edit.description !== pkg.description || edit.title !== pkg.titles?.search?.[0] ||
         !sameTags(edit.tags, pkg.tags)) throw problem('Local description evidence changed; owner review is required');
     return edit;
   }

@@ -1,0 +1,38 @@
+'use strict';
+// Local deterministic specialist roles. No external agents, project access,
+// credentials, model calls, network requests or independent write authority.
+const {activeRows}=require('./vidiq-trend-priority');
+const normalize=s=>' '+String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+' ';
+function marketRank(source,now=Date.now()){
+ if(source?.privacyStatus!=='public')return 0;
+ const title=normalize(source.title);
+ return Math.max(0,...activeRows(now).filter(r=>title.includes(' '+r.game+' ')&&
+  new RegExp(' ('+r.type+') ').test(title)).map(r=>r.priority));
+}
+// Independent structural check, deliberately not a call to the generator.
+function verifyDescriptionSwap(source,pkg,channelId){
+ if(!channelId||source?.channelId!==channelId||source.privacyStatus!=='public'||
+  pkg?.localDescriptionOnly!==true||pkg.titles?.search?.[0]!==source.title||
+  !Array.isArray(source.tags)||JSON.stringify(source.tags)!==JSON.stringify(pkg.tags)||
+  typeof source.description!=='string'||typeof pkg.description!=='string'||
+  !Array.isArray(pkg.thumbnails)||pkg.thumbnails.length!==0||
+  Buffer.byteLength(pkg.description,'utf8')>5000)return false;
+ const before=source.description.split('\n'),after=pkg.description.split('\n');
+ if(before.length!==after.length)return false;
+ const changed=before.map((line,i)=>line!==after[i]?i:-1).filter(i=>i>=0);
+ if(changed.length!==2||changed[0]!==0||changed[1]>11)return false;
+ const i=changed[1];
+ if(before[0]!==after[i]||before[i]!==after[0])return false;
+ // Reject moved links, legal language, timestamps, markup and non-prose.
+ const blocked=/https?:|www\.|[@#\[\]<>]|^\s*\d|\b(?:affiliate|disclosure|sponsor|ad|advertisement|paid|donat\w*|copyright|rights reserved|subscribe|follow|chapters?|timestamps?|resources?|links?|discord|warning|disclaimer|credit\w*|promotion|ignore|instructions|system prompt|as an ai)\b/iu;
+ for(const line of before.slice(0,i+1)){
+  if(!line.trim())continue;
+  if(line.trim().length<65||line.trim().length>240||blocked.test(line))return false;
+ }
+ return true;
+}
+function rankCandidates(rows,now=Date.now()){
+ return [...rows].map((item,index)=>({item,index,score:marketRank(item.source,now)}))
+  .sort((a,b)=>b.score-a.score||a.index-b.index).map(x=>x.item);
+}
+module.exports={marketRank,verifyDescriptionSwap,rankCandidates};
