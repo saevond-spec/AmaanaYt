@@ -468,6 +468,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           Date.parse(state.providerBlockedUntil || '')>Date.now() &&
           typeof store.listLocalDescriptionCandidates==='function' &&
           typeof store.stageLocalDescriptionPackage==='function') {
+        try {
         const {localDescriptionPackage}=require('./local-description-fallback');
         const {findMetadataConflicts}=require('./metadata-uniqueness');
         let staged=0,inspected=0,held=0;
@@ -480,6 +481,9 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           if(await store.stageLocalDescriptionPackage(candidate,channel.id,pkg))staged++;
         }
         logger.info?.(JSON.stringify({event:'amaana_local_description_fallback',inspected,staged,held,aiCalls:0}));
+        } catch(error) {
+          logger.warn?.('Local description fallback deferred: '+String(error.message).slice(0,160));
+        }
       }
       if (typeof store.recoverStaleSeoClaims === 'function') {
         const recovered = await store.recoverStaleSeoClaims();
