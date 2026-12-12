@@ -8,6 +8,12 @@ function verifyPublishedMetadata(item,video,channelId){
  if(typeof a.title!=='string'||typeof a.description!=='string'||!Array.isArray(a.tags))return 'incomplete_receipt';
  return a.title===s.title&&a.description===(s.description||'')&&sameTags(a.tags,s.tags)?'verified':'metadata_mismatch';
 }
+function metadataMismatchFields(item,video){
+ const a=item.applied||{},s=video?.snippet||{};
+ return [a.title!==s.title?'title':null,
+  a.description!==(s.description||'')?'description':null,
+  !sameTags(a.tags,s.tags)?'tags':null].filter(Boolean);
+}
 // Read only. No retries of writes; accepted write markers are never promoted
 // without a separate authorized YouTube fetch and compare-and-set receipt.
 async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date.now}){
@@ -20,7 +26,9 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
    const video=await youtube.getVideo(item.videoId);
    const state=verifyPublishedMetadata(item,video,channelId);
    report.reviewed++;
-   if(!await store.saveSeoReadback(item,channelId,{state,checkedAt:new Date(now()).toISOString()}))continue;
+   const diagnosticVersion=2;
+   const mismatchFields=state==='metadata_mismatch'?metadataMismatchFields(item,video):[];
+   if(!await store.saveSeoReadback(item,channelId,{state,checkedAt:new Date(now()).toISOString(),diagnosticVersion,mismatchFields}))continue;
    if(state==='verified')report.verified++;
    else if(state==='metadata_mismatch')report.mismatch++;
    else report.other++;
@@ -32,4 +40,4 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
  }
  return report;
 }
-module.exports={verifyPublishedMetadata,auditPublishedMetadata};
+module.exports={verifyPublishedMetadata,metadataMismatchFields,auditPublishedMetadata};
