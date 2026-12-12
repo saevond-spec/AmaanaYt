@@ -58,3 +58,38 @@ test('first-pass recovery creates a narrow draft and counts it only once',async(
  youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
  const r=await w.run();assert.equal(r.inlineRecovered,1);assert.equal(r.inlineCachedTerms,1);assert.equal(r.campaign.prepared,1);assert.equal(r.campaign.draftsReady,1);
 });
+
+test('full 1000-video actionable simulation completes 1000 verified local drafts, zero duplicate receipts, no API dispatch',async()=>{
+ let clock=Date.parse('2026-12-12T03:10:00Z'),live=false,writes=0,dispatches=0;
+ const receipts=new Map(),candidates=Array.from({length:1100},(_,i)=>({videoId:'actionable-'+i,fingerprint:'fixture-'+i,source:{
+ channelId:TARGET,privacyStatus:'public',title:'Fortnite Battle Royale Ranked Match '+i,description:'',tags:['Fortnite','Fortnite'],durationSeconds:30},context:{},
+ analysis:{schemaVersion:1,primaryKeyword:'Fortnite Battle Royale',keywords:['Unsupported invented event']}}));
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:true}),
+ seoQueueEligibility:async()=>({total:1100,runnableNow:1100}),seoCounts:async()=>({appliedTotal:0}),
+ offlineYoutubeProgress:async()=>({prepared:receipts.size,draftsReady:[...receipts.values()].filter(r=>r.state==='draft_ready').length,noChange:0,held:[...receipts.values()].filter(r=>r.state!=='draft_ready').length}),
+ listOfflineYoutubeCandidates:async(_c,_v,limit)=>candidates.filter(c=>!receipts.has(c.videoId)).slice(0,limit),
+ saveOfflineYoutubePreparation:async(c,result)=>{
+  assert.ok(!receipts.has(c.videoId),'duplicate receipt');assert.ok(receipts.size<1000);
+  assert.equal(result.localDraft.state,'draft_ready');
+  assert.equal(result.localDraft.automaticPublication,false);
+  assert.equal(result.localDraft.proposal.title,c.source.title);
+  assert.equal(result.localDraft.proposal.description,c.source.description);
+  assert.deepEqual(result.localDraft.proposal.tags,['Fortnite','@saevond','Fortnite Battle Royale']);
+  receipts.set(c.videoId,result.localDraft);writes++;return true;
+ }};
+ const make=()=>createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:live?'live':'not_live',live}}),
+ youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{dispatches++;return true;}},
+ monetization:{inventoryStatus:async()=>null,status:()=>({enabled:true}),schedule:()=>dispatches++},
+ channelTags:{enabled:true,schedule:()=>dispatches++},quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
+ let worker=make();
+ for(let i=0;i<10;i++){
+  if(i===4){live=true;await worker.run();assert.equal(receipts.size,400);clock+=300000;live=false;worker=make();}
+  const r=await worker.run();
+  assert.equal(r.localSaved,100);assert.equal(r.inlineRecovered,100);
+  assert.equal(r.campaign.prepared,(i+1)*100);assert.equal(r.campaign.draftsReady,(i+1)*100);
+  assert.equal(r.campaign.held,0);assert.equal(r.directYouTubeApiCalls,0);
+  clock+=300000;
+ }
+ const r=await make().run();assert.equal(r.campaign.remaining,0);assert.equal(writes,1000);assert.equal(receipts.size,1000);assert.equal(dispatches,0);
+});
