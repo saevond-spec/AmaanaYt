@@ -142,7 +142,7 @@ const vidiqMarket = createVidIQMarket({ store });
 const playlistAuto = createPlaylistAutoAssigner({ store, youtube });
 const channelTagWorker = createChannelTagWorker({ store, youtube });
 setInterval(() => channelTagWorker.schedule(), 5 * 60 * 1000).unref?.();
-const japaneseLocalizationWorker = createJapaneseLocalizationWorker({ store, youtube });
+const japaneseLocalizationWorker = createJapaneseLocalizationWorker({ store, youtube, targetChannelId: 'UC8C-RJ78JgAYHcNzptz2r7w', verifySaved: true });
 setInterval(() => japaneseLocalizationWorker.schedule(), 15 * 60 * 1000).unref?.();
 japaneseLocalizationWorker.getState().then((state) => {
   if (state.enabled) japaneseLocalizationWorker.schedule(true);
