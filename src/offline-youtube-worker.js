@@ -181,6 +181,10 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(channelWide&&env.AMAANA_MILLION_VIEW_CAMPAIGN==='true'&&typeof store.millionViewCampaignCoverage==='function'){
     try{report.millionViewCampaign=await store.millionViewCampaignCoverage(TARGET);}catch{report.millionViewCampaign={state:'audit_failed'};}
    }
+   if(channelWide&&env.AMAANA_MILLION_VIEW_CAMPAIGN==='true'&&typeof store.auditAmbiguousUploadCandidates==='function'){
+    try{report.uploadReconciliation=await store.auditAmbiguousUploadCandidates(TARGET,state.completed===true);}
+    catch{report.uploadReconciliation={state:'audit_failed',automaticBinding:false,automaticRetry:false};}
+   }
    if(channelWide&&typeof store.offlineViralBenchmark==='function'){
     try{report.viralBenchmark=await store.offlineViralBenchmark(TARGET);}catch{report.viralBenchmark={state:'audit_failed'};}
    }
