@@ -14,3 +14,14 @@ test('bounded FFmpeg mixing preserves game audio and supports silent source',()=
  assert.doesNotMatch(b,/\[0:a:0\]/);assert.match(b,/amix=inputs=2/);
  assert.throws(()=>filterGraph(61,true));assert.throws(()=>filterGraph(NaN,false));
 });
+
+test('single pass preview retains the full landscape and uses the same verified audio graph',()=>{
+ const {fastGraph}=require('../src/trend-audio-editor');
+ const g=fastGraph(10,true);
+ assert.match(g,/fps=24,scale=360:640/);
+ assert.match(g,/pad=360:640/);
+ assert.match(g,/eq=contrast=/);
+ assert.match(g,/\[0:a:0\]/);
+ assert.match(g,/amix=inputs=3/);
+ assert.throws(()=>fastGraph(61,true));
+});

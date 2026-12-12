@@ -49,4 +49,26 @@ async function edit({binary,input,output,duration,work,now=Date.now(),fetcher=fe
  await exec(binary,['-nostdin','-v','error','-xerror','-i',output,'-map','0:a:0','-f','null','-'],{timeout:30000,maxBuffer:65536});
  return {style:'phonk_beat_and_percussion',sourceAudioPreserved:hasAudio,assets:assets.map(a=>({title:a.title,author:a.author,license:a.license,source:a.source,sha1:a.sha1})),chartTrackUsed:false,additionalPaidCalls:0};
 }
-module.exports={snapshot,assets,active,verifyAsset,loadAsset,filterGraph,edit};
+// Bounded real-media proof: one encode, no full-source motion scan.
+// The tempo-grid accent is an editing effect, not a claim about gameplay events.
+function fastGraph(duration,hasAudio){
+ const beat=60/140,accent=(Math.round(1/beat)*beat).toFixed(3);
+ const end=(Number(accent)+.24).toFixed(3);
+ const visual="[0:v:0]fps=24,scale=360:640:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,pad=360:640:(ow-iw)/2:(oh-ih)/2:black,setsar=1,eq=contrast='1+0.06*between(t,"+accent+","+end+")':eval=frame[v]";
+ return visual+';'+filterGraph(duration,hasAudio);
+}
+async function editOwnedPreview({binary,input,output,work,now=Date.now(),fetcher=fetch,onStage=()=>{}}){
+ if(!active(now)||!binary)throw Error('trend_preview_unavailable');
+ const duration=10;
+ onStage('audio_asset_retrieval');
+ const audio=await Promise.all(assets.map(a=>loadAsset(a,work,fetcher)));
+ onStage('audio_asset_verified');
+ const probe=await exec(binary,['-nostdin','-hide_banner','-threads','1','-i',input,'-t','0.1','-f','null','-'],{timeout:20000,maxBuffer:65536});
+ const hasAudio=/Stream #0:\d+(?:\([^)]*\))?: Audio:/.test(probe.stderr);
+ onStage('single_pass_edit');
+ await exec(binary,['-nostdin','-v','error','-threads','1','-i',input,'-stream_loop','-1','-i',audio[0],'-i',audio[1],'-filter_complex_threads','1','-filter_complex',fastGraph(duration,hasAudio),'-map','[v]','-map','[a]','-c:v','libx264','-threads','1','-preset','ultrafast','-crf','24','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-t',String(duration),'-movflags','+faststart',output],{timeout:120000,maxBuffer:65536});
+ onStage('full_preview_decode');
+ await exec(binary,['-nostdin','-v','error','-xerror','-threads','1','-i',output,'-map','0:v:0','-map','0:a:0','-f','null','-'],{timeout:45000,maxBuffer:65536});
+ return {style:'phonk_tempo_grid_accent',sourceAudioPreserved:hasAudio,assets:assets.map(a=>({title:a.title,author:a.author,license:a.license,source:a.source,sha1:a.sha1})),chartTrackUsed:false,previewOnly:true,gameplaySemanticsVerified:false,additionalPaidCalls:0};
+}
+module.exports={snapshot,assets,active,verifyAsset,loadAsset,filterGraph,edit,fastGraph,editOwnedPreview};

@@ -74,6 +74,16 @@ async function benchmark({env=process.env,root,twitch,store,video,binary,claimRu
  const analysisDuration=bounds.analysisDuration;
  facts={sourceBytes:st.size,sourceDuration:media.durationSeconds,sourceWidth:media.width,sourceHeight:media.height,reportedDuration:bounds.reportedDuration,analysisDuration,downloadMs};
  log({state:'source_verified',...facts,clipId:selected.id});
+ if(env.AMAANA_TREND_AUDIO_BENCHMARK==='fast'){
+  const mixed=path.join(work,'trend-preview.mp4'),at=performance.now();
+  const receipt=await require('./trend-audio-editor').editOwnedPreview({binary,input:source,output:mixed,work,onStage:name=>{mark(name);log({state:'trend_preview_stage',stage:name,...facts});}});
+  mark('trend_preview_validation');
+  const checked=await video.validateShort(mixed,10);
+  if(checked.width!==360||checked.height!==640||Math.abs(checked.durationSeconds-10)>.3)throw Error('preview_validation_failed');
+  const digest=createHash('sha256');for await(const chunk of require('node:fs').createReadStream(mixed))digest.update(chunk);
+  log({state:'trend_audio_render_verified',...receipt,clipId:selected.id,width:checked.width,height:checked.height,duration:checked.durationSeconds,editedBytes:(await fs.stat(mixed)).size,sha256:digest.digest('hex'),editMs:Math.round(performance.now()-at)});
+  return;
+ }
  const scanStart=performance.now();
  mark('motion_sampling');
  let samples=[],scanFallback=false;
