@@ -1,28 +1,28 @@
 'use strict';
+const {uploadEvidence}=require('./upload-intent-evidence');
 // Legacy uploads have no unique server-side intent marker. Even a unique
 // metadata match is evidence for review, not proof of upload identity.
 function reviewUploadCandidates(drafts, videos, channelId, catalogComplete) {
  const reports=[];
  const claims=new Map();
  for(const draft of drafts){
-  const t=Date.parse(draft.youtubeUploadIntentCreatedAt||'');
-  const duration=Number(draft.duration);
-  const usable=typeof draft.title==='string'&&draft.title.trim()&&
-    typeof draft.description==='string'&&draft.description.trim()&&
-    Number.isFinite(t)&&duration>0&&Number.isFinite(duration);
+  const evidence=uploadEvidence(draft);
+  const t=Date.parse(evidence.intentAt||'');
+  const duration=Number(evidence.duration);
+  const usable=evidence.missing.length===0;
   const matches=usable?videos.filter(v=>{
    const s=v.source||{},at=Date.parse(s.publishedAt||'');
    return /^[A-Za-z0-9_-]{11}$/.test(v.videoId||'')&&s.channelId===channelId&&
-    s.privacyStatus==='private'&&!v.linked&&s.title===draft.title&&
-    s.description===draft.description&&Number.isFinite(at)&&
+    s.privacyStatus==='private'&&!v.linked&&s.title===evidence.title&&
+    s.description===evidence.description&&Number.isFinite(at)&&
     at>=t-120000&&at<=t+86400000&&s.durationSeconds!=null&&
     Math.abs(Number(s.durationSeconds)-duration)<=2;
   }).map(v=>v.videoId):[];
   const ids=[...new Set(matches)];
   for(const id of ids)claims.set(id,(claims.get(id)||0)+1);
-  reports.push({draftId:draft.id,usable:Boolean(usable),ids});
+  reports.push({draftId:draft.id,usable:Boolean(usable),ids,missingEvidence:evidence.missing,descriptionProvenance:evidence.descriptionProvenance});
  }
- const rows=reports.map(r=>({draftId:r.draftId,candidateCount:r.ids.length,
+ const rows=reports.map(r=>({draftId:r.draftId,candidateCount:r.ids.length,missingEvidence:r.missingEvidence,descriptionProvenance:r.descriptionProvenance,
   state:!r.usable?'insufficient_evidence':r.ids.length===0?'no_cached_match':
    r.ids.length!==1||claims.get(r.ids[0])!==1?'multiple_or_shared_candidates':
    catalogComplete!==true?'catalog_incomplete':'owner_review_candidate',
