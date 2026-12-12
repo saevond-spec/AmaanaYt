@@ -1304,6 +1304,51 @@ async function saveOfflineYoutubePreparation(candidate,result,channelId,channelW
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Channel-wide batches keep the same owned-public, status and fingerprint gates
+// as single-record writes. A single locked transaction replaces many round trips.
+async function saveOfflinePublicBatch(entries,channelId) {
+  await init();
+  if(!Array.isArray(entries)||entries.length===0||entries.length>25||typeof channelId!=='string'||!channelId)return [];
+  const payload=entries.map(({item,result})=>({video_id:item.videoId,fingerprint:item.fingerprint,version:result.version,
+    outcome:['draft_ready','no_change'].includes(result.localDraft?.state)?result.localDraft.state:'held',preparation:result,
+    source:item.source,analysis:item.analysis??null}));
+  if(new Set(payload.map(x=>x.video_id)).size!==payload.length)return [];
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-offline-youtube-v1:' || $1,0))",[channelId]);
+    const saved=await client.query(`WITH incoming AS (
+      SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(video_id text,fingerprint text,version integer,outcome text,preparation jsonb,source jsonb,analysis jsonb)
+    ), eligible AS MATERIALIZED (
+      SELECT p.video_id,i.fingerprint,i.version,i.outcome,i.preparation FROM incoming i
+      JOIN amaana_seo_packages p ON p.video_id=i.video_id
+      LEFT JOIN amaana_offline_youtube_receipts r ON r.video_id=p.video_id
+      LEFT JOIN amaana_video_analysis v ON v.video_id=p.video_id
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+        AND p.status IN ('queued','retry') AND p.source=i.source
+        AND ${localPreflightFingerprint}=i.fingerprint AND v.analysis IS NOT DISTINCT FROM i.analysis
+        AND (r.video_id IS NULL OR (r.channel_id=$1 AND r.outcome<>'held' AND r.fingerprint IS DISTINCT FROM i.fingerprint))
+      FOR UPDATE OF p
+    ), preflight AS (
+      INSERT INTO amaana_seo_local_preflight(video_id,fingerprint,version,result)
+      SELECT video_id,fingerprint,version,preparation FROM eligible
+      ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,version=EXCLUDED.version,
+        result=EXCLUDED.result,checked_at=NOW()
+      WHERE amaana_seo_local_preflight.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+        OR amaana_seo_local_preflight.version IS DISTINCT FROM EXCLUDED.version
+      RETURNING video_id
+    )
+    INSERT INTO amaana_offline_youtube_receipts(video_id,channel_id,fingerprint,outcome,preparation)
+    SELECT video_id,$1,fingerprint,outcome,preparation FROM eligible
+    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,outcome=EXCLUDED.outcome,preparation=EXCLUDED.preparation
+      WHERE amaana_offline_youtube_receipts.channel_id=EXCLUDED.channel_id AND amaana_offline_youtube_receipts.outcome<>'held'
+        AND amaana_offline_youtube_receipts.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+    RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
+    await client.query('COMMIT');
+    return saved.rows.map(row=>row.videoId);
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 // Recovery v2 keys attempts by both metadata and cached evidence. New analysis
 // or an owner metadata edit makes a held item eligible again, never a new receipt.
 const recoveryEvidenceFingerprint = `md5(jsonb_build_array(${localPreflightFingerprint},a.analysis)::text)`;
@@ -1822,6 +1867,7 @@ module.exports = {
   finishGemmaCandidate,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
+  saveOfflinePublicBatch,
   saveLocalSeoPreflight,
   requeueLegacySeoTagFailures,
   updateSeoContext,
