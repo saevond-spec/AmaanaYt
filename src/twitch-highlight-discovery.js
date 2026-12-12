@@ -7,7 +7,7 @@ const path = require('path');
 const { selectGameplayHighlights, TARGET_HIGHLIGHT_DURATION_SECONDS,
   MAX_HIGHLIGHT_SEGMENTS } = require('./highlight-selection');
 const { parseTwitchDuration } = require('./highlight-validation');
-const { buildCommunityClipDrafts } = require('./twitch-community-clips');
+const { buildCommunityClipDrafts, MAX_COMMUNITY_CLIPS_PER_STREAM } = require('./twitch-community-clips');
 const { isPlaceholderTestTitle, isNonGameplayTestClip } = require('./gameplay-intake-guard');
 const { gameplayEventLabel } = require('./gameplay-vision');
 const { LIVE_TARGET_SECONDS, LIVE_SHORT_COUNT, buildLiveHighlightAgentPlan } = require('./live-highlight-agents');
@@ -61,6 +61,14 @@ function scanIntervalForVod(vod, now) {
   return 24 * 60 * 60 * 1000;
 }
 
+// Long-video batches and community Shorts have independent coverage. Never
+// reopen a creator-excluded archive or bypass the existing per-stream limit.
+function archiveShortCapacity(vod,drafts){
+  const vodId=String(vod?.id||''),streamId=String(vod?.stream_id||vodId);
+  if(!/^\d+$/.test(vodId)||!/^\d+$/.test(streamId)||!/^\d+$/.test(String(vod?.user_id||'')))return 0;
+  if(drafts.some(d=>d?.status==='excluded_by_owner'&&String(d.vodId||'')===vodId))return 0;
+  return Math.max(0,MAX_COMMUNITY_CLIPS_PER_STREAM-drafts.filter(d=>d?.discoverySource==='twitch_community_clip'&&String(d.streamId||'')===streamId).length);
+}
 function createTwitchHighlightDiscovery({
   twitch,
   store,
@@ -396,7 +404,11 @@ function createTwitchHighlightDiscovery({
       const existing = drafts.find((draft) => draft && draft.sourceType === 'twitch_highlight_batch' &&
         String(draft.vodId) === requestedId &&
         Number(draft.targetHighlightDurationSeconds) === Number(targetDurationSeconds));
-      if (existing) return { status: 'already_exists', vodId: requestedId, batch: existing };
+      if(drafts.some(d=>d?.status==='excluded_by_owner'&&String(d.vodId||'')===requestedId)){
+        await markScanned(requestedId);
+        return {status:'owner_excluded',vodId:requestedId};
+      }
+      if (existing && !archiveShortCapacity(vod,drafts)) return { status: 'already_exists', vodId: requestedId, batch: existing };
       const supersededBatch = drafts.find((draft) => draft && draft.sourceType === 'twitch_highlight_batch' &&
         String(draft.vodId) === requestedId &&
         Number(draft.targetHighlightDurationSeconds) !== Number(targetDurationSeconds));
@@ -418,6 +430,10 @@ function createTwitchHighlightDiscovery({
         gameName: vod.game_name || '',
         vodId: requestedId
       }, null, drafts);
+      if(existing){
+        await markScanned(requestedId);
+        return {status:'already_exists',vodId:requestedId,batch:existing,clipsChecked:Array.isArray(clips)?clips.length:0,communityClipsQueued};
+      }
       const selected = selectCommunityHighlights(clips, vod, { targetDurationSeconds });
       if (!selected.highlights.length) {
         await markScanned(requestedId);
@@ -1102,7 +1118,7 @@ function createTwitchHighlightDiscovery({
       vodsSeen: 0, scanned: 0, queued: 0, testStreamsSkipped: 0, noCandidates: 0, insufficientGameplayDuration: 0,
       qualityFloorRejected: 0, visualScreeningUnavailable: 0,
       alreadyExists: 0, throttled: 0, errors: 0,
-      clipsChecked: 0, communityClipsQueued: 0
+      clipsChecked: 0, communityClipsQueued: 0, ownerExcluded: 0
     };
     lastRunError = null;
     try {
@@ -1147,7 +1163,11 @@ function createTwitchHighlightDiscovery({
         const existing = drafts.find((draft) => draft && draft.sourceType === 'twitch_highlight_batch' &&
           String(draft.vodId) === vodId &&
           Number(draft.targetHighlightDurationSeconds) === Number(targetDurationSeconds));
-        if (existing) {
+        if(drafts.some(d=>d?.status==='excluded_by_owner'&&String(d.vodId||'')===vodId)){
+          result.ownerExcluded+=1;
+          continue;
+        }
+        if (existing && !archiveShortCapacity(vod,drafts)) {
           result.alreadyExists += 1;
           continue;
         }
@@ -1167,6 +1187,7 @@ function createTwitchHighlightDiscovery({
           else if (scan.status === 'insufficient_quality_gameplay') result.qualityFloorRejected += 1;
           else if (scan.status === 'visual_gameplay_screening_disabled') result.visualScreeningUnavailable += 1;
           else if (scan.status === 'already_exists') result.alreadyExists += 1;
+          else if (scan.status === 'owner_excluded') result.ownerExcluded += 1;
         } catch (error) {
           result.errors += 1;
           if (logger && typeof logger.error === 'function') {
@@ -1222,6 +1243,7 @@ module.exports = {
   createTwitchHighlightDiscovery,
   selectCommunityHighlights,
   scanIntervalForVod,
+  archiveShortCapacity,
   DEFAULT_SCAN_INTERVAL_MS,
   DEFAULT_LIVE_SCAN_INTERVAL_MS,
   DEFAULT_LIVE_SCAN_LOG_INTERVAL_MS,
