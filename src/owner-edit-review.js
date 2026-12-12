@@ -1,8 +1,7 @@
 'use strict';
 // Owner-only review, exact previously benchmarked clip, no YouTube API calls.
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const {ownsClip}=require('./owner-approved-preview');
-const {isPlaceholderTestTitle}=require('./gameplay-intake-guard');
+const {resolveBenchmarkSource}=require('./benchmark-source-identity');
 const {edit,editOwnedPreview}=require('./trend-audio-editor');
 const {renderNative}=require('./native-clips-shadow');
 const CLIP='InnocentBrightMosquitoNotATK-S7RBJAdurl1Z1wes',TTL=24*60*60*1000;
@@ -20,20 +19,25 @@ function createEditReview({root,store,twitch,video,binary,env=process.env,now=Da
  async function status(){return Object.fromEntries(await Promise.all(Object.keys(files).map(async k=>[k,(await available(k))?'ready':states[k]==='ready'?'expired':states[k]])));}
  async function run(){
   if(env.AMAANA_OWNER_EDIT_REVIEW!=='dec12-v147-v148'||running||attempted)return;
-  running=true;attempted=true;let work;
+  running=true;attempted=true;let work,stage='source_lookup';
   try{
    const snap=await twitch.listRecentArchivedVods({first:30,maxPages:1,includeSnapshot:true}),owner=String(snap.ownerId||''),clip=await twitch.getClip(CLIP);
-   if(!ownsClip(clip,owner))throw Error('source_identity_unverified');
-   const vodId=String(clip.video_id),vod=snap.videos?.find(v=>String(v.id)===vodId);
-   if(vod&&isPlaceholderTestTitle(vod.title)||(await store.listDrafts()).some(d=>String(d.vodId||'')===vodId&&d.status==='excluded_by_owner'))throw Error('source_excluded');
+   const source=resolveBenchmarkSource(clip,owner,await store.listDrafts(),snap.videos||[]);
+   if(!source.ok){log('source_rejected',{reason:source.reason});throw Error('source_identity_unverified');}
+   const vodId=source.vodId;
+   log('source_identity_verified',{proof:source.proof});
+   stage='workspace';
    const base=await fs.realpath(root),dest=path.join(base,'.owner-edit-review');
    await fs.mkdir(dest,{recursive:true,mode:0o700});
    if(await fs.realpath(dest)!==dest)throw Error('review_workspace_mismatch');
    work=await fs.mkdtemp(path.join(base,'.review-work-'));
    const input=path.join(work,'source.mp4');
+   stage='download_url';
    const dl=await twitch.waitForClipDownload({clipId:CLIP,broadcasterId:owner,editorId:owner,maxAttempts:2,pollIntervalMs:500});
    if(!dl.landscape_download_url)throw Error('source_unavailable');
+   stage='download_media';
    await twitch.downloadClip(dl.landscape_download_url,input,{maxBytes:80*1024*1024});
+   stage='source_inspection';
    if(!reviewSourceMatches(await video.inspectMedia(input),(await fs.stat(input)).size))throw Error('source_changed');
    for(const kind of ['fast','hd']){
     states[kind]='rendering';log('rendering',{kind});
@@ -56,7 +60,7 @@ function createEditReview({root,store,twitch,video,binary,env=process.env,now=Da
      states[kind]='ready';log('playback_ready',{kind,width:m.width,height:m.height,duration:m.durationSeconds,bytes:st.size,sha256:hash.digest('hex')});
     }catch{states[kind]='failed';log('render_failed',{kind});}
    }
-  }catch{for(const k of Object.keys(states))if(states[k]!=='ready')states[k]='failed';log('source_or_runtime_blocked');}
+  }catch(e){for(const k of Object.keys(states))if(states[k]!=='ready')states[k]='failed';log('source_or_runtime_blocked',{stage,httpStatus:Number(e.status)||null,reason:['source_identity_unverified','source_unavailable','source_changed','review_workspace_mismatch'].includes(e.message)?e.message:'runtime_error'});}
   finally{if(work)await fs.rm(work,{recursive:true,force:true}).catch(()=>{});running=false;}
  }
  return {run,status,available};
