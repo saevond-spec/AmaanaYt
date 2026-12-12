@@ -1130,3 +1130,11 @@ test('730-day review queue simulation settles safe packages, retries transient e
     live.status.privacyStatus === originalVisibility.get(id)));
 });
 
+
+test('SEO final tag merge never reintroduces creator aliases from old tags',()=>{
+ const base=item();
+ const row=item({source:{...base.source,tags:['ARC Raiders','saevond','SAEVOND','@SaEvOnD','existing keyword']},package:{...base.package,tags:['ARC Raiders','gaming highlights','saevond']}});
+ const edit=automaticVideoEdit(row);
+ assert.deepEqual(edit.tags.filter(t=>/^@?saevond$/i.test(t)),['@saevond']);
+ assert.ok(edit.tags.includes('existing keyword'));
+});
