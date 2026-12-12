@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {verifyPublishedMetadata,auditPublishedMetadata}=require('../src/seo-publication-readback');
+const {verifyPublishedMetadata,metadataMismatchFields,auditPublishedMetadata}=require('../src/seo-publication-readback');
 const channelId='owned',applied={privacyStatus:'public',title:'Fortnite Battle Royale',description:'Original description',tags:['a','b'],at:'2026-12-12T04:00:00Z'};
 const item={videoId:'v',source:{channelId,privacyStatus:'public'},applied};
 const video={snippet:{channelId,title:applied.title,description:applied.description,tags:['b','a']},status:{privacyStatus:'public'}};
@@ -24,4 +24,20 @@ test('quota exhaustion stops all later reads without claiming a verification',as
  const store={listSeoReadbackCandidates:async()=>[item,{...item,videoId:'v2'}],saveSeoReadback:async()=>{saved++;return true;}};
  const r=await auditPublishedMetadata({store,youtube:{getVideo:async()=>{reads++;throw error;}},channelId});
  assert.equal(r.quotaBlocked,true);assert.equal(r.verified,0);assert.equal(reads,1);assert.equal(saved,0);
+});
+
+test('diagnostics distinguish title description and tags independently without relaxing verification',()=>{
+ for(let mask=0;mask<8;mask++){
+  const actual={...video,snippet:{...video.snippet,title:mask&1?'changed':applied.title,description:mask&2?'changed':applied.description,tags:mask&4?['changed']:['b','a']}};
+  const fields=['title','description','tags'].filter((_,i)=>mask&(1<<i));
+  assert.deepEqual(metadataMismatchFields(item,actual),fields);
+  assert.equal(verifyPublishedMetadata(item,actual,channelId),mask?'metadata_mismatch':'verified');
+ }
+});
+test('old mismatch is independently read and persisted with diagnostic fields',async()=>{
+ let receipt;
+ const old={...item,applied:{...applied,readback:{state:'metadata_mismatch'}}};
+ const store={listSeoReadbackCandidates:async()=>[old],saveSeoReadback:async(i,c,r)=>{assert.equal(i,old);receipt=r;return true;}};
+ const r=await auditPublishedMetadata({store,youtube:{getVideo:async()=>({...video,snippet:{...video.snippet,tags:['changed']}})},channelId});
+ assert.equal(r.mismatch,1);assert.deepEqual(receipt.mismatchFields,['tags']);assert.equal(receipt.diagnosticVersion,2);
 });
