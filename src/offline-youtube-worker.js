@@ -18,8 +18,8 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
  async function run(){
   if(!enabled||running||lastStart!==null&&now()-lastStart<INTERVAL)return status();
   running=true;lastStart=now();
-  let report={enabled,checkedAt:new Date(lastStart).toISOString(),mode:'checking',localInspected:0,localSaved:0,localDraftsReady:0,dispatch:[],additionalApiCalls:0};
-  try{
+  let report={enabled,checkedAt:new Date(lastStart).toISOString(),mode:'checking',localInspected:0,localSaved:0,localDraftsReady:0,dispatch:[],directYouTubeApiCalls:0};
+  async function check(){
    report.mode=offlineMode(liveStatus(),now());
    if(report.mode!=='offline')return;
    const state=await store.getSeoSyncState();
@@ -52,7 +52,8 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(monetization.status().enabled&&!monetization.status().authorizationBlocked){monetization.schedule();report.dispatch.push('monetization_scheduler_checked');}
    if(channelTags.enabled){channelTags.schedule();report.dispatch.push('channel_tags_scheduler_checked');}
    report.mode='offline_queue_checked';
-  }catch{report.mode='check_failed';}
+  }
+  try{await check();}catch{report.mode='check_failed';}
   finally{running=false;last=report;logger.info(JSON.stringify({event:'amaana_offline_youtube_queue',...report}));}
   return status();
  }
