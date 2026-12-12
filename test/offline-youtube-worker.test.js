@@ -41,7 +41,20 @@ test('1000-video simulation survives restart, quota block, live interruption and
  monetization:{inventoryStatus:async()=>null,status:()=>({enabled:true}),schedule:()=>dispatches++},channelTags:{enabled:true,schedule:()=>dispatches++},
  quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
  let w=make();
- for(let i=0;i<20;i++){if(i===10)w=make();if(i===5){live=true;await w.run();assert.equal(receipts.size,250);clock+=300000;live=false;}
- const r=await w.run();cycles++;assert.equal(r.campaign.prepared,(i+1)*50);clock+=300000;}
- const r=await make().run();assert.equal(r.campaign.remaining,0);assert.equal(writes,1000);assert.equal(receipts.size,1000);assert.equal(dispatches,0);assert.equal(cycles,20);
+ for(let i=0;i<10;i++){if(i===5)w=make();if(i===2){live=true;await w.run();assert.equal(receipts.size,200);clock+=300000;live=false;}
+ const r=await w.run();cycles++;assert.equal(r.campaign.prepared,(i+1)*100);clock+=300000;}
+ const r=await make().run();assert.equal(r.campaign.remaining,0);assert.equal(writes,1000);assert.equal(receipts.size,1000);assert.equal(dispatches,0);assert.equal(cycles,10);
+});
+
+test('first-pass recovery creates a narrow draft and counts it only once',async()=>{
+ const clock=Date.parse('2026-12-12T03:10:00Z');let saved=0,ready=0;
+ const source={channelId:TARGET,privacyStatus:'public',title:'Fortnite Battle Royale Ranked Match',description:'',tags:['Fortnite']};
+ const w=createOfflineYoutubeWorker({env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>clock,
+ liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),
+ store:{getSeoSyncState:async()=>({channelId:TARGET,enabled:true}),seoQueueEligibility:async()=>({total:1}),seoCounts:async()=>({}),
+ offlineYoutubeProgress:async()=>({prepared:saved,draftsReady:ready,noChange:0,held:0}),
+ listOfflineYoutubeCandidates:async()=>[{videoId:'owned',fingerprint:'f',source,analysis:{schemaVersion:1,primaryKeyword:'Fortnite Battle Royale'}}],
+ saveOfflineYoutubePreparation:async(_item,result)=>{assert.equal(result.localDraft.state,'draft_ready');assert.equal(result.localDraft.automaticPublication,false);assert.ok(result.localDraft.proposal.tags.includes('Fortnite Battle Royale'));saved++;ready++;return true;}},
+ youtube:{isConnected:async()=>true},seo:{},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+1000}),logger:{info:()=>{}}});
+ const r=await w.run();assert.equal(r.inlineRecovered,1);assert.equal(r.inlineCachedTerms,1);assert.equal(r.campaign.prepared,1);assert.equal(r.campaign.draftsReady,1);
 });
