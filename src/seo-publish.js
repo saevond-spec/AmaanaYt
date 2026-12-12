@@ -216,12 +216,16 @@ function automaticVideoEdit(item) {
   for (const tag of [...packageTags, ...(originalTags || [])]) {
     if (typeof tag !== 'string' || !tag.trim()) continue;
     const value = tag.trim();
+    // The package already contains the canonical creator tag. Never append its legacy alias.
+    if (/^@?saevond$/i.test(value)) {
+      if (tags.some(part => /^@?saevond$/i.test(part))) continue;
+    }
     if (tags.some((part) => part.toLowerCase() === value.toLowerCase())) continue;
     if (tags.length >= 30) break;
     if (youtubeTagCharacters([...tags, value]) > 450) continue;
     tags.push(value);
   }
-  return { title, description, tags };
+  return { title, description, tags: ensureCreatorTag(tags, { maxCharacters: 450, maxTags: 30, trimOverflow: false }) };
 }
 
 function channelSuggestions(videos) {
