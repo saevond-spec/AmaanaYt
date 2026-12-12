@@ -123,3 +123,17 @@ test('scans active broadcast metadata beyond the first 50 video batch', async ()
   assert.deepEqual(h.updates.map((item) => item.id), [videos[50].id]);
   assert.ok(videos[50].snippet.tags.includes('@saevond'));
 });
+
+test('tag worker persists only its own progress when atomic store API exists',async()=>{
+ const saved=[];
+ const root={cursor:'stale-cursor',completed:false};
+ const store={saveSeoSyncState:async()=>{throw Error('whole SEO state must not be saved');},saveCreatorTagSyncState:async(progress)=>saved.push(structuredClone(progress))};
+ const youtube={assertTargetChannel:async()=>{},uploadsPage:async()=>({ids:[],nextPageToken:null}),updateVideoTags:async()=>{throw Error('no videos');}};
+ const worker=createChannelTagWorker({store,youtube,logger:{info(){},warn(){}}});
+ const result=await worker.run(channel,root);
+ assert.equal(result.complete,true);
+ assert.ok(saved.length>0);
+ assert.equal(saved.at(-1).complete,true);
+ assert.equal('creatorTagSync' in saved.at(-1),false);
+ assert.equal('enabled' in saved.at(-1),false);
+});

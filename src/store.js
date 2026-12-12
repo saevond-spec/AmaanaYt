@@ -705,7 +705,20 @@ async function ping() {
 async function saveSeoSyncState(value) {
   await init();
   await pool.query(`INSERT INTO amaana_state (key, value, updated_at) VALUES ('seo_sync', $1::jsonb, NOW())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [JSON.stringify(value)]);
+    ON CONFLICT (key) DO UPDATE SET value = (EXCLUDED.value - 'creatorTagSync') ||
+      CASE WHEN amaana_state.value ? 'creatorTagSync'
+        THEN jsonb_build_object('creatorTagSync', amaana_state.value->'creatorTagSync')
+        ELSE '{}'::jsonb END, updated_at = NOW()`, [JSON.stringify(value)]);
+}
+
+// Creator-tag progress is owned by its worker; never replace an SEO catalog snapshot.
+async function saveCreatorTagSyncState(progress) {
+  await init();
+  await pool.query(`INSERT INTO amaana_state (key, value, updated_at)
+    VALUES ('seo_sync', jsonb_build_object('cursor', NULL, 'completed', false, 'enabled', true,
+      'creatorTagSync', $1::jsonb), NOW())
+    ON CONFLICT (key) DO UPDATE SET value = jsonb_set(amaana_state.value,
+      '{creatorTagSync}', $1::jsonb, true), updated_at = NOW()`, [JSON.stringify(progress)]);
 }
 
 async function getYoutubeDataApiQuotaBlock() {
@@ -1869,14 +1882,17 @@ async function listSeoReadbackCandidates(channelId,limit=10) {
   const r=await pool.query(`SELECT video_id AS "videoId",source,applied FROM amaana_seo_packages
     WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
     AND applied->>'privacyStatus'='public' AND applied->>'at' IS NOT NULL
-    AND applied->'readback' IS NULL ORDER BY applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
+    AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
+      AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '2'))
+    ORDER BY CASE WHEN applied->'readback' IS NULL THEN 1 ELSE 0 END, applied->>'at' DESC,video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
 async function saveSeoReadback(item,channelId,result) {
   await init();
   const r=await pool.query(`UPDATE amaana_seo_packages SET applied=jsonb_set(applied,'{readback}',$4::jsonb,true)
     WHERE video_id=$1 AND source->>'channelId'=$2 AND source->>'privacyStatus'='public'
-    AND applied=$3::jsonb AND applied->'readback' IS NULL`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
+    AND applied=$3::jsonb AND (applied->'readback' IS NULL OR (applied->'readback'->>'state'='metadata_mismatch'
+    AND applied->'readback'->>'diagnosticVersion' IS DISTINCT FROM '2'))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
   return r.rowCount===1;
 }
 async function seoReadbackCoverage(channelId) {
@@ -2032,6 +2048,7 @@ module.exports = {
   finishDraftPublicationClaim,
   claimTikTokDelivery,
   saveSeoSyncState,
+  saveCreatorTagSyncState,
   getSeoSyncState,
   getYoutubeDataApiQuotaBlock,
   saveYoutubeDataApiQuotaBlock,
