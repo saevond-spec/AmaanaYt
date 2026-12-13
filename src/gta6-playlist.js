@@ -17,6 +17,15 @@ function createGta6PlaylistWorker({store,youtube,callApi,quotaDate,nextQuotaRese
     if(running||now()<retryAt)return {skipped:true};
     running=true;
     try{
+      // A restart must not cause repeat provider scans after the persisted
+      // daily allowance is exhausted. The later reservation still gates writes.
+      if(typeof store.playlistAutoBudget==='function'){
+        const budget=await store.playlistAutoBudget('public',quotaDate(now()));
+        if(Number.isSafeInteger(budget?.used)&&budget.used>=dailyLimit){
+          retryAt=nextQuotaReset(now());
+          return {skipped:true,dailyLimit:true,reason:'persisted_daily_limit'};
+        }
+      }
       const candidates=await store.listPublicGta6Candidates(target);
       if(!Array.isArray(candidates)||candidates.length>5000)throw Error('GTA 6 candidate catalog exceeds safe bound');
       const ids=[...new Set(candidates.filter(validId))];
