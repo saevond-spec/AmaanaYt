@@ -110,6 +110,15 @@ function createJapaneseLocalizationWorker({
 
   async function run() {
     if (running) return readState();
+    running = true;
+    try {
+      return await runLocked();
+    } finally {
+      running = false;
+    }
+  }
+
+  async function runLocked() {
     let state = await readState();
     if (!state.enabled) return state;
     const runDate = today();
@@ -131,7 +140,6 @@ function createJapaneseLocalizationWorker({
       return writeState(state);
     }
 
-    running = true;
     lastRunAt = now();
     state.status = 'running';
     state.lastError = null;
@@ -373,8 +381,6 @@ function createJapaneseLocalizationWorker({
         ' after YouTube Data API quota limit');
       else logger.error?.('Japanese localization autopilot failed:', error?.message || error);
       return await writeState(state);
-    } finally {
-      running = false;
     }
   }
 
