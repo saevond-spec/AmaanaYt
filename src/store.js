@@ -48,6 +48,13 @@ async function initializeSchema() {
         evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
         PRIMARY KEY(channel_id,video_id)
       );
+      CREATE TABLE IF NOT EXISTS amaana_thumbnail_intents (
+        channel_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        token UUID NOT NULL, state TEXT NOT NULL,
+        receipt JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(channel_id,video_id)
+      );
       CREATE TABLE IF NOT EXISTS amaana_drafts (
         id UUID PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -2119,6 +2126,29 @@ async function seoReadbackCoverage(channelId) {
   return r.rows[0];
 }
 
+// One automatic thumbnail write per owned video, regardless of SEO package
+// regeneration. An interrupted upload remains uncertain until reconciled.
+async function claimThumbnailIntent(channelId,videoId,quality){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')||quality?.geometryVerified!==true)throw Error('Invalid thumbnail intent');
+  await init();
+  const token=crypto.randomUUID();
+  const r=await pool.query(`INSERT INTO amaana_thumbnail_intents(channel_id,video_id,token,state,receipt)
+    SELECT $1,$2,$3,'claimed',$4::jsonb FROM amaana_seo_packages p
+    WHERE p.video_id=$2 AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+    AND COALESCE(p.auto_result->>'thumbnailState','')<>'applied'
+    ON CONFLICT(channel_id,video_id) DO UPDATE SET token=EXCLUDED.token,state='claimed',receipt=EXCLUDED.receipt,updated_at=NOW()
+    WHERE amaana_thumbnail_intents.state='rejected' AND amaana_thumbnail_intents.updated_at<NOW()-INTERVAL '1 hour'
+    RETURNING token`,[channelId,videoId,token,JSON.stringify(quality)]);
+  return r.rowCount===1?{channelId,videoId,token}:null;
+}
+async function finishThumbnailIntent(intent,state){
+  if(intent?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!['accepted','uncertain','rejected'].includes(state))throw Error('Invalid thumbnail intent receipt');
+  await init();
+  const r=await pool.query(`UPDATE amaana_thumbnail_intents SET state=$4,updated_at=NOW()
+    WHERE channel_id=$1 AND video_id=$2 AND token=$3 AND state='claimed'`,[intent.channelId,intent.videoId,intent.token,state]);
+  return r.rowCount===1;
+}
+
 async function markSeoAutoResult(videoId, result) {
   await init();
   await pool.query(`UPDATE amaana_seo_packages SET auto_result = $2::jsonb, updated_at = NOW()
@@ -2335,6 +2365,8 @@ module.exports = {
   listSeoReadbackCandidates,
   saveSeoReadback,
   seoReadbackCoverage,
+  claimThumbnailIntent,
+  finishThumbnailIntent,
   markSeoAutoResult,
   requeueSeoAuthorizationFailures,
   listSeoAutoCandidates,
