@@ -391,6 +391,17 @@ async function monetizationVideoMetadata(ids) {
     fields:'items(id,snippet(channelId,title,liveBroadcastContent),status(privacyStatus),liveStreamingDetails(actualStartTime,actualEndTime,scheduledStartTime))'});
   return response.data.items||[];
 }
+async function readAccessibilityCaptionText(captionId,targetLanguage=null){
+  if(typeof captionId!=='string'||!captionId.trim()||captionId.length>1024||targetLanguage!==null&&!['en','ja','es','fr','de','pt','hi','ko','ar','id'].includes(targetLanguage))throw Error('Invalid caption translation request');
+  const youtube=await service();
+  const response=await youtube.captions.download({id:captionId,tfmt:'srt',...(targetLanguage?{tlang:targetLanguage}:{})},{responseType:'arraybuffer'});
+  const data=response.data;
+  if(typeof data!=='string'&&!Buffer.isBuffer(data)&&!(data instanceof ArrayBuffer)&&!ArrayBuffer.isView(data))throw Error('Unexpected caption response');
+  const bytes=typeof data==='string'?Buffer.from(data):ArrayBuffer.isView(data)?Buffer.from(data.buffer,data.byteOffset,data.byteLength):Buffer.from(data);
+  if(!bytes.length||bytes.length>256*1024)throw Error('Caption response exceeds bounded size or is empty');
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+
 async function listAccessibilityCaptionTracks(videoId){
   if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))throw Error('Invalid caption video identity');
   const youtube=await service();
@@ -684,7 +695,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
