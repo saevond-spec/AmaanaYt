@@ -10,10 +10,14 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
  if(env.AMAANA_RIBBON_BLUESKY_ENABLED!=='true'||env.AMAANA_RIBBON_PUBLIC_FEED_ONLY!=='true'||env.AMAANA_RIBBON_INDEPENDENT_PUBLISH!=='true')return held('disabled');
  const did=env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID,checked=Date.parse(env.AMAANA_RIBBON_RULES_CHECKED_AT||'');
  if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky)||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
- if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
  try{
   const existing=await reconcileRibbonPublicPost({pool:store.pool,accountDid:did,fetchImpl});
   if(existing.state!=='no_pending_public_receipt')return {state:existing.state,publicationVerified:existing.publicationVerified===true,receiptPersisted:existing.receiptPersisted===true,...(existing.publicationVerified===true?{permalink:existing.permalink}:{})};
+  if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
+  // A frequent scheduler can reconcile promptly without repeated provider login or feed calls.
+  // DB time and both reservation/write timestamps keep the cap durable across restarts.
+  const budget=await store.pool.query("SELECT 1 FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND (created_at>NOW()-INTERVAL '24 hours' OR write_attempted_at>NOW()-INTERVAL '24 hours') LIMIT 1",[CHANNEL,did]);
+  if(budget.rows.length)return held('daily_limit');
   const feed=await readPublicFeed({fetchImpl});
   if(!feed.length)return held('public_feed_unavailable');
   const cached=await store.ribbonPublicCatalogMatches(CHANNEL,feed.map(x=>x.videoId));
