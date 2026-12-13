@@ -26,7 +26,10 @@ function parseFeed(xml){
  for(const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)){
   const entry=m[1],videoId=field(entry,'yt:videoId'),channelId=field(entry,'yt:channelId'),title=field(entry,'title'),publishedAt=field(entry,'published');
   if(channelId!==CHANNEL||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')||!title||!Number.isFinite(Date.parse(publishedAt||''))||seen.has(videoId))continue;
-  seen.add(videoId);rows.push({videoId,source:{channelId,title,publishedAt,privacyStatus:'public'},publicEvidence:'channel_atom_feed'});
+  // Public Atom media statistics are optional; missing counters are never zero-filled.
+  const statistics=[...entry.matchAll(/<media:statistics\b[^>]*\bviews="(\d{1,15})"[^>]*\/?>/g)];
+  const publicViews=statistics.length===1?statistics[0][1]:null;
+  seen.add(videoId);rows.push({videoId,source:{channelId,title,publishedAt,privacyStatus:'public'},publicEvidence:'channel_atom_feed',...(publicViews!==null?{publicViews}:{})});
   if(rows.length>=50)break;
  }
  return rows;
