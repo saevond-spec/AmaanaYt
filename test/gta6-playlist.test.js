@@ -28,3 +28,25 @@ test('generic playlist routing keeps GTA V and GTA VI separate', () => {
   assert.notEqual(result.playlist?.id, 'gta6');
   assert.equal(chooseAutoPlaylist({ title: 'GTA 6 gameplay', privacyStatus: 'public' }, playlists).playlist?.id, 'gta6');
 });
+
+test('Grove lifecycle: partial assignment, persisted quota after restart, next-day recovery, verified membership',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',ids=['aaaaaaaaaaa','bbbbbbbbbbb','ccccccccccc'];
+ const members=new Set(),receipts=new Set();
+ let day=0,used=0,reads=0,writes=0;
+ const clock=()=>day*86400000;
+ const store={async playlistAutoBudget(){return {used};},async listPublicGta6Candidates(){return ids;},
+  async reservePlaylistAutoSlot(){if(used>=2)return {allowed:false};used++;return {allowed:true};},
+  async markSeoPlaylistResult(id){assert.ok(members.has(id));receipts.add(id);}};
+ const youtube={async ownedChannel(){return {id:target};},async listOwnedPlaylists(){return [{id:'gta6',title:'GTA 6',channelId:target,privacyStatus:'public'}];},
+  async listPlaylistVideoIds(){return [...members];},async videoMetadata(batch){return batch.map(id=>({id,snippet:{channelId:target,title:'GTA 6 gameplay'},status:{privacyStatus:'public'}}));},
+  async addVideoToPlaylist({videoId}){assert.ok(!members.has(videoId));members.add(videoId);writes++;return {alreadyAdded:false};}};
+ const make=()=>createGta6PlaylistWorker({store,youtube,now:clock,dailyLimit:2,quotaDate:()=>String(day),nextQuotaReset:()=>clock()+86400000,callApi:async f=>{reads++;return f();}});
+ const a=await make().run();
+ assert.equal(a.newlyAdded,2);assert.equal(a.remaining,1);assert.equal(a.dailyLimit,true);
+ const before=reads;const restarted=make();
+ const held=await restarted.run();assert.equal(held.reason,'persisted_daily_limit');assert.equal(reads,before);
+ day++;used=0;
+ const b=await restarted.run();assert.equal(b.newlyAdded,1);assert.equal(b.remaining,0);
+ assert.equal(writes,3);assert.equal(receipts.size,3);
+ const c=await restarted.run();assert.equal(c.newlyAdded,0);assert.equal(writes,3);
+});
