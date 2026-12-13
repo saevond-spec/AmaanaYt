@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {openRibbonSession}=require('../src/ribbon-bluesky-session');
+const {openRibbonSession,resolveRibbonIdentity}=require('../src/ribbon-bluesky-session');
 const did='did:plc:abcdefghijklmnopqrstuvwx',handle='fixture.bsky.social';
 const args={enabled:true,ownerApproved:true,handle,expectedDid:did,appPassword:'test-test-test-test'};
 function fixture(overrides={}){
@@ -21,4 +21,19 @@ test('session exchange rejects mismatched identity and unapproved PDS',async()=>
  for(const [patch,state] of [[{did:'other'},'identity_unverified'],[{didDoc:{id:did,service:[{id:'#atproto_pds',type:'AtprotoPersonalDataServer',serviceEndpoint:'https://example.com'}]}},'pds_unverified']]){
  const f=fixture(patch);assert.equal((await openRibbonSession({...args,fetchImpl:f.fetchImpl})).state,state);
  }
+});
+
+test('public handle resolution sends no credentials and validates returned DID',async()=>{
+ let calls=0;
+ const fetchImpl=async(url,opts)=>{
+  calls++;const u=new URL(url);assert.equal(u.origin,'https://public.api.bsky.app');
+  assert.equal(u.searchParams.get('handle'),handle);assert.equal(opts.method,'GET');
+  assert.equal(opts.headers.authorization,undefined);assert.equal(opts.body,undefined);
+  return {ok:true,json:async()=>({did})};
+ };
+ assert.deepEqual(await resolveRibbonIdentity({handle,fetchImpl}),{state:'identity_resolved',handle,did});
+ assert.equal((await resolveRibbonIdentity({handle:'foreign.example',fetchImpl})).state,'invalid_handle');
+ assert.equal(calls,1);
+ assert.equal((await resolveRibbonIdentity({handle,fetchImpl:async()=>({ok:true,json:async()=>({did:'bad'})})})).state,'identity_unverified');
+ assert.equal((await resolveRibbonIdentity({handle,fetchImpl:async()=>{throw Error('network unavailable')}})).state,'identity_unavailable');
 });
