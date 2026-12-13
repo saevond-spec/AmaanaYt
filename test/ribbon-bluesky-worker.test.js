@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {runRibbonBlueskyOnce}=require('../src/ribbon-bluesky-worker');
+const {runRibbonBlueskyOnce,lookupRibbonVideo}=require('../src/ribbon-bluesky-worker');
 const {CHANNEL}=require('../src/community-outreach');
 const {tid}=require('../src/ribbon-bluesky-intent-store');
 const did='did:plc:abcdefghijklmnopqrstuvwx',videoId='abcdefghijk',now=Date.parse('2026-12-13T20:40:00Z');
@@ -48,4 +48,16 @@ test('worker verifies public record and persists exact receipt, with one durable
   if(a===undefined)delete process.env.AMAANA_RIBBON_BLUESKY_ENABLED;else process.env.AMAANA_RIBBON_BLUESKY_ENABLED=a;
   if(b===undefined)delete process.env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID;else process.env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID=b;
  }
+});
+
+test('existing YouTube interface performs exactly one bounded read and rejects mismatched IDs',async()=>{
+ let reads=0;
+ const item={id:videoId,snippet:{channelId:CHANNEL,title:row.source.title,publishedAt:row.source.publishedAt},status:{privacyStatus:'public'}};
+ const youtube={videoMetadata:async(ids)=>{reads++;assert.deepEqual(ids,[videoId]);return [item];}};
+ const mapped=await lookupRibbonVideo(youtube,videoId);
+ assert.equal(mapped.videoId,videoId);assert.equal(mapped.source.channelId,CHANNEL);
+ assert.equal(mapped.source.privacyStatus,'public');assert.equal(reads,1);
+ assert.equal(await lookupRibbonVideo(youtube,'bad'),null);assert.equal(reads,1);
+ assert.equal(await lookupRibbonVideo({videoMetadata:async()=>[{...item,id:'different01'}]},videoId),null);
+ assert.equal(await lookupRibbonVideo({videoMetadata:async()=>[]},videoId),null);
 });
