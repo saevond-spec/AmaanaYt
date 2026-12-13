@@ -26,3 +26,12 @@ test('independent cycle fails closed before connecting if not enabled or credent
  const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true'};
  assert.equal((await independentRibbonCycle({env,fetchImpl})).state,'credentials_required');assert.equal(calls,0);
 });
+
+test('runner refuses cached candidates absent from the live public feed before authenticating',async()=>{
+ const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true',AMAANA_RIBBON_BLUESKY_ACCOUNT_DID:'did:plc:abcdefghijklmnopqrstuvwx',AMAANA_RIBBON_BLUESKY_HANDLE:'fixture.bsky.social',Bluesky:'test-test-test-test',AMAANA_RIBBON_RULES_CHECKED_AT:'2026-12-13'};
+ const now=Date.parse('2026-12-13T20:00:00Z');
+ let reads=0;
+ const xml='<feed><yt:channelId>'+CHANNEL.slice(2)+'</yt:channelId><entry><yt:videoId>'+videoId+'</yt:videoId><yt:channelId>'+CHANNEL+'</yt:channelId><title>GTA VI gameplay</title><published>2026-12-13T10:00:00Z</published></entry></feed>';
+ const result=await independentRibbonCycle({env,now,store:{communityOutreachCandidates:async()=>[{videoId:'abcdefghij2',game:'Grand Theft Auto VI'}]},fetchImpl:async(url,opts)=>{reads++;assert.ok(url.includes('/feeds/videos.xml'));assert.equal(opts.headers.authorization,undefined);return new Response(xml,{headers:{'content-type':'application/atom+xml'}});}});
+ assert.equal(result.state,'no_matching_public_candidate');assert.equal(result.publicationVerified,false);assert.equal(reads,1);
+});
