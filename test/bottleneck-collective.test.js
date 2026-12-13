@@ -196,3 +196,15 @@ test('Polish exposes only actual expired lease recovery counts, not a repaired m
  await subtasks.run(17,async()=>({recovered:0}));
  assert.equal(subtasks.status()[17].recovered,0);
 });
+
+test('Hana is checked at startup and existing cadence without adding a timer',async()=>{
+ let runs=0;const timers=[],logs=[];
+ const c=createBottleneckCollective({japanese:{schedule(){},getState:async()=>({})},monetization:{schedule(){},inventoryStatus:async()=>({})},offline:{status:()=>({})},native:{status:()=>({})},
+ accessibility:{async run(){runs++;return {state:'blocked'};}},setTimer:(fn,ms)=>{timers.push({fn,ms});return {unref(){}};},clearTimer(){},logger:{info:x=>logs.push(x),warn(){}}});
+ c.start();c.start();await new Promise(setImmediate);
+ assert.equal(timers.length,2);assert.equal(runs,1);
+ assert.equal((await c.status()).roles.find(r=>r.id===29).dispatch.state,'dependency_blocked');
+ timers.find(t=>t.ms===300000).fn();await new Promise(setImmediate);
+ assert.equal(runs,2);assert.equal(logs.filter(x=>JSON.parse(x).event==='amaana_hana_execution_receipt').length,2);
+ c.stop();
+});

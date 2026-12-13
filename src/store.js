@@ -281,12 +281,20 @@ async function claimAccessibilityAudit(channelId,quotaDate,limit=4){
     if(used>=limit||Date.parse(prior.nextAt)>Date.now()){
       await client.query('COMMIT');return null;
     }
+    const prep=(await client.query('SELECT value FROM amaana_state WHERE key=$1',['caption_preparation_budget:'+channelId])).rows[0]?.value;
+    const preparationAvailable=prep?.date!==quotaDate;
     const candidate=(await client.query(`SELECT p.video_id FROM amaana_seo_packages p
       LEFT JOIN amaana_accessibility_audits a ON a.channel_id=$1 AND a.video_id=p.video_id
       WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
       AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
-      AND (a.video_id IS NULL OR (a.state IN ('retry','claimed') AND a.checked_at<NOW()-INTERVAL '1 day') OR (a.state='blocked' AND a.checked_at<NOW()-INTERVAL '7 days'))
-      ORDER BY CASE WHEN a.video_id IS NULL THEN 0 ELSE 1 END,p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 1`,[channelId])).rows[0];
+      AND (a.video_id IS NULL OR (a.state IN ('retry','claimed') AND a.checked_at<NOW()-INTERVAL '1 day') OR (a.state='blocked' AND a.checked_at<NOW()-INTERVAL '7 days')
+       OR ($2::boolean AND a.state='observed' AND (
+         (a.evidence->'translationPreparation'->>'state'='held' AND a.checked_at<NOW()-INTERVAL '1 hour')
+         OR (a.evidence->'translationPreparation'->>'state'='unverified' AND a.checked_at<NOW()-INTERVAL '7 days')
+         OR (a.evidence->'translationPreparation' IS NULL AND a.checked_at<NOW()-INTERVAL '1 hour'))))
+      ORDER BY CASE WHEN a.state='observed' THEN 0 WHEN a.state IN ('retry','claimed','blocked') THEN 1 ELSE 2 END,
+        CASE WHEN a.video_id IS NOT NULL THEN a.checked_at END ASC NULLS LAST,
+        p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 1`,[channelId,preparationAvailable])).rows[0];
     if(!candidate){await client.query('COMMIT');return null;}
     const token=crypto.randomUUID();
     await client.query(`INSERT INTO amaana_accessibility_audits(channel_id,video_id,claim_token,state,checked_at)
