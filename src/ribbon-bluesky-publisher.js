@@ -19,11 +19,23 @@ async function publishOne({row,destination,session,intent,claimWrite,enabled=fal
  // Caller must load the same durable, unique publication intent before every attempt.
  if(!intent||intent.videoId!==candidate.videoId||intent.accountDid!==session.did||!(/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/).test(intent.rkey||'')||!Number.isFinite(Date.parse(intent.createdAt||''))||Date.parse(intent.createdAt)>now)return result('durable_intent_required');
  const repo=session.did,rkey=intent.rkey,uri='at://'+repo+'/'+COLLECTION+'/'+rkey;
- const link=candidate.url, prefix='My '+candidate.game+' gameplay: '+candidate.title+'\n';
+ const link=candidate.url;
+ // Only tags derived from the confidently identified game; no unrelated trend tags.
+ const gameTag=candidate.game==='Grand Theft Auto VI'?'GTA6':candidate.game.replace(/[^A-Za-z0-9]/g,'').slice(0,40);
+ const tags=[...new Set([gameTag,'Gaming'].filter(Boolean))];
+ let prefix='My '+candidate.game+' gameplay: '+candidate.title+'\n';
+ const tagFacets=[];
+ for(const tag of tags){
+  const start=Buffer.byteLength(prefix);
+  prefix+='#'+tag;
+  tagFacets.push({index:{byteStart:start,byteEnd:Buffer.byteLength(prefix)},features:[{$type:'app.bsky.richtext.facet#tag',tag}]});
+  prefix+=' ';
+ }
+ prefix=prefix.trimEnd()+'\n';
  const text=prefix+link;
  if([...text].length>300||Buffer.byteLength(text)>3000)return result('text_too_long');
  const record={$type:COLLECTION,text,createdAt:new Date(Date.parse(intent.createdAt)).toISOString(),langs:['en'],
-  facets:[{index:{byteStart:Buffer.byteLength(prefix),byteEnd:Buffer.byteLength(text)},
+  facets:[...tagFacets,{index:{byteStart:Buffer.byteLength(prefix),byteEnd:Buffer.byteLength(text)},
    features:[{$type:'app.bsky.richtext.facet#link',uri:link}]}]};
  async function call(origin,method,query,body,auth){
   const u=new URL('/xrpc/'+method,origin);
