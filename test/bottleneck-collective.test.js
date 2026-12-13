@@ -21,7 +21,7 @@ test('collective owns 42 unique findings and does not duplicate original worker 
  assert.equal(timers.length,2);assert.deepEqual(timers.map(t=>t.ms),[900000,300000]);
  const first=await collective.status();
  assert.equal(first.roleCount,42);assert.equal(new Set(first.roles.map(r=>r.name)).size,42);
- assert.equal(first.scheduledRoleCount,2);assert.equal(first.diagnosticRoleCount,40);
+ assert.equal(first.scheduledRoleCount,2);assert.equal(first.triggerRoleCount,3);assert.equal(first.diagnosticRoleCount,37);
  assert.equal(first.additionalExternalApiCalls,0);
  assert.deepEqual(calls,{ja:0,mon:0});
  timers[0].fn();timers[1].fn();assert.deepEqual(calls,{ja:1,mon:1});
@@ -39,4 +39,19 @@ test('collective records observed holds and does not leak raw provider errors or
  assert.ok(!JSON.stringify(s).includes('not for output'));
  assert.equal(evaluateRole(definitions[1],{localization:{status:'secret / raw error'}}).state,'unverified');
  assert.equal(evaluateRole(definitions[10],{}).state,'unverified');
+});
+
+test('existing growth, SEO and offline triggers delegate only their own task and add no timer',async()=>{
+ const calls=[];
+ const collective=createBottleneckCollective({
+  japanese:{schedule(){},getState:async()=>({})},monetization:{schedule(){},inventoryStatus:async()=>({})},
+  offline:{status:()=>({}),start:()=>calls.push('offline')},native:{status:()=>({})},
+  seo:{schedule:(...args)=>{assert.equal(args.length,0);calls.push('seo');}},shortViewCheck:()=>calls.push('growth'),
+  setTimer:()=>{throw Error('trigger must not add a timer');}
+ });
+ assert.throws(()=>collective.delegate(7),/Unknown collective trigger/);
+ collective.delegate(9);collective.delegate(12);collective.delegate(24);
+ assert.deepEqual(calls,['growth','seo','offline']);
+ const s=await collective.status();for(const id of [9,12,24])assert.equal(s.roles.find(r=>r.id===id).dispatch.state,'scheduler_checked');
+ assert.equal(s.triggerRoleCount,3);assert.equal(s.diagnosticRoleCount,37);
 });
