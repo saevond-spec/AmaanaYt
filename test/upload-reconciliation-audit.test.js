@@ -32,3 +32,25 @@ test('missing timestamp allows metadata-only review, never binding or retry',()=
  assert.equal(reviewUploadCandidates([legacy,{...draft,id:'other'}],[video],'c',true).ambiguous,2);
  assert.equal(reviewUploadCandidates([legacy],[],'c',true).missingTimestampNoMatch,1);
 });
+
+test('nonprivate exact owner matches are separately reported for review only',()=>{
+ for(const visibility of ['public','unlisted']){
+  const v={...video,source:{...video.source,privacyStatus:visibility}};
+  for(const d of [draft,{...draft,youtubeUploadIntentCreatedAt:null}]){
+   const r=reviewUploadCandidates([d],[v],'c',true);
+   assert.equal(r.nonprivateReviewCandidates,1);assert.equal(r.uniqueReviewCandidates,0);
+   assert.equal(r.rows[0].candidateVisibility,visibility);
+   assert.equal(r.rows[0].candidateVideoId,v.videoId);
+   assert.equal(r.automaticBinding,false);assert.equal(r.automaticRetry,false);
+   assert.equal(reviewUploadCandidates([d],[v],'c',false).rows[0].candidateVideoId,null);
+   assert.equal(reviewUploadCandidates([d],[{...v,linked:true}],'c',true).nonprivateReviewCandidates,0);
+  }
+ }
+});
+test('cross-visibility duplicate and conflicting visibility evidence stays held',()=>{
+ const pub={...video,videoId:'abcdefghij2',source:{...video.source,privacyStatus:'public'}};
+ for(const rows of [[video,pub],[video,{...pub,videoId:video.videoId}]]){
+  const r=reviewUploadCandidates([draft],rows,'c',true);
+  assert.equal(r.ambiguous,1);assert.equal(r.rows[0].candidateVideoId,null);
+ }
+});

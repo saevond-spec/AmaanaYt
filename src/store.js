@@ -1558,7 +1558,7 @@ async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
   const titles=[...new Set(drafts.map(x=>uploadEvidence(x).title).filter(x=>typeof x==='string'&&x.trim()))];
   const v=await pool.query(`SELECT p.video_id AS "videoId",p.source,
     EXISTS(SELECT 1 FROM amaana_drafts d WHERE d.payload->>'youtubeVideoId'=p.video_id) AS linked
-    FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
+    FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus' IN ('private','public','unlisted')
     AND p.source->>'title'=ANY($2::text[]) LIMIT 1001`,[channelId,titles]);
   if(v.rows.length>1000)return {state:'candidate_limit_exceeded',automaticBinding:false,automaticRetry:false};
   return require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
