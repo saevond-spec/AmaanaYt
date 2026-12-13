@@ -598,6 +598,7 @@ const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, m
 const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck,
   existingTriggers: { 4:()=>nativeClips.probe(), 10:probeTwitchMetadata, 16:()=>twitchHighlightDiscovery.start(), 20:()=>store.ping() },
   backlogStore:store,
+  accessibility:require('./accessibility-worker').createAccessibilityWorker({store,youtube}),
   localReadback:()=>store.seoReadbackCoverage('UC8C-RJ78JgAYHcNzptz2r7w'),
   archiveStatus:()=>twitchHighlightDiscovery.status().lastRunResult
 });
