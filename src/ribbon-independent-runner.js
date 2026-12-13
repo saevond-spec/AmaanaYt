@@ -7,7 +7,7 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
  const held=state=>({state,publicationVerified:false});
  if(env.AMAANA_RIBBON_BLUESKY_ENABLED!=='true'||env.AMAANA_RIBBON_PUBLIC_FEED_ONLY!=='true'||env.AMAANA_RIBBON_INDEPENDENT_PUBLISH!=='true')return held('disabled');
  const did=env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID,checked=Date.parse(env.AMAANA_RIBBON_RULES_CHECKED_AT||'');
- if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
+ if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky)||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
  if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
  try{
   const candidates=await store.communityOutreachCandidates(CHANNEL);
@@ -16,7 +16,7 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
   const seen=new Set(prior.rows.map(x=>x.video_id));
   const candidate=candidates.find(x=>!seen.has(x.videoId));
   if(!candidate)return held('no_new_candidate');
-  const auth=await openRibbonSession({enabled:true,ownerApproved:true,handle:env.AMAANA_RIBBON_BLUESKY_HANDLE,expectedDid:did,appPassword:env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD,fetchImpl});
+  const auth=await openRibbonSession({enabled:true,ownerApproved:true,handle:env.AMAANA_RIBBON_BLUESKY_HANDLE,expectedDid:did,appPassword:(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky),fetchImpl});
   if(auth.state!=='connected')return held(auth.state);
   const result=await runRibbonBlueskyOnce({store,videoId:candidate.videoId,session:auth.session,enabled:true,now,fetchImpl,
    destination:{kind:'owned_channel',platform:'bluesky',accountDid:did,ownerApproved:true,creatorLinksAllowed:true,game:candidate.game,rulesUrl:RULES,rulesCheckedAt:new Date(checked).toISOString()}});
