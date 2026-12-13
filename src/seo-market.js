@@ -14,7 +14,22 @@ const MIN_MARKET_PHRASE_CONFIDENCE = 0.25;
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that', 'your', 'you',
   'game', 'gameplay', 'video', 'live', 'stream', 'clip', 'short', 'shorts', 'official']);
 
+// External chart ranks guide research scheduling, not metadata claims.
+const MARKET_SEED = Object.freeze({
+ observedAt:'2026-12-13T18:20:00Z', expiresAt:'2026-12-20T18:20:00Z',
+ sources:['https://blog.playstation.com/2026/12/07/playstation-store-november-2026s-top-downloads/','https://www.twitchmetrics.net/games/viewership'],
+ gta6:{ps5UsCanadaRank:1,ps5EuRank:1,twitchRank:1,twitchViewerHours30d:244437215}
+});
+function researchSeedGames(now=Date.now()){
+ const fresh=now>=Date.parse(MARKET_SEED.observedAt)&&now<Date.parse(MARKET_SEED.expiresAt);
+ return fresh?['Grand Theft Auto VI','ARC Raiders','NARAKA: BLADEPOINT']:['ARC Raiders','NARAKA: BLADEPOINT'];
+}
 const GAMES = [
+  ['Grand Theft Auto VI', /\b(?:GTA|Grand\s+Theft\s+Auto)\s*(?:VI|6)\b/i],
+  ['Grand Theft Auto V', /\b(?:GTA|Grand\s+Theft\s+Auto)\s*(?:V|5)\b/i],
+  ['Fortnite', /\bFortnite\b/i],
+  ['Call of Duty: Modern Warfare 4', /\b(?:Call\s+of\s+Duty\s*:?\s*)?Modern\s+Warfare\s*(?:4|IV)\b/i],
+  ['Call of Duty: Warzone', /\b(?:Call\s+of\s+Duty\s*:?\s*)?Warzone\b/i],
   ['ARC Raiders', /\bARC\s+Raiders\b/i],
   ['NARAKA: BLADEPOINT', /\bNARAKA\b/i],
   ['Apex Legends', /\bApex\s+Legends\b/i],
@@ -311,7 +326,7 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
         if (!await youtube.isConnected()) return;
         const channel = await callYouTubeDataApi(store, () => youtube.ownedChannel(), now());
         await callYouTubeDataApi(store, () => youtube.assertTargetChannel(channel.id), now());
-        for (const game of ['ARC Raiders', 'NARAKA: BLADEPOINT']) {
+        for (const game of researchSeedGames(now())) {
           if (now() < retryAfter) break;
           // Seed the per-game cache with a representative duration cohort while
           // retaining raw, duration-stamped examples for later target matching.
@@ -329,4 +344,4 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
     getQuotaBlockedUntil: () => dailyQuotaBlockedUntil };
 }
 
-module.exports = { detectGame, durationBand, median, quantile, summarizeMarketSamples, createSeoMarket };
+module.exports = { detectGame, durationBand, median, quantile, summarizeMarketSamples, createSeoMarket, researchSeedGames };
