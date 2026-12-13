@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {verifyPublishedMetadata,metadataMismatchFields,auditPublishedMetadata}=require('../src/seo-publication-readback');
 const channelId='owned',applied={privacyStatus:'public',title:'Fortnite Battle Royale',description:'Original description',tags:['a','b'],at:'2026-12-12T04:00:00Z'};
 const item={videoId:'v',source:{channelId,privacyStatus:'public'},applied};
-const video={snippet:{channelId,title:applied.title,description:applied.description,tags:['b','a']},status:{privacyStatus:'public'}};
+const video={id:item.videoId,snippet:{channelId,title:applied.title,description:applied.description,tags:['b','a']},status:{privacyStatus:'public'}};
 test('independent readback accepts exact copy and reordered tags, rejects mismatch and changed visibility',()=>{
  assert.equal(verifyPublishedMetadata(item,video,channelId),'verified');
  assert.equal(verifyPublishedMetadata(item,{...video,snippet:{...video.snippet,title:'Different'}},channelId),'metadata_mismatch');
@@ -14,7 +14,7 @@ test('audit counts only persisted results and never writes to YouTube',async()=>
  let reads=0,writes=0;
  const rows=[item,{...item,videoId:'v2'},{...item,videoId:'v3',source:{channelId:'foreign',privacyStatus:'public'}}];
  const store={listSeoReadbackCandidates:async(c,n)=>{assert.equal(c,channelId);assert.equal(n,10);return rows;},saveSeoReadback:async(i,c,r)=>{assert.equal(r.state,'verified');assert.equal(c,channelId);return i.videoId==='v';}};
- const youtube={getVideo:async()=>{reads++;return video;},updateVideoSeo:async()=>{writes++;throw Error('not allowed');}};
+ const youtube={getVideo:async(id)=>{reads++;return {...video,id};},updateVideoSeo:async()=>{writes++;throw Error('not allowed');}};
  const report=await auditPublishedMetadata({store,youtube,channelId,limit:100});
  assert.equal(report.reviewed,2);assert.equal(report.verified,1);assert.equal(reads,2);assert.equal(writes,0);
 });
@@ -67,4 +67,22 @@ test('batched quota failure persists no false verification',async()=>{
  const store={listSeoReadbackCandidates:async()=>rows,saveSeoReadback:async()=>{saved++;return true;}};
  const r=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>{throw error;}},channelId,limit:50});
  assert.equal(r.quotaBlocked,true);assert.equal(r.verified,0);assert.equal(saved,0);
+});
+
+test('readback refuses wrong or missing video identity and missing metadata evidence',()=>{
+ const empty={...item,applied:{...applied,description:'',tags:[]}};
+ const exact={...video,snippet:{...video.snippet,description:'',tags:[]}};
+ assert.equal(verifyPublishedMetadata(empty,exact,channelId),'verified');
+ for(const id of ['wrong',undefined])assert.equal(verifyPublishedMetadata(empty,{...exact,id},channelId),'identity_or_visibility_changed');
+ for(const field of ['title','description','tags']){
+  const incomplete={...exact,snippet:{...exact.snippet}};delete incomplete.snippet[field];
+  assert.equal(verifyPublishedMetadata(empty,incomplete,channelId),'incomplete_readback');
+ }
+ assert.equal(verifyPublishedMetadata(empty,{...exact,snippet:{...exact.snippet,tags:[null]}},channelId),'incomplete_readback');
+});
+test('single-video fallback cannot verify a different video from the same channel',async()=>{
+ let receipt;
+ const store={listSeoReadbackCandidates:async()=>[item],saveSeoReadback:async(i,c,r)=>{receipt=r;return true;}};
+ const report=await auditPublishedMetadata({store,youtube:{getVideo:async()=>({...video,id:'other'})},channelId});
+ assert.equal(report.verified,0);assert.equal(receipt.state,'identity_or_visibility_changed');
 });
