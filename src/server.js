@@ -1794,7 +1794,7 @@ store.init()
       bottleneckCollective.delegate(16);
       bottleneckCollective.delegate(24);
       bottleneckCollective.start();
-      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,triggered:7,subtasks:2,diagnostic:31}));
+      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,triggered:7,subtasks:3,diagnostic:30}));
       void scanTwitchVods();
       void optimizeTwitchStream();
       void bottleneckCollective.delegate(10).catch(()=>console.warn('Twitch metadata capability probe unavailable'));
