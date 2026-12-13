@@ -24,6 +24,13 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
  let running=false,finished=false,last=0;
  const log=(state,extra={})=>logger.info(JSON.stringify({event:'amaana_approved_evidence_publication',state,...extra}));
  const api=fn=>callYouTubeDataApi(store,fn,now());
+ async function runStartupPreview(){
+  const d=await store.getDraft(ID);
+  if(receiptMatches(d)&&validId(d.youtubeVideoId)&&d.publicationStatus==='published'&&d.previewPublicReadback===true){
+   log('startup_preview_skipped_completed_receipt');return;
+  }
+  await preview.run();
+ }
  async function run(){
   const t=now();if(running||finished||!consentActive(t)||t-last<30000)return;
   running=true;last=t;
@@ -41,7 +48,7 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
     if(!validId(d.youtubeVideoId)){log('published_receipt_identity_unverified');finished=true;return;}
     const current=await api(()=>youtube.getVideo(d.youtubeVideoId));
     if(publicReceipt(current,d.youtubeVideoId))log('public_verified',{videoId:d.youtubeVideoId,url:'https://youtu.be/'+d.youtubeVideoId,existingReceipt:true});
-    else log('published_receipt_no_longer_verified');
+    else log('published_receipt_no_longer_verified',{videoId:d.youtubeVideoId,reason:!current?'video_not_returned':current.id!==d.youtubeVideoId?'identity_mismatch':current.snippet?.channelId!==CHANNEL?'channel_mismatch':['private','unlisted'].includes(current.status?.privacyStatus)?current.status.privacyStatus:'visibility_unverified'});
     finished=true;return;
    }
    if(!d?.youtubeVideoId){
@@ -97,6 +104,6 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
    }
   }finally{running=false;}
  }
- return {run};
+ return {run,runStartupPreview};
 }
 module.exports={createApprovedEvidencePublication,consentActive,receiptMatches,sourceBlocked,publicReceipt};

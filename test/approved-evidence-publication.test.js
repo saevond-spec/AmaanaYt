@@ -45,6 +45,7 @@ test('completed publication receipt gets a fresh identity and visibility check w
   assert.equal(reads,1);assert.equal(events[0].state,'checking_receipt');
   assert.equal(events[1].state,privacyStatus==='public'?'public_verified':'published_receipt_no_longer_verified');
   if(privacyStatus==='public')assert.equal(events[1].existingReceipt,true);
+  else {assert.equal(events[1].reason,'private');assert.equal(events[1].videoId,videoId);}
  }
 });
 test('receipt lookup failure reports its stage before any follow-up operations',async()=>{
@@ -54,4 +55,19 @@ test('receipt lookup failure reports its stage before any follow-up operations',
  await job.run();assert.equal(reads,1);
  assert.deepEqual(events.map(e=>e.state),['checking_receipt','blocked']);
  assert.equal(events[1].stage,'receipt_lookup');assert.equal(events[1].httpStatus,503);
+});
+
+test('startup does not rerender a completed exact receipt but keeps incomplete previews available',async()=>{
+ const base={id:'47053ed9-ec05-4f59-a68e-54c2e947090a',ownerApprovedEvidenceHash:'47053ed9ec05cf59368e54c2e947090ab1cbfe66177c08aa8a24023bb090b80b',sourceType:'twitch_vod',discoverySource:'owner_approved_evidence_short',youtubeVideoId:'abcdefghijk',publicationStatus:'published',previewPublicReadback:true};
+ for(const [draft,expected] of [[base,0],[null,1],[{...base,previewPublicReadback:false},1],[{...base,ownerApprovedEvidenceHash:'other'},1],[{...base,youtubeVideoId:'invalid'},1]]){
+  let renders=0;const events=[];
+  const job=createApprovedEvidencePublication({store:{getDraft:async()=>draft},preview:{run:async()=>{renders++;}},logger:{info:s=>events.push(JSON.parse(s))}});
+  await job.runStartupPreview();assert.equal(renders,expected);
+  if(!expected)assert.equal(events[0].state,'startup_preview_skipped_completed_receipt');
+ }
+});
+test('startup receipt lookup failure does not render blindly',async()=>{
+ let renders=0;
+ const job=createApprovedEvidencePublication({store:{getDraft:async()=>{throw Error('database unavailable');}},preview:{run:async()=>{renders++;}}});
+ await assert.rejects(job.runStartupPreview(),/database unavailable/);assert.equal(renders,0);
 });
