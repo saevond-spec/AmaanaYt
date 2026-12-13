@@ -51,11 +51,33 @@ function selectGamePlaylist(video,playlists,channelId){
  eligible.sort((a,b)=>Number(norm(b.title).toLowerCase()===game.toLowerCase())-Number(norm(a.title).toLowerCase()===game.toLowerCase())||String(a.id).localeCompare(String(b.id)));
  return {game,managed,canonical:eligible[0]||null};
 }
-async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,reserve}){
+async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,reserve,allowCreate=false,invalidatePlaylists=()=>{}}){
  const rows=await callApi(()=>youtube.videoMetadata([videoId]));
  const video=Array.isArray(rows)&&rows.length===1&&rows[0].id===videoId?rows[0]:null;
  if(!video||video.snippet?.channelId!==channelId)return {state:'manual_review',reason:'video_identity_unverified'};
- const selected=selectGamePlaylist(video,playlists,channelId);
+ let selected=selectGamePlaylist(video,playlists,channelId);
+ if(!selected)return {state:'no_match',reason:'no_confident_game_identity',needsReview:true};
+ // Only the target-channel coordinator opts in to creating missing canonical
+ // destinations. Re-read the full owned list before creation: cached absence
+ // is not sufficient, and an uncertain insert must never trigger a blind retry.
+ if(!selected.canonical&&allowCreate&&typeof youtube.createPlaylist==='function'&&typeof youtube.listOwnedPlaylists==='function'){
+  const refresh=async()=>{
+   const fresh=await callApi(()=>youtube.listOwnedPlaylists());
+   if(!Array.isArray(fresh)||fresh.length>=1000||fresh.some(p=>!p?.id||p.channelId!==channelId)||new Set(fresh.map(p=>p.id)).size!==fresh.length)throw Error('Canonical playlist inventory incomplete');
+   invalidatePlaylists();
+   return fresh;
+  };
+  selected=selectGamePlaylist(video,await refresh(),channelId);
+  if(!selected?.canonical){
+   const privacyStatus=video.status.privacyStatus==='public'?'public':'private';
+   if(!await reserve(privacyStatus))return {state:'daily_limit',privacyStatus};
+   const created=await callApi(()=>youtube.createPlaylist({title:selected.game,description:'',privacyStatus}));
+   const fresh=await refresh();
+   const confirmed=fresh.find(p=>p.id===created?.id&&p.privacyStatus===privacyStatus&&gamePlaylist(p.title)?.game===selected.game&&gamePlaylist(p.title)?.general);
+   if(!confirmed)return {state:'retry',reason:'canonical_creation_unverified'};
+   selected=selectGamePlaylist(video,fresh,channelId);
+  }
+ }
  if(!selected?.canonical)return {state:'no_match',reason:'no_confident_general_game_playlist',needsReview:true};
  const {canonical,managed}=selected;
  // All managed memberships must be readable before any mutation.
