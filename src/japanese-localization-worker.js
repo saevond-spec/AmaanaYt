@@ -155,7 +155,11 @@ function createJapaneseLocalizationWorker({
       state.quotaDate = runDate;
       state.updatesToday = 0;
     }
-    if (state.retryAfter && Date.parse(state.retryAfter) > now()) return state;
+    const providerHeld=state.retryAfter&&Date.parse(state.retryAfter)>now();
+    const localEligible=targetChannelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&typeof youtube.updateBilingualGamePlaylistLocalization==='function'&&
+      (!providerHeld||state.lastError==='Japanese translation provider returned HTTP 503')&&
+      (!state.bilingualCheckedAt||now()-Date.parse(state.bilingualCheckedAt)>=60*60*1000);
+    if(providerHeld&&!localEligible)return state;
     const globalQuotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
     if (globalQuotaBlock) {
       state.status = 'quota_wait';
@@ -169,6 +173,53 @@ function createJapaneseLocalizationWorker({
       return writeState(state);
     }
 
+    // Use a bounded, provider-free playlist pass before video generation.
+    // This does not reset or consume the translation-provider retry allowance.
+    if(localEligible){
+      const {planBilingualGamePlaylist,verifyBilingualReadback}=require('./bilingual-game-playlists');
+      state.bilingualCheckedAt=timestamp();
+      state=await writeState(state);
+      let changed=0,verified=0,attempted=0;
+      try{
+        if(await stateIsEnabled()){
+          const channel=await callYouTubeDataApi(store,()=>youtube.channelSeo(),now());
+          if(channel?.id!==targetChannelId)throw Object.assign(Error('Bilingual playlist channel identity mismatch'),{status:403});
+          const playlists=await callYouTubeDataApi(store,()=>youtube.listOwnedPlaylists(),now());
+          if(!Array.isArray(playlists))throw Error('Playlist inventory unavailable');
+          for(const item of playlists){
+            if(attempted>=Math.min(2,perRunLimit,dailyLimit-state.updatesToday)||!await stateIsEnabled())break;
+            if(item.channelId!==targetChannelId||!item.etag||!planBilingualGamePlaylist(item))continue;
+            attempted++;
+            try{
+              const result=await callYouTubeDataApi(store,()=>youtube.updateBilingualGamePlaylistLocalization({id:item.id,etag:item.etag}),now());
+              if(!result?.changed)continue;
+              changed++;
+              state.updatesToday++;
+              state.totalUpdated++;
+              state=await writeState(state);
+              const actual=(await callYouTubeDataApi(store,()=>youtube.listOwnedPlaylists(),now())).find(p=>p.id===item.id);
+              const ok=verifyBilingualReadback(item,actual,result.plan);
+              verified+=Number(ok);
+              state.verifiedTotal=(Number(state.verifiedTotal)||0)+Number(ok);
+              state.unverifiedTotal=(Number(state.unverifiedTotal)||0)+Number(!ok);
+              state.lastVerification={kind:'playlist_bilingual',id:item.id,verified:ok,at:timestamp()};
+              state=await writeState(state);
+            }catch(error){
+              if(isConflict(error))continue;
+              throw error;
+            }
+          }
+        }
+      }catch(error){
+        logger.warn?.('Bilingual game playlist pass deferred: '+Number(error?.status||error?.code||0));
+      }
+      state.bilingualLastRun={attempted,changed,verified,at:timestamp()};
+      state=await writeState(state);
+      logger.info?.(JSON.stringify({event:'amaana_bilingual_playlist_readback',attempted,changed,verified,providerCalls:0}));
+      // Do not run another write batch if this pass attempted any update.
+      if(attempted||providerHeld)return state;
+    }
+    if(providerHeld)return state;
     const selectedModel = selectTranslationModel(env, state);
     const makeTranslations = (entries, allowPartialValidation = false) => translateWithModel(entries, selectedModel, allowPartialValidation);
     state.translationModel = selectedModel;
