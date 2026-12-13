@@ -240,7 +240,7 @@ test('a full public playlist quota does not block private playlist repairs', asy
 test('Grove target mode requeues existing managed game memberships and missing uploads for canonical reconciliation',async()=>{
  const channelId='UC8C-RJ78JgAYHcNzptz2r7w',a='aaaaaaaaaaa',b='bbbbbbbbbbb',c='ccccccccccc';
  const calls=[];
- const store={getSeoSyncState:async()=>({channelId,completed:true,playlistCoverageAudit:{gamePolicyVersion:1}}),
+ const store={getSeoSyncState:async()=>({channelId,completed:true,playlistCoverageAudit:{gamePolicyVersion:2}}),
   requeueSeoPlaylistResults:async(ids,channel)=>{calls.push({ids,channel});return ids.length;}};
  const youtube={ownedChannel:async()=>({id:channelId,uploads:'uploads'}),assertTargetChannel:async()=>{},
   uploadsPage:async()=>({ids:[a,b,c]}),listOwnedPlaylists:async()=>[
@@ -253,7 +253,7 @@ test('Grove target mode requeues existing managed game memberships and missing u
  assert.equal(worker.singleGameMode,true);
  const report=await worker.reconcilePlaylistCoverage();
  assert.equal(report.gameDuplicateCount,1);assert.deepEqual(report.gameReviewVideoIds,[a]);
- assert.equal(report.gamePolicyVersion,1);assert.equal(report.requeuedCount,2);
+ assert.equal(report.gamePolicyVersion,2);assert.equal(report.requeuedCount,2);
  assert.deepEqual(calls,[{ids:[c,a],channel:channelId}]);
 });
 test('Grove persisted daily cap skips target provider scans before new game assignments',async()=>{
@@ -264,4 +264,19 @@ test('Grove persisted daily cap skips target provider scans before new game assi
  const worker=createPlaylistAutoAssigner({store,youtube});
  const r=await worker.assign({id:'abcdefghijk',privacyStatus:'public',title:'GTA 6 livestream'});
  assert.equal(r.state,'daily_limit');assert.equal(providerCalls,0);
+});
+
+test('Grove migration recovers previously unmatched known-game candidates on complete audit',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',a='aaaaaaaaaaa',b='bbbbbbbbbbb';
+ const calls=[];
+ const store={getSeoSyncState:async()=>({channelId,completed:true,playlistCoverageAudit:{gamePolicyVersion:1}}),
+  requeueSeoPlaylistResults:async()=>0,
+  requeueRecognizedGamePlaylistResults:async(ids,channel,version)=>{calls.push({ids,channel,version});return 1;}};
+ const youtube={ownedChannel:async()=>({id:channelId,uploads:'uploads'}),assertTargetChannel:async()=>{},
+  uploadsPage:async()=>({ids:[a,b]}),listOwnedPlaylists:async()=>[{id:'ja',title:'グランド・セフト・オートVI',privacyStatus:'public',channelId}],
+  listPlaylistVideoIds:async()=>[a],videoMetadata:async()=>[],listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{}};
+ const report=await createPlaylistAutoAssigner({store,youtube}).reconcilePlaylistCoverage();
+ assert.equal(report.gamePolicyVersion,2);
+ assert.equal(report.requeuedCount,1);
+ assert.deepEqual(calls,[{ids:[b,a],channel:channelId,version:2}]);
 });
