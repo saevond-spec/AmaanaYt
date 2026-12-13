@@ -5,13 +5,7 @@ const {outreachCandidates,outreachDraft}=require('./community-outreach');
 const COLLECTION='app.bsky.feed.post';
 const PUBLIC='https://public.api.bsky.app';
 const result=(state,extra={})=>({state,publicationVerified:false,...extra});
-function approvedHost(origin){
- try {
-  const u=new URL(origin);
-  return u.origin===origin && u.protocol==='https:' && !u.port && !u.username && !u.password &&
-    (u.hostname==='bsky.social'||/^[a-z0-9-]+\.bsky\.network$/.test(u.hostname));
- }catch{return false;}
-}
+const {approvedHost}=require('./ribbon-bluesky-host');
 async function publishOne({row,destination,session,intent,claimWrite,enabled=false,fetchImpl=globalThis.fetch,now=Date.now()}={}){
  if(enabled!==true||destination?.kind!=='owned_channel'||destination?.platform!=='bluesky'||
     destination?.ownerApproved!==true||destination?.creatorLinksAllowed!==true||
