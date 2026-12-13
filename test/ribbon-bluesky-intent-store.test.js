@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {tid,reserveIntent}=require('../src/ribbon-bluesky-intent-store');
+const {tid,reserveIntent,saveVerifiedReceipt}=require('../src/ribbon-bluesky-intent-store');
 const accountDid='did:plc:abcdefghijklmnopqrstuvwx',videoId='abcdefghijk',at=new Date('2026-12-13T20:40:00Z');
 function fixture(){
  const rows=[],calls=[];
@@ -31,4 +31,20 @@ test('repeat uses same durable intent; second video is held by daily budget',asy
  assert.equal((await reserveIntent({...a,videoId:'abcdefghij2'})).state,'daily_limit');
  assert.equal(f.rows.length,1);
  assert.equal(f.calls.filter(x=>x.includes('pg_advisory_xact_lock')).length,3);
+});
+
+test('only matching verified receipt is written, and conflict is not accepted',async()=>{
+ const intent={videoId,accountDid,rkey:tid(at.getTime(),0)};
+ const uri='at://'+accountDid+'/app.bsky.feed.post/'+intent.rkey;
+ const receipt={state:'public_verified',publicationVerified:true,uri,cid:'fixture-cid',permalink:'https://bsky.app/profile/'+accountDid+'/post/'+intent.rkey};
+ let calls=0;const pool={async query(sql,args){
+  calls++;assert.match(sql,/verified_cid IS NULL OR verified_cid=\$5/);
+  assert.deepEqual(args.slice(1),[accountDid,videoId,intent.rkey,receipt.cid]);return {rowCount:1};
+ }};
+ const a={pool,intent,receipt,enabled:true,ownerApproved:true};
+ for(const patch of [{enabled:false},{receipt:{...receipt,publicationVerified:false}},{receipt:{...receipt,uri:uri+'x'}},{receipt:{...receipt,permalink:'https://example.com'}}]){
+  assert.equal(await saveVerifiedReceipt({...a,...patch}),false);
+ }
+ assert.equal(calls,0);assert.equal(await saveVerifiedReceipt(a),true);assert.equal(calls,1);
+ assert.equal(await saveVerifiedReceipt({...a,pool:{query:async()=>({rowCount:0})}}),false);
 });
