@@ -1127,6 +1127,15 @@ async function countPublicSeoVideos(channelId) {
   return result.rows[0]?.count || 0;
 }
 
+async function communityOutreachCandidates(channelId){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid outreach channel');
+  await init();
+  const r=await pool.query(`SELECT video_id AS "videoId",source FROM amaana_seo_packages
+    WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
+    ORDER BY source->>'publishedAt' DESC NULLS LAST,video_id LIMIT 100`,[channelId]);
+  return require('./community-outreach').outreachCandidates(r.rows);
+}
+
 async function listPublicSeoMetadata(channelId, limit = 5000) {
   await init();
   const safeChannelId = String(channelId || '').trim();
@@ -2361,6 +2370,7 @@ module.exports = {
   getSeoVideo,
   listSeoVideos,
   countPublicSeoVideos,
+  communityOutreachCandidates,
   listPublicSeoMetadata,
   listYoutubeSearchCandidates,
   saveYoutubeSearchSnapshots,
