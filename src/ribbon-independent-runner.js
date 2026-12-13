@@ -1,5 +1,6 @@
 'use strict';
-const {CHANNEL}=require('./community-outreach');
+const {CHANNEL,outreachCandidates}=require('./community-outreach');
+const {readPublicFeed}=require('./ribbon-public-feed');
 const {openRibbonSession}=require('./ribbon-bluesky-session');
 const {runRibbonBlueskyOnce}=require('./ribbon-bluesky-worker');
 const RULES='https://bsky.social/about/support/community-guidelines';
@@ -10,7 +11,14 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
  if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky)||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
  if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
  try{
-  const candidates=await store.communityOutreachCandidates(CHANNEL);
+  const cached=await store.communityOutreachCandidates(CHANNEL);
+  const feed=await readPublicFeed({fetchImpl});
+  if(!feed.length)return held('public_feed_unavailable');
+  const publicCandidates=outreachCandidates(feed,now);
+  const catalog=new Map(cached.map(x=>[x.videoId,x]));
+  // Only promote matching fresh public listings already present in the owned catalog.
+  const candidates=publicCandidates.filter(x=>catalog.get(x.videoId)?.game===x.game);
+  if(!candidates.length)return held('no_matching_public_candidate');
   // Skip all previously attempted or verified videos. Never retry an uncertain write here.
   const prior=await store.pool.query('SELECT video_id FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2',[CHANNEL,did]);
   const seen=new Set(prior.rows.map(x=>x.video_id));
