@@ -32,6 +32,15 @@ test('runner refuses cached candidates absent from the live public feed before a
  const now=Date.parse('2026-12-13T20:00:00Z');
  let reads=0;
  const xml='<feed><yt:channelId>'+CHANNEL.slice(2)+'</yt:channelId><entry><yt:videoId>'+videoId+'</yt:videoId><yt:channelId>'+CHANNEL+'</yt:channelId><title>GTA VI gameplay</title><published>2026-12-13T10:00:00Z</published></entry></feed>';
- const result=await independentRibbonCycle({env,now,store:{communityOutreachCandidates:async()=>[{videoId:'abcdefghij2',game:'Grand Theft Auto VI'}]},fetchImpl:async(url,opts)=>{reads++;assert.ok(url.includes('/feeds/videos.xml'));assert.equal(opts.headers.authorization,undefined);return new Response(xml,{headers:{'content-type':'application/atom+xml'}});}});
+ const result=await independentRibbonCycle({env,now,store:{ribbonPublicCatalogMatches:async(channel,ids)=>{assert.equal(channel,CHANNEL);assert.deepEqual(ids,[videoId]);return [];}},fetchImpl:async(url,opts)=>{reads++;assert.ok(url.includes('/feeds/videos.xml'));assert.equal(opts.headers.authorization,undefined);return new Response(xml,{headers:{'content-type':'application/atom+xml'}});}});
  assert.equal(result.state,'no_matching_public_candidate');assert.equal(result.publicationVerified,false);assert.equal(reads,1);
+});
+
+test('exact matching uses fresh feed description and skips already attempted video before authentication',async()=>{
+ const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true',AMAANA_RIBBON_BLUESKY_ACCOUNT_DID:'did:plc:abcdefghijklmnopqrstuvwx',AMAANA_RIBBON_BLUESKY_HANDLE:'fixture.bsky.social',Bluesky:'test-test-test-test',AMAANA_RIBBON_RULES_CHECKED_AT:'2026-12-13'};
+ const now=Date.parse('2026-12-13T20:00:00Z');
+ const xml='<feed><yt:channelId>'+CHANNEL+'</yt:channelId><entry><yt:videoId>'+videoId+'</yt:videoId><yt:channelId>'+CHANNEL+'</yt:channelId><title>My gameplay session</title><published>2026-12-13T10:00:00Z</published><media:group><media:description>GTA VI gameplay</media:description></media:group></entry></feed>';
+ let reads=0;
+ const result=await independentRibbonCycle({env,now,store:{ribbonPublicCatalogMatches:async(channel,ids)=>{assert.equal(channel,CHANNEL);assert.deepEqual(ids,[videoId]);return [{videoId,source:{channelId:CHANNEL,privacyStatus:'public',title:'GTA VI gameplay',publishedAt:'2026-12-13T10:00:00Z'}}];},pool:{query:async()=>({rows:[{video_id:videoId}]})}},fetchImpl:async(url)=>{reads++;assert.ok(url.includes('/feeds/videos.xml'));return new Response(xml,{headers:{'content-type':'application/atom+xml'}});}});
+ assert.equal(result.state,'no_new_candidate');assert.equal(reads,1);
 });
