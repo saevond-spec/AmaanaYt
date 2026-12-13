@@ -1,5 +1,6 @@
 'use strict';
 const {taskForRole}=require('./bottleneck-role-tasks');
+const {ids:seoSubtaskIds}=require('./collective-seo-tasks');
 const {personalityForRole}=require('./bottleneck-personalities');
 // Each role owns exactly one audit finding. No role receives secrets, creates
 // provider clients, or grants itself new write permissions. Existing workers
@@ -64,7 +65,7 @@ function evaluateRole(def,snap){
  else if(mode==='remaining') state=typeof value==='number'&&value>=0?(value>0?'remaining':'none_reported'):'unverified';
  else if(mode==='observed') state=safeScalar(value)?'observed':'unverified';
  else if(mode==='blocked') state=value===expected?'blocked':safeScalar(value)?'observed':'unverified';
- return {id,name,mode:scheduledIds.has(id)?'existing_worker_dispatch':triggerIds.has(id)?'existing_trigger_delegate':'diagnostic',state,
+ return {id,name,mode:scheduledIds.has(id)?'existing_worker_dispatch':triggerIds.has(id)?'existing_trigger_delegate':seoSubtaskIds.includes(id)?'existing_subtask_delegate':'diagnostic',state,
    ...(safeScalar(value)||value===null?{value}:{}),
    ...(group==='offline'||['uploads','campaign','queue','copy','coverage','held'].includes(group)?{observedAt:snap.offline?.checkedAt||null}:{})};
 }
@@ -74,7 +75,7 @@ function rankRoles(roles){
  const impact=id=>id<=10?5:id<=20?4:id<=30?3:2;
  return roles.map(role=>{
   const weight=stateWeight[role.state]??0;
-  const delegate=role.mode==='existing_worker_dispatch'||role.mode==='existing_trigger_delegate';
+  const delegate=role.mode==='existing_worker_dispatch'||role.mode==='existing_trigger_delegate'||role.mode==='existing_subtask_delegate';
   const action=weight===0?'monitor':role.state==='blocked'||role.state==='unsupported'?'resolve_dependency':role.state==='hold_recorded'?'respect_hold':role.state==='remaining'&&delegate?'existing_delegate_only':'investigate';
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
@@ -120,7 +121,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
    held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
   const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
-  return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
+  return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
    checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
  }
  async function status(){
@@ -128,7 +129,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    if(!inFlight)inFlight=evaluateAll().then(result=>{assessment=result;return result;}).finally(()=>{inFlight=null;});
    await inFlight;
   }
-  const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:{})}));
+  const subtasks=seo?.collectiveTaskStatus?.()||{};
+  const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:seoSubtaskIds.includes(r.id)&&subtasks[r.id]?{dispatch:subtasks[r.id]}:{})}));
   return {...assessment,running:timers.length>0,roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
  }
  return {start,stop,status,delegate};
