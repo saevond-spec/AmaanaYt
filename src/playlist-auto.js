@@ -70,7 +70,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
     try {
       if(singleGameMode){
-        if(gameAssignmentRunning)return {state:'retry',reason:'game_assignment_in_progress'};
+        if(gameAssignmentRunning)return {state:'retry',reason:'game_assignment_in_progress',at:new Date(now()).toISOString()};
         gameAssignmentRunning=true;
         try{
           const bucket=privacyStatus==='public'?'public':'private';
@@ -84,8 +84,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
           await callApi(()=>youtube.assertTargetChannel(channel.id));
           const playlists=await getOwnedPlaylists();
           if(!Array.isArray(playlists)||playlists.some(p=>p.channelId!==channel.id))throw Error('Owned playlist evidence incomplete');
-          return await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,
+          const result=await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,allowCreate:true,
+            invalidatePlaylists:()=>{playlistsCache=null;playlistsCacheAt=0;},
             reserve:async b=>(await store.reservePlaylistAutoSlot(b,dailyLimit,youtubeQuotaDate(now())))?.allowed===true});
+          return result.state==='retry'?{...result,at:new Date(now()).toISOString()}:result;
         }finally{gameAssignmentRunning=false;}
       }
       const playlists = await getOwnedPlaylists();
