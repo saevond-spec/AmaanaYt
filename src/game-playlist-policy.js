@@ -15,17 +15,32 @@ const aliases=[
  ['Red Dead Redemption 2',/\b(?:red\s+dead\s+redemption\s+2|rdr2)\b/i],
  ['Overwatch 2',/\boverwatch\s+2\b/i],['Marvel Rivals',/\bmarvel\s+rivals\b/i]
 ];
+const {titles}=require('./game-title-localizations');
 const norm=s=>String(s||'').normalize('NFKC').trim();
+const localizedAliases=Object.entries(titles).map(([game,title])=>[game,norm(title)]);
+function localizedMatches(title){
+ const text=norm(title);
+ return localizedAliases.filter(([game,alias])=>{
+  let offset=text.indexOf(alias);
+  while(offset>=0){
+   // Avoid GTA V matching the prefix of GTA VI or numbered editions.
+   const following=text[offset+alias.length]||'';
+   if(!/[A-Za-z0-9]/.test(alias.slice(-1))||!/[A-Za-z0-9]/.test(following))return true;
+   offset=text.indexOf(alias,offset+1);
+  }
+  return false;
+ }).map(([game])=>game);
+}
 function gameForTitle(title){
- const matches=aliases.filter(([,re])=>re.test(norm(title)));
- return matches.length===1?matches[0][0]:null;
+ const matches=new Set([...aliases.filter(([,re])=>re.test(norm(title))).map(([game])=>game),...localizedMatches(title)]);
+ return matches.size===1?[...matches][0]:null;
 }
 function gamePlaylist(title){
  // Only exact aliases and explicit game-format suffixes are managed.
  const raw=norm(title);
  const base=raw.replace(/[\s:|_-]+(?:gameplay|videos?|livestreams?|live streams?|streams?|shorts?|highlights?|clips?|vods?)$/i,'').trim();
- const matches=aliases.filter(([,re])=>{const m=base.match(re);return m&&m[0].length===base.length;});
- return matches.length===1?{game:matches[0][0],general:base===raw}:null;
+ const matches=new Set([...aliases.filter(([,re])=>{const m=base.match(re);return m&&m[0].length===base.length;}).map(([game])=>game),...localizedAliases.filter(([,alias])=>alias===base).map(([game])=>game)]);
+ return matches.size===1?{game:[...matches][0],general:base===raw}:null;
 }
 function selectGamePlaylist(video,playlists,channelId){
  const game=gameForTitle(video?.snippet?.title);

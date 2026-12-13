@@ -62,3 +62,21 @@ test('unreadable membership aborts before writing',async()=>{
  const f=fixture();f.youtube.listPlaylistItemsForVideo=async()=>{throw Error('read failed');};
  await assert.rejects(f.run(),/read failed/);assert.equal(f.counts().writes,0);
 });
+
+test('Japanese and English game aliases share one canonical identity, not a second playlist',async()=>{
+ const {titles}=require('../src/game-title-localizations');
+ for(const [en,ja] of Object.entries(titles)){
+  assert.equal(gameForTitle(ja),en);
+  assert.deepEqual(gamePlaylist(ja),{game:en,general:true});
+ }
+ assert.equal(gameForTitle('グランド・セフト・オートVI ライブ配信'),'GTA 6');
+ assert.equal(gameForTitle('グランド・セフト・オートV ライブ配信'),'GTA 5');
+ assert.equal(gameForTitle('GTA 6 グランド・セフト・オートVI'),'GTA 6');
+ assert.equal(gameForTitle('GTA 5 グランド・セフト・オートVI'),null);
+ const f=fixture('グランド・セフト・オートVI ライブ配信');
+ f.playlists.find(x=>x.id==='canonical').title='グランド・セフト・オートVI';
+ f.setBudget(4);
+ const result=await f.run();
+ assert.equal(result.playlistId,'canonical');assert.equal(result.gameMembershipVerified,true);
+ assert.equal(f.rows.get('canonical').length,1);assert.equal(f.rows.get('shorts').length,0);
+});
