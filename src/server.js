@@ -595,7 +595,7 @@ const twitchHighlightDiscovery = createTwitchHighlightDiscovery({
   visualGameplayVerificationAvailable: () => video.gameplayVisionStatus().enabled
 });
 const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
-const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips });
+const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck });
 let highlightRetryScanRunning = false;
 async function scheduleDueHighlightRetries() {
   if (highlightRetryScanRunning) return;
@@ -674,8 +674,8 @@ app.get('/healthz', async (_req, res) => {
   try {
     await store.ping();
     channelTagWorker.schedule();
-    scheduleShortViewCheck();
-    seo.schedule();
+    bottleneckCollective.delegate(9);
+    bottleneckCollective.delegate(12);
     monetization.schedule();
     market.schedule();
     res.json({ ok: true, database: 'connected' });
@@ -1405,7 +1405,7 @@ app.get('/oauth/tiktok/callback', async (req, res, next) => {
 
 app.get('/api/drafts', admin, async (_req, res, next) => {
   try {
-    scheduleShortViewCheck();
+    bottleneckCollective.delegate(9);
     res.json(await store.listDrafts());
   } catch (error) {
     next(error);
@@ -1453,7 +1453,7 @@ app.post('/api/youtube/playlists/:playlistId/items', admin, async (req, res, nex
 app.get('/api/shorts/eligible', async (_req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
-    scheduleShortViewCheck();
+    bottleneckCollective.delegate(9);
     const drafts = await store.listDrafts();
     res.json(drafts.filter((draft) => draft.sourceType === 'twitch_highlight_short'
       && draft.youtubePrivacyStatus === 'public' && draft.tiktokEligible
@@ -1768,8 +1768,8 @@ store.init()
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
       void nativeClips.probe().then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, store, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
-      scheduleShortViewCheck();
-      seo.schedule();
+      bottleneckCollective.delegate(9);
+      bottleneckCollective.delegate(12);
       channelTagWorker.schedule();
       monetization.schedule();
       market.schedule();
@@ -1788,9 +1788,9 @@ store.init()
         liveCaptureIntervalMs: DEFAULT_LIVE_CAPTURE_INTERVAL_MS
       }));
       twitchHighlightDiscovery.start();
-      offlineYoutubeWorker.start();
+      bottleneckCollective.delegate(24);
       bottleneckCollective.start();
-      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,diagnostic:40}));
+      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,triggered:3,diagnostic:37}));
       void scanTwitchVods();
       void optimizeTwitchStream();
       void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
