@@ -233,6 +233,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     for (const item of videos) {
       if (item.snippet?.channelId === channel.id) await store.upsertSeoVideo(item.id, normalizeSource(item));
     }
+    if(typeof store.recordGrowthSamples==='function'&&channel.id==='UC8C-RJ78JgAYHcNzptz2r7w'){
+      try{await store.recordGrowthSamples(channel.id,require('./channel-growth-tracking').videoSamples(channel.id,videos));}
+      catch{logger.warn?.('Video growth sample persistence unavailable');}
+    }
     return page;
   }
 
@@ -374,6 +378,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       let state = stateForQuota;
       if (state.channelId && state.channelId !== channel.id) {
         throw new Error('YouTube channel changed; SEO backfill is paused to avoid mixing channels');
+      }
+      if(typeof store.recordGrowthSamples==='function'){
+        const sample=require('./channel-growth-tracking').channelSample(channel);
+        if(sample)try{const saved=await store.recordGrowthSamples(channel.id,[sample]);if(saved)logger.info?.(JSON.stringify({event:'amaana_bloom_channel_sample_saved',views:sample.views,subscribers:sample.subscribers,publicVideos:sample.publicVideos}));}
+        catch{logger.warn?.('Channel growth sample persistence unavailable');}
       }
       // A new owner approval can resume a paused catalog exactly once. Persist the marker
       // so a later pause in the dashboard is respected on every subsequent run.
