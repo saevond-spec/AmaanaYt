@@ -1,0 +1,62 @@
+'use strict';
+// Every role has a concrete next action and an explicit authority boundary.
+// A diagnostic receipt is not evidence that the bottleneck was repaired.
+const actions=Object.freeze({
+1:['studio_owner','Verify regular-video monetization access in authorized Studio','authorization'],
+2:['worker','Run existing Japanese scheduler with provider backoff','provider'],
+3:['owner','Verify publication consent and native publishing readiness','authorization'],
+4:['worker','Probe existing native rendering readiness without enabling publication','native_readiness'],
+5:['owner','Acquire owner-controlled YouTube source media','source_media'],
+6:['local','Inspect cached legacy upload matches; never bind or retry uncertain uploads','upload_evidence'],
+7:['owner','Reconcile missing historical video through owner-visible Studio receipt; never reupload','historical_receipt'],
+8:['provider','Verify video-analysis permission and provider recovery','provider'],
+9:['worker','Refresh existing authorized Short view samples','analytics'],
+10:['worker','Probe Twitch metadata capability; do not attempt unsupported VOD writes','twitch_capability'],
+11:['worker','Continue bounded monetization inventory scan','inventory'],
+12:['worker','Schedule existing SEO publisher and generation worker','seo'],
+13:['local','Measure narrow drafts and prioritize substantive evidence','seo_quality'],
+14:['local','Measure cached footage analysis coverage','analysis_coverage'],
+15:['local','Inspect persisted playlist coverage audit and daily cap evidence','playlist_coverage'],
+16:['worker','Start existing archive discovery worker with unchanged source policy','archive'],
+17:['local','Check stale receipts for safe regeneration through existing SEO worker','seo_receipts'],
+18:['local','Check provider retry timestamp without resetting backoff','retry'],
+19:['local','Check shared quota hold without forcing writes','quota'],
+20:['worker','Check production database health through existing health handler','health'],
+21:['owner','Verify actual 1080p source-derived rendered media and quality','media_quality'],
+22:['local','Read stored SEO title mismatch count without overwriting owner edits','seo_readback'],
+23:['local','Read stored unchecked and other SEO receipt counts','seo_readback'],
+24:['worker','Start existing offline evidence recovery and preparation','offline_recovery'],
+25:['local','Count holds requiring stronger topic evidence','topic_evidence'],
+26:['local','Count source-constraint holds; preserve source claims','source_constraints'],
+27:['local','Count tag-budget holds; preserve existing substantive tags','tag_budget'],
+28:['owner','Reconcile concurrent Work edits before regenerating stale packages','coordination'],
+29:['studio_owner','Verify supported Japanese subtitles and dubbing in Studio','authorization'],
+30:['studio_owner','Verify future-upload monetization defaults in Studio','authorization'],
+31:['owner','Review public repository exposure and secret handling','repository_review'],
+32:['owner','Review single-instance service continuity without plan changes','hosting'],
+33:['local','Measure process RSS within free hosting capacity','memory'],
+34:['owner','Review host CPU metrics and avoid unnecessary parallel rendering','cpu'],
+35:['owner','Verify exact production database identity without exposing connection strings','database_identity'],
+36:['owner','Review database pool pressure and connection limits','database_pool'],
+37:['local','Measure process uptime and deployment continuity','uptime'],
+38:['owner','Inspect available host HTTP metrics; do not invent missing samples','http_metrics'],
+39:['owner','Verify authorized TikTok delivery receipt','tiktok_receipt'],
+40:['owner','Review owner session policy without weakening authentication','session'],
+41:['owner','Run separate scoped application security audit','security'],
+42:['studio_owner','Resolve regular-video Studio action queue with verified access','authorization']
+});
+function taskForRole(role){
+ const action=actions[role.id];
+ if(!action)throw Error('Missing role action contract');
+ const [authority,task,dependency]=action;
+ const local=authority==='local', worker=authority==='worker';
+ // A scheduled or trigger-based role can only delegate through its existing
+ // registered action. External dependencies stay explicitly unresolved.
+ const executable=worker&&['existing_worker_dispatch','existing_trigger_delegate'].includes(role.mode);
+ const phase=local?'local_check':executable?'existing_worker_only':'external_dependency';
+ const result=local?(role.state==='unverified'?'evidence_unavailable':'evidence_evaluated'):
+  executable?(role.dispatch?.state==='dispatch_failed'?'dispatch_failed':role.dispatch?'dispatch_recorded':'await_existing_trigger'):
+  'external_action_required';
+ return {id:role.id,authority,dependency,task,phase,result,repairVerified:false};
+}
+module.exports={actions,taskForRole};
