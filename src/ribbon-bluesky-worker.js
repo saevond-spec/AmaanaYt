@@ -40,7 +40,7 @@ async function runRibbonBlueskyOnce({store,youtube,liveVideoLookup,videoId,desti
   const reservation=await store.reserveRibbonBlueskyIntent({accountDid:session.did,videoId,enabled:true,ownerApproved:true});
   if(reservation?.state!=='reserved')return held(reservation?.state==='daily_limit'?'daily_limit':'reservation_required');
   const intent=reservation.intent;
-  const receipt=await publishOne({row,destination,session,intent,enabled:true,now,fetchImpl,
+  const receipt=await publishOne({row,destination,session,intent,enabled:true,now:independent?Date.now():now,fetchImpl,
     claimWrite:()=>claimWrite({pool:store.pool,intent,enabled:true,ownerApproved:true})});
   if(receipt.publicationVerified!==true)return receipt;
   try{
