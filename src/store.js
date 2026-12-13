@@ -1220,8 +1220,8 @@ async function requeueSeoPlaylistResults(videoIds = [], channelId = null) {
 
 // A completed inventory can reconsider older no-match receipts once per
 // game policy revision, but only for explicit known games on this channel.
-async function requeueRecognizedGamePlaylistResults(videoIds,channelId,version=2){
-  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||version!==2||!Array.isArray(videoIds)||videoIds.length>5000)throw Error('Invalid game playlist review scope');
+async function requeueRecognizedGamePlaylistResults(videoIds,channelId,version=3){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||version!==3||!Array.isArray(videoIds)||videoIds.length>5000)throw Error('Invalid game playlist review scope');
   const ids=[...new Set(videoIds.filter(id=>/^[A-Za-z0-9_-]{11}$/.test(id||'')))];
   if(!ids.length)return 0;
   await init();
