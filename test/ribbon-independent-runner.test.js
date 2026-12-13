@@ -45,10 +45,10 @@ test('exact matching uses fresh feed description and skips already attempted vid
  assert.equal(result.state,'no_new_candidate');assert.equal(reads,1);
 });
 
-test('daily cap survives restart and skips feed and credential exchange',async()=>{
+test('12-hour cap survives restart and skips feed and credential exchange',async()=>{
  const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true',AMAANA_RIBBON_BLUESKY_ACCOUNT_DID:'did:plc:abcdefghijklmnopqrstuvwx',AMAANA_RIBBON_BLUESKY_HANDLE:'fixture.bsky.social',Bluesky:'test-test-test-test',AMAANA_RIBBON_RULES_CHECKED_AT:'2026-12-13'};
  const now=Date.parse('2026-12-13T20:00:00Z');let calls=0,queries=0;
- const store={pool:{query:async(sql,args)=>{queries++;assert.deepEqual(args,[CHANNEL,env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID]);return {rows:sql.includes("INTERVAL '24 hours'")?[{}]:[]};}}};
+ const store={pool:{query:async(sql,args)=>{queries++;assert.deepEqual(args,[CHANNEL,env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID]);return {rows:sql.includes("INTERVAL '12 hours'")?[{}]:[]};}}};
  const fetchImpl=async()=>{calls++;throw Error('network must not run');};
  for(let i=0;i<2;i++)assert.equal((await independentRibbonCycle({store,env,now,fetchImpl})).state,'daily_limit');
  assert.equal(calls,0);assert.equal(queries,4);
