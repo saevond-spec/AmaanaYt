@@ -15,7 +15,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
   let lastRun = 0;
   let authorizationBlocked = false;
   let lastResult = { enabled, checkedAt: null, publicBroadcasts: 0, enabledNow: 0,
-    ineligible: 0, alreadyOn: 0, authorizationBlocked: false, quotaBlocked: false,
+    ineligible: 0, unknown: 0, alreadyOn: 0, authorizationBlocked: false, quotaBlocked: false,
     quotaBlockedUntil: null, errors: [] };
 
   async function run() {
@@ -32,7 +32,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
     }
     lastRun = Date.now();
     const result = { enabled, checkedAt: new Date().toISOString(), publicBroadcasts: 0,
-      enabledNow: 0, ineligible: 0, alreadyOn: 0, authorizationBlocked: false,
+      enabledNow: 0, ineligible: 0, unknown: 0, alreadyOn: 0, authorizationBlocked: false,
       quotaBlocked: false, quotaBlockedUntil: null, errors: [] };
     const enabledIds = [];
     try {
@@ -54,8 +54,13 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
           result.alreadyOn += 1;
           continue;
         }
-        if (broadcast.monetizationDetails?.eligibleForAdsMonetization !== true) {
+        if (broadcast.monetizationDetails?.eligibleForAdsMonetization === false) {
           result.ineligible += 1;
+          continue;
+        }
+        if (broadcast.monetizationDetails?.eligibleForAdsMonetization !== true ||
+            broadcast.monetizationDetails?.adsMonetizationStatus !== 'off') {
+          result.unknown += 1;
           continue;
         }
         try {
@@ -88,7 +93,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
         }
       }
       logger.info?.(`Public live monetization scan: ${result.publicBroadcasts} public, ` +
-        `${result.enabledNow} enabled, ${result.alreadyOn} already on, ${result.ineligible} ineligible`);
+        `${result.enabledNow} enabled, ${result.alreadyOn} already on, ${result.ineligible} ineligible, ${result.unknown} unknown`);
       if (inventory && !authorizationBlocked && !result.quotaBlocked) {
         try {
           const coverage = await inventory.step(channel, broadcasts, enabledIds);
