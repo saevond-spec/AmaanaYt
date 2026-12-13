@@ -508,7 +508,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         }
       }
       if (typeof store.recoverStaleSeoClaims === 'function') {
-        const recovered = await store.recoverStaleSeoClaims();
+        const recovered = await collectiveSeoTasks.run(17, async()=>({recovered:await store.recoverStaleSeoClaims(channel.id)})).then(result=>result.recovered);
         if (recovered) logger.info?.('Recovered ' + recovered + ' expired SEO processing claims; existing queued jobs unchanged');
       }
       await assignCatalogPlaylists(state);
