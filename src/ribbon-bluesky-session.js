@@ -22,4 +22,17 @@ async function openRibbonSession({enabled=false,ownerApproved=false,handle,expec
   return {state:'connected',session:{did:d.did,origin,accessToken:d.accessJwt}};
  }catch{return {state:'authentication_unavailable'};}
 }
-module.exports={openRibbonSession};
+// Read-only identity discovery. Never supplies credentials or changes approved account settings.
+async function resolveRibbonIdentity({handle,fetchImpl=globalThis.fetch}={}){
+ if(typeof handle!=='string'||!(/^[a-z0-9-]+\.bsky\.social$/).test(handle))return {state:'invalid_handle'};
+ try{
+  const url=new URL('https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle');
+  url.searchParams.set('handle',handle);
+  const response=await fetchImpl(url.toString(),{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{accept:'application/json'}});
+  if(!response.ok)return {state:response.status===429?'rate_limited':'identity_unavailable'};
+  const data=await response.json();
+  if(!/^did:plc:[a-z2-7]{24}$/.test(data?.did||''))return {state:'identity_unverified'};
+  return {state:'identity_resolved',handle,did:data.did};
+ }catch{return {state:'identity_unavailable'};}
+}
+module.exports={openRibbonSession,resolveRibbonIdentity};
