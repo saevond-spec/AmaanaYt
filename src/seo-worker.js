@@ -72,6 +72,7 @@ function seoGenerationRunLimit(remaining, autoPublishEnabled, catalogScanIncompl
 function createSeoWorker({ store, youtube, env = process.env, logger = console, sleep,
   generate = generatePackage, analyze = analyzeVideo, market = null, vidiqMarket = null, playlistAuto = null,
   setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, setImmediateFn = setImmediate }) {
+  const collectiveSeoTasks = require('./collective-seo-tasks').createCollectiveSeoTasks();
   let running = false;
   let scheduled = false;
   let rerunRequested = false;
@@ -281,7 +282,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     const assignBacklog = playlistAuto?.assignCatalogBacklog || playlistAuto?.assignPublicBacklog;
     if (!playlistAuto?.enabled || typeof assignBacklog !== 'function') return;
     try {
-      const result = await assignBacklog.call(playlistAuto);
+      const result = await collectiveSeoTasks.run(15,()=>assignBacklog.call(playlistAuto));
       if (result.attempted) logger.info?.('Automatic playlists: attempted ' + result.attempted +
         ' channel videos; assigned ' + result.assigned);
     } catch (error) {
@@ -517,7 +518,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       if (coverageAudit?.requeuedCount) await assignCatalogPlaylists(state);
       if (publisher && state.enabled !== false) {
         if (env.AMAANA_SEO_READBACK==='true' && typeof store.listSeoReadbackCandidates==='function') {
-          const audit=await auditPublishedMetadata({store,youtube,channelId:channel.id,limit:50})
+          const audit=await collectiveSeoTasks.run(23,()=>auditPublishedMetadata({store,youtube,channelId:channel.id,limit:50}))
             .catch(()=>({readErrors:1,quotaBlocked:false}));
           const coverage=typeof store.seoReadbackCoverage==='function'?await store.seoReadbackCoverage(channel.id).catch(()=>null):null;
           logger.info?.(JSON.stringify({event:'amaana_seo_publication_readback',...audit,coverage}));
@@ -909,7 +910,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     return true;
   }
 
-  return { schedule, scheduleOfflineBacklog, run, registerUpload, status, setBackfill, resumeAfterYouTubeReconnect };
+  return { schedule, scheduleOfflineBacklog, run, registerUpload, status, setBackfill, resumeAfterYouTubeReconnect, collectiveTaskStatus:collectiveSeoTasks.status };
 }
 
 module.exports = { VIDIQ_OWNER_REVIEW_REASON, addVidIQReviewGate, seoGenerationRunLimit, createSeoWorker };
