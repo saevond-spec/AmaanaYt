@@ -16,6 +16,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # Temporary read-only connectivity evidence on the Ribbon draft branch only.
+      - name: Ribbon public identity probe (no credentials)
+        if: github.event_name == 'pull_request' && github.head_ref == 'ribbon-bluesky-authorized-publisher'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          node -e 'require("./src/ribbon-bluesky-session").resolveRibbonIdentity({handle:"youtuber1082.bsky.social"}).then(r=>{console.log(JSON.stringify(r));if(r.state!=="identity_resolved")process.exitCode=1;}).catch(()=>{process.exitCode=1;})'
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
