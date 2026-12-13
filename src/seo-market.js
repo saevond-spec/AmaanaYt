@@ -16,7 +16,7 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that',
 
 // External chart ranks guide research scheduling, not metadata claims.
 const MARKET_SEED = Object.freeze({
- observedAt:'2026-12-13T18:20:00Z', expiresAt:'2026-12-20T18:20:00Z',
+ observedAt:'2026-12-13T00:00:00Z', expiresAt:'2026-12-20T00:00:00Z',
  sources:['https://blog.playstation.com/2026/12/07/playstation-store-november-2026s-top-downloads/','https://www.twitchmetrics.net/games/viewership'],
  gta6:{ps5UsCanadaRank:1,ps5EuRank:1,twitchRank:1,twitchViewerHours30d:244437215}
 });
@@ -42,7 +42,10 @@ const GAMES = [
 
 function detectGame(source) {
   const text = `${source?.title || ''} ${String(source?.description || '').slice(0, 250)}`;
-  return GAMES.find(([, pattern]) => pattern.test(text))?.[0] || null;
+  const titleMatches=GAMES.filter(([,pattern])=>pattern.test(String(source?.title||'')));
+  if(titleMatches.length)return titleMatches.length===1?titleMatches[0][0]:null;
+  const matches=GAMES.filter(([,pattern])=>pattern.test(text));
+  return matches.length===1?matches[0][0]:null;
 }
 
 // YouTube Data API does not expose a reliable Shorts/long-form label for public
