@@ -416,7 +416,7 @@ async function videoMetadata(ids) {
   if (!ids.length) return [];
   const youtube = await service();
   const response = await youtube.videos.list({ part: ['snippet', 'status', 'contentDetails', 'statistics', 'localizations'], id: ids,
-    fields: 'items(id,etag,snippet(title,description,tags,publishedAt,channelId,categoryId,defaultLanguage,defaultAudioLanguage),status(privacyStatus),contentDetails(duration),statistics(viewCount),localizations)' });
+    fields: 'items(id,etag,snippet(title,description,tags,publishedAt,channelId,categoryId,defaultLanguage,defaultAudioLanguage),status(privacyStatus),contentDetails(duration,caption),statistics(viewCount),localizations)' });
   return response.data.items || [];
 }
 
