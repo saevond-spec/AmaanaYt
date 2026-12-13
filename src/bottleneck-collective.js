@@ -85,6 +85,39 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
+ // Local role execution on the existing ledger cadence; no new timers or providers.
+ let localExecution=null,lastLocalExecution=null,previousCpu=null;
+ async function executeLocalRoles(){
+  if(!backlogStore?.pool?.query||(lastLocalExecution!==null&&clock()-lastLocalExecution<1800000))return;
+  lastLocalExecution=clock();
+  const at=new Date(lastLocalExecution).toISOString(),results={};
+  const note=(id,state,data)=>{results[id]={state,...data};lastDispatch[id]={at,state,finishedAt:new Date(clock()).toISOString()};};
+  try{
+   const {rows}=await backlogStore.pool.query(`SELECT p.video_id AS "videoId",
+    CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments
+    FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+    AND COALESCE(p.source->>'title','') ~* $2 AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
+    ORDER BY moments DESC,a.analyzed_at DESC,p.video_id LIMIT 10`,
+    ['UC8C-RJ78JgAYHcNzptz2r7w','(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)']);
+   const candidates=rows.filter(r=>/^[A-Za-z0-9_-]{11}$/.test(r.videoId||'')&&Number.isSafeInteger(r.moments)&&r.moments>=0);
+   note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
+   note(14,'worker_returned',{candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
+  }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
+  try{
+   const {totalCount,idleCount,waitingCount}=backlogStore.pool;
+   if(![totalCount,idleCount,waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)||idleCount>totalCount)throw Error('Pool counters unavailable');
+   note(36,'worker_returned',{connections:totalCount,idle:idleCount,waiting:waitingCount});
+  }catch{note(36,'read_errors',{});}
+  try{
+   const cpu=process.cpuUsage(),now=clock(),elapsed=previousCpu?now-previousCpu.at:0;
+   const percent=elapsed>0?Math.round(1000*((cpu.user+cpu.system)-(previousCpu.user+previousCpu.system))/(elapsed*1000))/10:null;
+   previousCpu={...cpu,at:now};
+   note(34,'worker_returned',{processCpuPercent:Number.isFinite(percent)&&percent>=0?percent:null,rssBytes:process.memoryUsage().rss,hostCpuVerified:false});
+  }catch{note(34,'read_errors',{});}
+  localExecution={at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false};
+  logger.info?.(JSON.stringify({event:'amaana_collective_local_execution',...localExecution}));
+ }
  function dispatch(id,worker){
   try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
   catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
@@ -140,12 +173,13 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   }
   const subtasks=seo?.collectiveTaskStatus?.()||{};
   const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:seoSubtaskIds.includes(r.id)&&subtasks[r.id]?{dispatch:subtasks[r.id]}:{})}));
-  return {...assessment,running:timers.length>0,...(backlogStore?{backlog,backlogPersistence:backlogError?'unavailable':backlog?'persisted':'pending'}:{}),roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
+  return {...assessment,running:timers.length>0,...(localExecution?{localExecution}:{}),...(backlogStore?{backlog,backlogPersistence:backlogError?'unavailable':backlog?'persisted':'pending'}:{}),roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
  }
  async function refreshBacklog(){
   if(!backlogStore?.saveCollectiveRoleBacklog)return status();
   if(backlogFlight)return backlogFlight;
   backlogFlight=(async()=>{
+   await executeLocalRoles();
    const report=await status();
    try{
     backlog=await backlogStore.saveCollectiveRoleBacklog(report);
