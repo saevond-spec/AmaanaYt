@@ -16,7 +16,7 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
   if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
   // A frequent scheduler can reconcile promptly without repeated provider login or feed calls.
   // DB time and both reservation/write timestamps keep the cap durable across restarts.
-  const budget=await store.pool.query("SELECT 1 FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND (created_at>NOW()-INTERVAL '24 hours' OR write_attempted_at>NOW()-INTERVAL '24 hours') LIMIT 1",[CHANNEL,did]);
+  const budget=await store.pool.query("SELECT 1 FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND (created_at>NOW()-INTERVAL '12 hours' OR write_attempted_at>NOW()-INTERVAL '12 hours') LIMIT 1",[CHANNEL,did]);
   if(budget.rows.length)return held('daily_limit');
   const feed=await readPublicFeed({fetchImpl});
   if(!feed.length)return held('public_feed_unavailable');
