@@ -161,6 +161,10 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
      logger.info?.(JSON.stringify({event:'amaana_work_localization_reconciliation',...evidence}));
     }catch{logger.warn?.('Localization reconciliation unavailable');}
    }
+   if(typeof backlogStore.growthTrackingCoverage==='function'){
+    try{const growth=await backlogStore.growthTrackingCoverage('UC8C-RJ78JgAYHcNzptz2r7w');logger.info?.(JSON.stringify({event:'amaana_bloom_growth_tracking',...growth}));}
+    catch{logger.warn?.('Growth tracking unavailable');}
+   }
    return status();
   })().finally(()=>{backlogFlight=null;});
   return backlogFlight;
