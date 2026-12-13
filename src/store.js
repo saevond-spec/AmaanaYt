@@ -778,6 +778,16 @@ async function getSeoMarketBudget() {
   return result.rows[0]?.value || null;
 }
 
+// Read-only preflight; the transactional reservation remains authoritative.
+async function playlistAutoBudget(privacyStatus, date) {
+  if (!['public','private','unlisted'].includes(privacyStatus) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date||''))) throw new Error('Invalid playlist budget scope');
+  await init();
+  const key=privacyStatus==='public'?'playlist_auto_public_budget':'playlist_auto_private_budget';
+  const r=await pool.query('SELECT value FROM amaana_state WHERE key=$1',[key]);
+  const current=r.rows[0]?.value||{};
+  return {used:current.date===date&&Number.isSafeInteger(current.used)&&current.used>=0?current.used:0};
+}
+
 async function reservePlaylistAutoSlot(privacyStatus, limit, date) {
   await init();
   if (!['public', 'private', 'unlisted'].includes(privacyStatus) ||
@@ -2121,6 +2131,7 @@ module.exports = {
   saveVidIQMarketSnapshot,
   getVidIQResearchBudget,
   reserveVidIQResearchSlot,
+  playlistAutoBudget,
   reservePlaylistAutoSlot,
   upsertSeoVideo,
   getSeoVideo,
