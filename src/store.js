@@ -298,6 +298,23 @@ async function claimAccessibilityAudit(channelId,quotaDate,limit=4){
     await client.query('COMMIT');return {channelId,videoId:candidate.video_id,token};
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
 }
+async function reserveCaptionPreparation(claim,quotaDate){
+  if(claim?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^\d{4}-\d{2}-\d{2}$/.test(quotaDate))throw Error('Invalid caption preparation scope');
+  await init();
+  const key='caption_preparation_budget:'+claim.channelId;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[key]);
+    const current=(await client.query('SELECT value FROM amaana_state WHERE key=$1 FOR UPDATE',[key])).rows[0]?.value;
+    const active=(await client.query("SELECT 1 FROM amaana_accessibility_audits WHERE channel_id=$1 AND video_id=$2 AND claim_token=$3 AND state='claimed'",[claim.channelId,claim.videoId,claim.token])).rowCount===1;
+    if(!active||current?.date===quotaDate){await client.query('COMMIT');return false;}
+    await client.query(`INSERT INTO amaana_state(key,value,updated_at) VALUES($1,$2::jsonb,NOW())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`,[key,JSON.stringify({date:quotaDate,used:1})]);
+    await client.query('COMMIT');return true;
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
 async function finishAccessibilityAudit(claim,evidence){
   if(claim?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!['observed','blocked','retry'].includes(evidence?.state))throw Error('Invalid accessibility receipt');
   await init();
@@ -2223,6 +2240,7 @@ module.exports = {
   saveCollectiveRoleBacklog,
   claimAccessibilityAudit,
   finishAccessibilityAudit,
+  reserveCaptionPreparation,
   getJapaneseLocalizationAutopilotState,
   saveJapaneseLocalizationAutopilotState,
   listDrafts,

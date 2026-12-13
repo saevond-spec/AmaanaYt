@@ -1,5 +1,6 @@
 'use strict';
 const {youtubeQuotaDate,callYouTubeDataApi,getYouTubeDataApiQuotaBlock}=require('./youtube-quota');
+const {validateTranslatedSrt,selectCaptionTranslation}=require('./timed-caption-preparation');
 const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const priorityLanguages=['en','ja','es','fr','de','pt','hi','ko','ar','id'];
 function captionEvidence(videoId,tracks){
@@ -28,7 +29,22 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     if(channel?.id!==CHANNEL)throw Object.assign(Error('Channel mismatch'),{status:403});
     const rows=await call(()=>youtube.videoMetadata([claim.videoId]));
     if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==claim.videoId||rows[0].snippet?.channelId!==CHANNEL||rows[0].status?.privacyStatus!=='public')throw Object.assign(Error('Video identity unverified'),{status:409});
-    evidence=captionEvidence(claim.videoId,await call(()=>youtube.listAccessibilityCaptionTracks(claim.videoId)));
+    const tracks=await call(()=>youtube.listAccessibilityCaptionTracks(claim.videoId));
+    evidence=captionEvidence(claim.videoId,tracks);
+    const plan=selectCaptionTranslation(claim.videoId,tracks,priorityLanguages);
+    if(plan&&typeof store.reserveCaptionPreparation==='function'&&typeof youtube.readAccessibilityCaptionText==='function'){
+     evidence.translationPreparation={state:'held'};
+     try{
+      if(await store.reserveCaptionPreparation(claim,youtubeQuotaDate(now()))){
+       const original=await call(()=>youtube.readAccessibilityCaptionText(plan.sourceId));
+       const translated=await call(()=>youtube.readAccessibilityCaptionText(plan.sourceId,plan.targetLanguage));
+       const validation=validateTranslatedSrt(original,translated);
+       evidence.translationPreparation={state:'draft_ready',sourceLanguage:plan.sourceLanguage,targetLanguage:plan.targetLanguage,...validation,srt:translated};
+      }
+     }catch(error){
+      evidence.translationPreparation={state:'unverified',reason:error?.youtubeDataApiQuotaBlock?'quota_hold':'source_or_translation_unverified'};
+     }
+    }else evidence.translationPreparation={state:'no_eligible_source_or_language'};
    }catch(error){
     const status=Number(error?.response?.status||error?.status||error?.code);
     const held=status===401||status===403||Boolean(error?.youtubeDataApiQuotaBlock);
@@ -36,7 +52,7 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     return {state:held?'blocked':'retry'};
    }
    const saved=await store.finishAccessibilityAudit(claim,{state:'observed',...evidence});
-   const result={state:saved?'observed':'receipt_not_saved',servingTracks:evidence.servingTracks,languages:evidence.languages.length};
+   const result={state:saved?'observed':'receipt_not_saved',servingTracks:evidence.servingTracks,languages:evidence.languages.length,captionDraft:saved?evidence.translationPreparation?.state:'receipt_not_saved'};
    logger.info?.(JSON.stringify({event:'amaana_accessibility_audit',...result}));
    return result;
   }finally{running=false;}
