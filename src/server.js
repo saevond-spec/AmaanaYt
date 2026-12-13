@@ -143,7 +143,6 @@ const playlistAuto = createPlaylistAutoAssigner({ store, youtube });
 const channelTagWorker = createChannelTagWorker({ store, youtube });
 setInterval(() => channelTagWorker.schedule(), 5 * 60 * 1000).unref?.();
 const japaneseLocalizationWorker = createJapaneseLocalizationWorker({ store, youtube, targetChannelId: 'UC8C-RJ78JgAYHcNzptz2r7w', verifySaved: true });
-setInterval(() => japaneseLocalizationWorker.schedule(), 15 * 60 * 1000).unref?.();
 japaneseLocalizationWorker.getState().then((state) => {
   if (state.enabled) japaneseLocalizationWorker.schedule(true);
 }).catch((error) => console.error('Japanese localization autopilot startup check failed:', error.message));
@@ -191,7 +190,6 @@ async function autoAssignPublishedPlaylist(videoId, draft) {
     return { state: 'retry', reason: String(error.message || 'Video metadata unavailable').slice(0, 300) };
   }
 }
-setInterval(() => monetization.schedule(), 5 * 60 * 1000).unref();
 const SHORT_VIEW_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let lastShortViewCheck = 0;
 let shortViewCheckRunning = false;
@@ -597,6 +595,7 @@ const twitchHighlightDiscovery = createTwitchHighlightDiscovery({
   visualGameplayVerificationAvailable: () => video.gameplayVisionStatus().enabled
 });
 const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
+const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips });
 let highlightRetryScanRunning = false;
 async function scheduleDueHighlightRetries() {
   if (highlightRetryScanRunning) return;
@@ -758,6 +757,9 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
+app.get('/api/collective/status', admin, async (_req, res, next) => {
+  try { res.set('Cache-Control', 'no-store'); res.json(await bottleneckCollective.status()); } catch (error) { next(error); }
+});
 app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.status()));
 app.get('/edit-review', admin, async (_req,res,next)=>{
   try{
@@ -1787,6 +1789,8 @@ store.init()
       }));
       twitchHighlightDiscovery.start();
       offlineYoutubeWorker.start();
+      bottleneckCollective.start();
+      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,diagnostic:40}));
       void scanTwitchVods();
       void optimizeTwitchStream();
       void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
