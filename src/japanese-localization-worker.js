@@ -128,12 +128,12 @@ function createJapaneseLocalizationWorker({
     return (await store.getJapaneseLocalizationAutopilotState())?.enabled === true;
   }
 
-  async function translateWithModel(entries, model) {
+  async function translateWithModel(entries, model, allowPartialValidation = false) {
     return translate(entries, {
       apiKey: env.SEO_AI_API_KEY,
       model,
       baseUrl: env.SEO_AI_BASE_URL || 'https://api.openai.com/v1',
-      timeoutMs: env.SEO_AI_TIMEOUT_MS
+      timeoutMs: env.SEO_AI_TIMEOUT_MS, allowPartialValidation
     });
   }
 
@@ -170,7 +170,7 @@ function createJapaneseLocalizationWorker({
     }
 
     const selectedModel = selectTranslationModel(env, state);
-    const makeTranslations = entries => translateWithModel(entries, selectedModel);
+    const makeTranslations = (entries, allowPartialValidation = false) => translateWithModel(entries, selectedModel, allowPartialValidation);
     state.translationModel = selectedModel;
     lastRunAt = now();
     state.status = 'running';
@@ -309,11 +309,18 @@ function createJapaneseLocalizationWorker({
           const batchSize = Math.min(MAX_TRANSLATION_BATCH, remaining(),
             DEFAULT_VIDEO_UPDATES_PER_RUN - videoAttempts, missing.length - index);
           const batch = missing.slice(index, index + batchSize);
-          const translations = await makeTranslations(batch.map((item) => ({
-            id: item.id,
-            title: item.snippet?.title || '',
-            description: item.snippet?.description || ''
-          })));
+          let translations, partialError = null;
+          try {
+            translations = await makeTranslations(batch.map((item) => ({
+              id: item.id,
+              title: item.snippet?.title || '',
+              description: item.snippet?.description || ''
+            })), true);
+          } catch (error) {
+            if (error.status !== 422 || !Array.isArray(error.partialTranslations)) throw error;
+            partialError = error;
+            translations = error.partialTranslations;
+          }
           const byId = new Map(translations.map((item) => [item.id, item]));
           for (const item of batch) {
             if (!await stateIsEnabled()) {
@@ -321,6 +328,7 @@ function createJapaneseLocalizationWorker({
               break;
             }
             const localization = byId.get(item.id);
+            if (!localization && partialError) { index += 1; continue; }
             if (!localization) throw new Error('Japanese translator omitted video ' + item.id);
             await apply('video', item, localization);
             videoAttempts += 1;
@@ -329,6 +337,11 @@ function createJapaneseLocalizationWorker({
               if (index < missing.length) pageComplete = false;
               break;
             }
+          }
+          if (partialError) {
+            state.videoPageToken = inputCursor;
+            await persistProgress();
+            throw partialError;
           }
           if (!pageComplete) break;
         }
