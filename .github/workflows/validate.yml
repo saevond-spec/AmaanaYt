@@ -16,20 +16,52 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # Temporary branch-only live diagnostic; read-only and no credentials.
-      - name: Ribbon live endpoint diagnostic
-        if: github.event_name == 'pull_request' && github.head_ref == 'ribbon-independent-publish-runner'
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          node - <<'NODE'
-          const {parsePlayer}=require('./src/ribbon-public-watch');
-          const {parseFeed}=require('./src/ribbon-public-feed');
-          const id='CFTmdLAKLhw';
-          const targets=[['watch','https://www.youtube.com/watch?v='+id],['feed','https://www.youtube.com/feeds/videos.xml?channel_id=UC8C-RJ78JgAYHcNzptz2r7w'],['bluesky','https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=youtuber1082.bsky.social']];
-          (async()=>{for(const [name,url] of targets){try{const r=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(8000),headers:{'cache-control':'no-cache'}});const result={probe:'ribbon_live_endpoint',name,status:r.status,contentType:r.headers.get('content-type')};if(r.ok&&r.body){const reader=r.body.getReader();const chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>2097152){await reader.cancel();break;}chunks.push(Buffer.from(value));}const body=Buffer.concat(chunks).toString('utf8');result.bytes=n;if(name==='watch'){result.playerMarker=/ytInitialPlayerResponse/.test(body);result.verified=!!parsePlayer(body,id);}if(name==='feed'){result.feedMarker=/<feed(?:\\s|>)/.test(body);result.count=parseFeed(body).length;}if(name==='bluesky'){try{result.identityVerified=JSON.parse(body).did==='did:plc:usr4cgabz2yfelbysecldgdj';}catch{result.identityVerified=false;}}}console.log(JSON.stringify(result));}catch(e){console.log(JSON.stringify({probe:'ribbon_live_endpoint',name,error:e.cause?.code||e.name}));}}})()
-          NODE
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
       - run: npm test
+
+  ribbon-live-diagnostic:
+    if: github.event_name == 'pull_request' && github.head_ref == 'ribbon-independent-publish-runner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Diagnose live response structure without secrets
+        run: |
+          node - <<'NODE'
+          const {parsePlayer}=require('./src/ribbon-public-watch');
+          const {parseFeed}=require('./src/ribbon-public-feed');
+          const channel='UC8C-RJ78JgAYHcNzptz2r7w';
+          async function read(url,max){
+            const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(10000),headers:{'cache-control':'no-cache'}});
+            if(!r.ok||!r.body)return {status:r.status,body:''};
+            const reader=r.body.getReader(),chunks=[];let n=0;
+            while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>max){await reader.cancel();return {status:r.status,body:''};}chunks.push(Buffer.from(value));}
+            return {status:r.status,body:Buffer.concat(chunks).toString('utf8')};
+          }
+          function tag(xml,name){return [...xml.matchAll(new RegExp('<'+name+'(?:\\s[^>]*)?>([^<]*)</'+name+'>','g'))].map(m=>m[1].trim());}
+          function player(html){
+            const marker=html.match(/(?:\bvar\s+)?ytInitialPlayerResponse\s*=\s*\{/);
+            if(!marker)return null;
+            const start=marker.index+marker[0].length-1;
+            let depth=0,q=false,e=false;
+            for(let i=start;i<html.length;i++){const c=html[i];if(q){if(e)e=false;else if(c==='\\')e=true;else if(c==='"')q=false;continue;}if(c==='"')q=true;else if(c==='{')depth++;else if(c==='}'&&--depth===0){try{return JSON.parse(html.slice(start,i+1));}catch{return null;}}}
+            return null;
+          }
+          (async()=>{
+            const f=await read('https://www.youtube.com/feeds/videos.xml?channel_id='+channel,524288);
+            const entries=[...f.body.matchAll(/<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/g)].map(m=>m[1]);
+            const before=f.body.split(/<entry(?:\s|>)/)[0],head=tag(before,'yt:channelId'),first=entries[0]||'',entryChannel=tag(first,'yt:channelId'),ids=tag(first,'yt:videoId');
+            console.log(JSON.stringify({probe:'ribbon_feed_structure',status:f.status,root:/<feed(?:\s|>)/.test(f.body),end:/<\/feed>\s*$/.test(f.body),entryCount:entries.length,headerMatches:head.includes(channel),headerWithoutPrefix:head.includes(channel.slice(2)),headerFieldCount:head.length,entryMatches:entryChannel.includes(channel),entryWithoutPrefix:entryChannel.includes(channel.slice(2)),entryFieldCount:entryChannel.length,firstTitle:tag(first,'title').length===1,firstPublished:tag(first,'published').length===1,firstVideoId:ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]),parsedCount:parseFeed(f.body).length}));
+            const candidates=[...new Set([...(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0])&&entryChannel.includes(channel)?[ids[0]]:[]),'CFTmdLAKLhw'])];
+            for(const id of candidates){
+              const w=await read('https://www.youtube.com/watch?v='+id,2097152);
+              const p=player(w.body),d=p?.videoDetails,m=p?.microformat?.playerMicroformatRenderer;
+              console.log(JSON.stringify({probe:'ribbon_watch_structure',source:id==='CFTmdLAKLhw'?'previous_sample':'current_feed',status:w.status,parsed:!!p,playability:['OK','LOGIN_REQUIRED','UNPLAYABLE','ERROR','LIVE_STREAM_OFFLINE','AGE_CHECK_REQUIRED'].includes(p?.playabilityStatus?.status)?p.playabilityStatus.status:'other_or_missing',videoMatches:d?.videoId===id,ownerMatches:d?.channelId===channel,microformatOwnerMatches:m?.externalChannelId===channel,privateFlag:d?.isPrivate===true,unlistedFlag:typeof m?.isUnlisted==='boolean'?m.isUnlisted:null,publishedDatePresent:Number.isFinite(Date.parse(m?.publishDate||'')),titlePresent:typeof d?.title==='string'&&!!d.title.trim(),verified:!!parsePlayer(w.body,id)}));
+            }
+          })().catch(e=>{console.log(JSON.stringify({probe:'ribbon_structure_failure',error:e.cause?.code||e.name}));process.exitCode=1;});
+          NODE
