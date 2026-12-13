@@ -10,7 +10,7 @@ const actions=Object.freeze({
 6:['local','Inspect cached legacy upload matches; never bind or retry uncertain uploads','upload_evidence'],
 7:['owner','Reconcile missing historical video through owner-visible Studio receipt; never reupload','historical_receipt'],
 8:['provider','Verify video-analysis permission and provider recovery','provider'],
-9:['worker','Refresh existing authorized Short view samples','analytics'],
+9:['worker','Refresh existing authorized Short view samples and coordinate daily channel growth evidence and research','analytics'],
 10:['worker','Probe Twitch metadata capability; do not attempt unsupported VOD writes','twitch_capability'],
 11:['worker','Continue bounded monetization inventory scan','inventory'],
 12:['worker','Schedule existing SEO publisher and generation worker','seo'],
