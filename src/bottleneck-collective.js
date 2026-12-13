@@ -66,10 +66,22 @@ function evaluateRole(def,snap){
    ...(safeScalar(value)||value===null?{value}:{}),
    ...(group==='offline'||['uploads','campaign','queue','copy','coverage','held'].includes(group)?{observedAt:snap.offline?.checkedAt||null}:{})};
 }
+// Ranking is advisory; no score can grant a permission or force a write.
+function rankRoles(roles){
+ const stateWeight={blocked:5,unsupported:5,remaining:4,hold_recorded:4,risk:3,unverified:2,observed:1,none_reported:0,no_current_hold:0};
+ const impact=id=>id<=10?5:id<=20?4:id<=30?3:2;
+ return roles.map(role=>{
+  const weight=stateWeight[role.state]??0;
+  const delegate=role.mode==='existing_worker_dispatch'||role.mode==='existing_trigger_delegate';
+  const action=weight===0?'monitor':role.state==='blocked'||role.state==='unsupported'?'resolve_dependency':role.state==='hold_recorded'?'respect_hold':role.state==='remaining'&&delegate?'existing_delegate_only':'investigate';
+  return {id:role.id,score:impact(role.id)*weight,action};
+ }).sort((a,b)=>b.score-a.score||a.id-b.id);
+}
 function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
- let timers=[],lastDispatch={};
+ let timers=[],lastDispatch={},assessment=null,inFlight=null;
+ const ASSESSMENT_TTL=300000;
  function dispatch(id,worker){
   try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
   catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
@@ -85,11 +97,11 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   // Replace the two existing periodic timers, preserving their original
   // cadence. Never force a worker, never retry a publication.
   for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
-   const timer=setTimer(()=>dispatch(id,worker),ms);timer?.unref?.();timers.push(timer);
+   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)void status().then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
   }
  }
  function stop(){for(const t of timers)clearTimer(t);timers=[];}
- async function status(){
+ async function evaluateAll(){
   const get=async f=>{try{return await f()||{};}catch{return {};}};
   const off=await get(()=>offline.status());
   const ja=await get(()=>japanese.getState());
@@ -101,9 +113,16 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
    held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
   const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
-  return {version:1,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
-   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles};
+  return {version:2,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
+   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles)};
+ }
+ async function status(){
+  if(!assessment||clock()-Date.parse(assessment.checkedAt)>=ASSESSMENT_TTL){
+   if(!inFlight)inFlight=evaluateAll().then(result=>{assessment=result;return result;}).finally(()=>{inFlight=null;});
+   await inFlight;
+  }
+  return {...assessment,running:timers.length>0,roles:assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:{})}))};
  }
  return {start,stop,status,delegate};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles};
