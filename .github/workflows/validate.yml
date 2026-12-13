@@ -16,12 +16,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # Temporary branch-only probe, no credentials or publishing.
-      - name: Ribbon live public-feed probe
-        if: github.event_name == 'pull_request' && github.head_ref == 'ribbon-public-feed-independence'
-        timeout-minutes: 1
-        run: |
-          node -e 'const p=require("./src/ribbon-public-feed");(async()=>{const rows=await p.readPublicFeed();const video=rows.length?await p.lookupPublicRibbonVideo(rows[0].videoId):null;console.log(JSON.stringify({probe:"ribbon_public_feed",feedCount:rows.length,availabilityVerified:!!video,dataApiCalls:0}));if(!video)process.exitCode=1;})().catch(()=>{process.exitCode=1;})'
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
