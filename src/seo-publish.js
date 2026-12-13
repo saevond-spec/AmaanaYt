@@ -8,7 +8,7 @@ const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
 const { findMetadataConflicts } = require('./metadata-uniqueness');
 const SEO_AUTOPILOT_VERSION = require('./seo-autopilot-version');
-const { isYouTubeQuotaError, youtubeQuotaRetryAt } = require('./youtube-quota');
+const { isYouTubeQuotaError, youtubeQuotaRetryAt, callYouTubeDataApi } = require('./youtube-quota');
 const { activeLiveRetryAt } = require('./seo-reliability');
 
 function problem(message, status = 400) {
@@ -393,12 +393,12 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
       if(!intent)return {state:'skipped',reason:'Existing thumbnail write or reconciliation hold prevents duplicate editing'};
     }
     try{
-      await youtube.setThumbnail(videoId, outputPath);
+      await callYouTubeDataApi(store,()=>youtube.setThumbnail(videoId, outputPath));
     }catch(error){
       if(intent){
         const status=Number(error?.response?.status||error?.status);
         // An explicit rate-limit rejection can retry; ambiguous outcomes never do.
-        await store.finishThumbnailIntent(intent,status===429?'rejected':'uncertain').catch(()=>{});
+        await store.finishThumbnailIntent(intent,(status===429||error?.code==='YOUTUBE_DATA_API_QUOTA_PAUSED')?'rejected':'uncertain').catch(()=>{});
       }
       throw error;
     }
@@ -517,12 +517,12 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     let channel;
     let video;
     try {
-      const values = await Promise.all([youtube.ownedChannel(), store.getSeoSyncState(), youtube.getVideo(videoId)]);
+      const values = await Promise.all([callYouTubeDataApi(store,()=>youtube.ownedChannel()), store.getSeoSyncState(), callYouTubeDataApi(store,()=>youtube.getVideo(videoId))]);
       channel = values[0];
       const state = values[1];
       video = values[2];
       if (state.channelId !== channel.id) throw problem('Connected channel differs from the SEO catalog', 409);
-      await youtube.assertTargetChannel(channel.id);
+      await callYouTubeDataApi(store,()=>youtube.assertTargetChannel(channel.id));
       if (video?.status?.privacyStatus !== privacyStatus) {
         throw problem('Video visibility changed since the catalog scan', 409);
       }
@@ -559,7 +559,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
     if (edit) {
       try {
-        const accepted = await youtube.updateVideoSeo(videoId, video, edit);
+        const accepted = await callYouTubeDataApi(store,()=>youtube.updateVideoSeo(videoId, video, edit));
         const providerReceipt = require('./seo-tag-drift').acceptedSnippetReceipt(accepted, videoId, channel.id);
         const oldApplied = item.applied;
         const originalDescription = oldApplied && item.source.description === oldApplied.description
@@ -584,7 +584,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       }
     }
 
-    if (thumbnailWritePending && metadata?.state !== 'retry') {
+    if (thumbnailWritePending && !quotaFailure && metadata?.state !== 'retry') {
       try {
         const result = await uploadSeoThumbnail(videoId, video, item, {
           store, youtube, fetchImpl, renderThumbnail, selection: selectedThumbnail
@@ -625,16 +625,16 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
   async function updateChannel() {
     const [channel, state, videos] = await Promise.all([
-      youtube.channelSeo(), store.getSeoSyncState(),
+      callYouTubeDataApi(store,()=>youtube.channelSeo()), store.getSeoSyncState(),
       typeof store.listSeoChannelCandidates === 'function'
         ? store.listSeoChannelCandidates(100) : store.listSeoVideos(100)
     ]);
     if (state.channelId !== channel.id) return;
-    await youtube.assertTargetChannel(channel.id);
+    await callYouTubeDataApi(store,()=>youtube.assertTargetChannel(channel.id));
     const edit = channelEdit(channel, channelSuggestions(
       videos.filter((video) => video.source?.channelId === channel.id)));
     if (edit) {
-      await youtube.updateChannelSeo(channel, edit);
+      await callYouTubeDataApi(store,()=>youtube.updateChannelSeo(channel, edit));
       logger.info?.('SEO channel keywords updated for ' + channel.id);
     } else {
       logger.info?.('SEO channel unchanged for ' + channel.id + ': no new grounded keywords');
