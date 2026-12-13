@@ -167,3 +167,25 @@ test('playlist video listing paginates and deduplicates playlist memberships', a
 test('YouTube module exposes playlist membership listing for full coverage audits', () => {
   assert.equal(typeof youtube.listPlaylistVideoIds, 'function');
 });
+
+test('playlist membership cleanup verifies owner, game scope and exact item identity before delete',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',videoId='abcdefghijk';
+ let actualVideo=videoId,actualTitle='GTA 6',deletes=0;
+ const client=createYouTubePlaylistClient(async()=>({
+  channels:{list:async()=>({data:{items:[{id:target}]}})},
+  playlists:{list:async()=>({data:{items:[{id:'PL1',snippet:{channelId:target,title:actualTitle}}]}})},
+  playlistItems:{
+   list:async()=>({data:{items:[{id:'item1',snippet:{playlistId:'PL1',resourceId:{videoId:actualVideo}}}]}}),
+   delete:async args=>{assert.deepEqual(args,{id:'item1'});deletes++;}
+  }
+ }));
+ assert.deepEqual(await client.listPlaylistItemsForVideo('PL1',videoId),[{id:'item1',playlistId:'PL1',videoId}]);
+ actualVideo='bbbbbbbbbbb';
+ await assert.rejects(client.removeVerifiedPlaylistItem({playlistId:'PL1',videoId,itemId:'item1'}),/changed before removal/);
+ actualVideo=videoId;actualTitle='Best of 2026';
+ await assert.rejects(client.removeVerifiedPlaylistItem({playlistId:'PL1',videoId,itemId:'item1'}),/game scope mismatch/);
+ assert.equal(deletes,0);
+ actualTitle='GTA 6';
+ assert.deepEqual(await client.removeVerifiedPlaylistItem({playlistId:'PL1',videoId,itemId:'item1'}),{removed:true});
+ assert.equal(deletes,1);
+});
