@@ -1,4 +1,5 @@
 'use strict';
+const {taskForRole}=require('./bottleneck-role-tasks');
 // Each role owns exactly one audit finding. No role receives secrets, creates
 // provider clients, or grants itself new write permissions. Existing workers
 // remain the only executors and retain their quota/consent safeguards.
@@ -18,14 +19,14 @@ const definitions = [
 [13,'seo-substantive-quality','copy','narrowDrafts',0,'remaining'],
 [14,'footage-analysis-coverage','coverage','cachedAnalysis',null,'observed'],
 [15,'gta-playlist-cap','external',null,null,'unverified'],
-[16,'archive-throttling','external',null,null,'unverified'],
+[16,'archive-throttling','archive','throttled',0,'remaining'],
 [17,'stale-seo-receipts','coverage','staleReceipts',0,'remaining'],
 [18,'translation-backoff','localization','retryAfter',null,'retry'],
 [19,'shared-quota','offline','quotaBlockedUntil',null,'retry'],
 [20,'hosting-continuity','external',null,null,'risk'],
 [21,'shorts-1080p-quality','external',null,null,'unverified'],
-[22,'seo-title-mismatch','external',null,null,'unverified'],
-[23,'seo-readback-completeness','external',null,null,'unverified'],
+[22,'seo-title-mismatch','readback','titleMismatches',0,'remaining'],
+[23,'seo-readback-completeness','readback','unresolved',0,'remaining'],
 [24,'safe-incremental-change','held','no_safe_incremental_change',0,'remaining'],
 [25,'topic-evidence','held','insufficient_topic_evidence',0,'remaining'],
 [26,'source-constraints','held','source_constraints',0,'remaining'],
@@ -47,7 +48,7 @@ const definitions = [
 [42,'studio-action-queue','monetization','regularVideoAction','studio_required','blocked']
 ];
 const scheduledIds = new Set([2,11]);
-const triggerIds = new Set([9,12,24]);
+const triggerIds = new Set([4,9,10,12,16,20,24]);
 const safeScalar = v => typeof v==='number'&&Number.isFinite(v) || typeof v==='boolean' ||
   typeof v==='string'&&(/^[a-z_]{1,40}$/.test(v)||/^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(v));
 function evaluateRole(def,snap){
@@ -77,7 +78,7 @@ function rankRoles(roles){
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
 }
-function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,clock=Date.now,
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null;
@@ -87,9 +88,11 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
  }
  function delegate(id){
-  const action=id===9?shortViewCheck:id===12?()=>seo.schedule():id===24?()=>offline.start():null;
+  const action=id===9?shortViewCheck:id===12?()=>seo.schedule():id===24?()=>offline.start():Object.prototype.hasOwnProperty.call(existingTriggers,id)?existingTriggers[id]:null;
   if(!triggerIds.has(id)||typeof action!=='function')throw Error('Unknown collective trigger');
-  try{const result=action();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};return result;}
+  try{const result=action();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};
+   if(result&&typeof result.then==='function')return result.then(value=>{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'worker_returned'};return value;},error=>{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};throw error;});
+   return result;}
   catch(error){lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};throw error;}
  }
  function start(){
@@ -107,21 +110,25 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   const ja=await get(()=>japanese.getState());
   const mon=await get(()=>monetization.inventoryStatus());
   const nat=await get(()=>native.status());
+  const readback=typeof localReadback==='function'?await get(localReadback):{};
+  const archive=typeof archiveStatus==='function'?await get(archiveStatus):{};
+  if(Number.isSafeInteger(readback.unchecked)&&Number.isSafeInteger(readback.other))readback.unresolved=readback.unchecked+readback.other;
   const held=Object.fromEntries((Array.isArray(off.heldReasons)?off.heldReasons:[])
     .filter(r=>typeof r.reason==='string'&&Number.isFinite(r.count)).map(r=>[r.reason,r.count]));
-  const snap={offline:off,localization:ja,monetization:mon,native:nat,uploads:off.uploadReconciliation,
+  const snap={offline:off,localization:ja,monetization:mon,native:nat,readback,archive,uploads:off.uploadReconciliation,
    campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
    held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
   const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
-  return {version:2,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
-   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles)};
+  return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
+   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
  }
  async function status(){
   if(!assessment||clock()-Date.parse(assessment.checkedAt)>=ASSESSMENT_TTL){
    if(!inFlight)inFlight=evaluateAll().then(result=>{assessment=result;return result;}).finally(()=>{inFlight=null;});
    await inFlight;
   }
-  return {...assessment,running:timers.length>0,roles:assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:{})}))};
+  const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:{})}));
+  return {...assessment,running:timers.length>0,roles,tasks:roles.map(taskForRole)};
  }
  return {start,stop,status,delegate};
 }
