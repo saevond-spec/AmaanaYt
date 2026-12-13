@@ -41,6 +41,13 @@ async function initializeSchema() {
         value JSONB NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS amaana_accessibility_audits (
+        channel_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        claim_token UUID NOT NULL, state TEXT NOT NULL,
+        checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+        PRIMARY KEY(channel_id,video_id)
+      );
       CREATE TABLE IF NOT EXISTS amaana_drafts (
         id UUID PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -258,6 +265,48 @@ async function saveCollectiveRoleBacklog(report){
     return next;
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
   finally{client.release();}
+}
+
+async function claimAccessibilityAudit(channelId,quotaDate,limit=4){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^\d{4}-\d{2}-\d{2}$/.test(quotaDate)||!Number.isInteger(limit)||limit<1||limit>4)throw Error('Invalid accessibility audit scope');
+  await init();
+  const key='accessibility_audit_budget:'+channelId;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[key]);
+    const prior=(await client.query('SELECT value FROM amaana_state WHERE key=$1 FOR UPDATE',[key])).rows[0]?.value||{};
+    const used=prior.date===quotaDate?Number(prior.used)||0:0;
+    if(used>=limit||Date.parse(prior.nextAt)>Date.now()){
+      await client.query('COMMIT');return null;
+    }
+    const candidate=(await client.query(`SELECT p.video_id FROM amaana_seo_packages p
+      LEFT JOIN amaana_accessibility_audits a ON a.channel_id=$1 AND a.video_id=p.video_id
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+      AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
+      AND (a.video_id IS NULL OR (a.state IN ('retry','claimed') AND a.checked_at<NOW()-INTERVAL '1 day') OR (a.state='blocked' AND a.checked_at<NOW()-INTERVAL '7 days'))
+      ORDER BY CASE WHEN a.video_id IS NULL THEN 0 ELSE 1 END,p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 1`,[channelId])).rows[0];
+    if(!candidate){await client.query('COMMIT');return null;}
+    const token=crypto.randomUUID();
+    await client.query(`INSERT INTO amaana_accessibility_audits(channel_id,video_id,claim_token,state,checked_at)
+      VALUES($1,$2,$3,'claimed',NOW()) ON CONFLICT(channel_id,video_id) DO UPDATE
+      SET claim_token=EXCLUDED.claim_token,state='claimed',checked_at=NOW()`,[channelId,candidate.video_id,token]);
+    await client.query(`INSERT INTO amaana_state(key,value,updated_at) VALUES($1,$2::jsonb,NOW())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`,
+      [key,JSON.stringify({date:quotaDate,used:used+1,nextAt:new Date(Date.now()+3600000).toISOString()})]);
+    await client.query('COMMIT');return {channelId,videoId:candidate.video_id,token};
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
+async function finishAccessibilityAudit(claim,evidence){
+  if(claim?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!['observed','blocked','retry'].includes(evidence?.state))throw Error('Invalid accessibility receipt');
+  await init();
+  const result=await pool.query(`UPDATE amaana_accessibility_audits SET state=$4,evidence=$5::jsonb,checked_at=NOW()
+    WHERE channel_id=$1 AND video_id=$2 AND claim_token=$3 AND state='claimed'`,[claim.channelId,claim.videoId,claim.token,evidence.state,JSON.stringify(evidence)]);
+  if(result.rowCount===1&&evidence.state==='blocked'){
+    await pool.query(`UPDATE amaana_state SET value=jsonb_set(value,'{nextAt}',to_jsonb((NOW()+INTERVAL '24 hours')::text)),updated_at=NOW() WHERE key=$1`,['accessibility_audit_budget:'+claim.channelId]);
+  }
+  return result.rowCount===1;
 }
 
 async function getJapaneseLocalizationAutopilotState() {
@@ -2172,6 +2221,8 @@ module.exports = {
   getTwitchStreamMetadataState,
   saveTwitchStreamMetadataState,
   saveCollectiveRoleBacklog,
+  claimAccessibilityAudit,
+  finishAccessibilityAudit,
   getJapaneseLocalizationAutopilotState,
   saveJapaneseLocalizationAutopilotState,
   listDrafts,

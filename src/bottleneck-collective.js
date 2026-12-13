@@ -80,7 +80,7 @@ function rankRoles(roles){
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
 }
-function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,clock=Date.now,
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
@@ -102,7 +102,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   // Replace the two existing periodic timers, preserving their original
   // cadence. Never force a worker, never retry a publication.
   for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
-   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)void (backlogStore?.saveCollectiveRoleBacklog?refreshBacklog():status()).then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
+   const timer=setTimer(()=>{dispatch(id,worker);if(id===11&&accessibility?.run)void accessibility.run().then(result=>{lastDispatch[29]={at:new Date(clock()).toISOString(),state:result.state==='observed'?'worker_returned':result.state==='blocked'||result.state==='quota_hold'?'dependency_blocked':result.state==='retry'?'read_errors':'scheduler_checked'};}).catch(()=>logger.warn?.('Accessibility audit unavailable'));if(id===11)void (backlogStore?.saveCollectiveRoleBacklog?refreshBacklog():status()).then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
   }
   if(backlogStore?.saveCollectiveRoleBacklog)void refreshBacklog();
  }

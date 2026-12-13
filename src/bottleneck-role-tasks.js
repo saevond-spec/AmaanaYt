@@ -30,7 +30,7 @@ const actions=Object.freeze({
 26:['local','Count source-constraint holds; preserve source claims','source_constraints'],
 27:['local','Count tag-budget holds; preserve existing substantive tags','tag_budget'],
 28:['owner','Reconcile concurrent Work edits before regenerating stale packages','coordination'],
-29:['studio_owner','Verify supported Japanese subtitles and dubbing in Studio','authorization'],
+29:['studio_owner','Coordinate caption inventory, descriptive audio and global dubbing; verify Studio-only features','accessibility'],
 30:['studio_owner','Verify future-upload monetization defaults in Studio','authorization'],
 31:['owner','Review public repository exposure and secret handling','repository_review'],
 32:['owner','Review single-instance service continuity without plan changes','hosting'],

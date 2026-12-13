@@ -1,0 +1,46 @@
+'use strict';
+const {youtubeQuotaDate,callYouTubeDataApi,getYouTubeDataApiQuotaBlock}=require('./youtube-quota');
+const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
+const priorityLanguages=['en','ja','es','fr','de','pt','hi','ko','ar','id'];
+function captionEvidence(videoId,tracks){
+ if(!Array.isArray(tracks)||tracks.length>100||new Set(tracks.map(t=>t.id)).size!==tracks.length||tracks.some(t=>!t.id||t.snippet?.videoId!==videoId||typeof t.snippet.language!=='string'||typeof t.snippet.isDraft!=='boolean'||typeof t.snippet.status!=='string'))throw Error('Incomplete caption inventory');
+ const available=tracks.filter(t=>t.snippet.status==='serving'&&t.snippet.isDraft===false);
+ const languages=[...new Set(available.map(t=>t.snippet.language.toLowerCase().split('-')[0]).filter(l=>/^[a-z]{2,3}$/.test(l)))].sort();
+ return {captionState:available.length?'tracks_observed':'no_serving_tracks_returned',languages,servingTracks:available.length,
+  automaticTracks:available.filter(t=>t.snippet.trackKind==='ASR').length,
+  ccQuality:'unverified',audioDescription:'studio_and_source_required',dubbing:'studio_required',
+  missingPriorityLanguages:priorityLanguages.filter(l=>!languages.includes(l))};
+}
+function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
+ let running=false;
+ async function run(){
+  if(running)return {state:'busy'};
+  running=true;
+  try{
+   if(await getYouTubeDataApiQuotaBlock(store,now()))return {state:'quota_hold'};
+   // Claim once per hour, maximum four per YouTube quota day, persisted across restarts.
+   const claim=await store.claimAccessibilityAudit(CHANNEL,youtubeQuotaDate(now()),4);
+   if(!claim)return {state:'held_or_no_candidate'};
+   let evidence;
+   try{
+    const call=fn=>callYouTubeDataApi(store,fn,now());
+    const channel=await call(()=>youtube.ownedChannel());
+    if(channel?.id!==CHANNEL)throw Object.assign(Error('Channel mismatch'),{status:403});
+    const rows=await call(()=>youtube.videoMetadata([claim.videoId]));
+    if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==claim.videoId||rows[0].snippet?.channelId!==CHANNEL||rows[0].status?.privacyStatus!=='public')throw Object.assign(Error('Video identity unverified'),{status:409});
+    evidence=captionEvidence(claim.videoId,await call(()=>youtube.listAccessibilityCaptionTracks(claim.videoId)));
+   }catch(error){
+    const status=Number(error?.response?.status||error?.status||error?.code);
+    const held=status===401||status===403||Boolean(error?.youtubeDataApiQuotaBlock);
+    await store.finishAccessibilityAudit(claim,{state:held?'blocked':'retry',reason:held?'authorization_or_quota':'read_unverified'});
+    return {state:held?'blocked':'retry'};
+   }
+   const saved=await store.finishAccessibilityAudit(claim,{state:'observed',...evidence});
+   const result={state:saved?'observed':'receipt_not_saved',servingTracks:evidence.servingTracks,languages:evidence.languages.length};
+   logger.info?.(JSON.stringify({event:'amaana_accessibility_audit',...result}));
+   return result;
+  }finally{running=false;}
+ }
+ return {run};
+}
+module.exports={CHANNEL,priorityLanguages,captionEvidence,createAccessibilityWorker};
