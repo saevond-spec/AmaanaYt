@@ -12,7 +12,7 @@ function approvedHost(origin){
     (u.hostname==='bsky.social'||/^[a-z0-9-]+\.bsky\.network$/.test(u.hostname));
  }catch{return false;}
 }
-async function publishOne({row,destination,session,enabled=false,fetchImpl=globalThis.fetch,now=Date.now()}={}){
+async function publishOne({row,destination,session,intent,enabled=false,fetchImpl=globalThis.fetch,now=Date.now()}={}){
  if(enabled!==true||destination?.kind!=='owned_channel'||destination?.platform!=='bluesky'||
     destination?.ownerApproved!==true||destination?.creatorLinksAllowed!==true||
     !/^did:plc:[a-z2-7]{24}$/.test(destination?.accountDid||'')||
@@ -22,11 +22,13 @@ async function publishOne({row,destination,session,enabled=false,fetchImpl=globa
  const candidate=outreachCandidates([row||{}],now)[0];
  const draft=candidate&&outreachDraft(candidate,destination,now);
  if(!draft)return result('ineligible');
- const repo=session.did,rkey='ribbon-'+candidate.videoId,uri='at://'+repo+'/'+COLLECTION+'/'+rkey;
+ // Caller must load the same durable, unique publication intent before every attempt.
+ if(!intent||intent.videoId!==candidate.videoId||intent.accountDid!==session.did||!(/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/).test(intent.rkey||'')||!Number.isFinite(Date.parse(intent.createdAt||''))||Date.parse(intent.createdAt)>now)return result('durable_intent_required');
+ const repo=session.did,rkey=intent.rkey,uri='at://'+repo+'/'+COLLECTION+'/'+rkey;
  const link=candidate.url, prefix='My '+candidate.game+' gameplay: '+candidate.title+'\n';
  const text=prefix+link;
  if([...text].length>300||Buffer.byteLength(text)>3000)return result('text_too_long');
- const record={$type:COLLECTION,text,createdAt:new Date(now).toISOString(),langs:['en'],
+ const record={$type:COLLECTION,text,createdAt:new Date(Date.parse(intent.createdAt)).toISOString(),langs:['en'],
   facets:[{index:{byteStart:Buffer.byteLength(prefix),byteEnd:Buffer.byteLength(text)},
    features:[{$type:'app.bsky.richtext.facet#link',uri:link}]}]};
  async function call(origin,method,query,body,auth){
