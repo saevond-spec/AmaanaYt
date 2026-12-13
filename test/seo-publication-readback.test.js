@@ -55,11 +55,11 @@ test('missing or foreign batch entries never become verified receipts',async()=>
  let saved=0;
  const store={listSeoReadbackCandidates:async()=>rows,saveSeoReadback:async()=>{saved++;return true;}};
  const one=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:rows[0].videoId}]},channelId,limit:50});
- assert.equal(one.verified,1);assert.equal(one.readErrors,1);assert.equal(saved,1);
+ assert.equal(one.verified,1);assert.equal(one.readErrors,1);assert.equal(one.other,1);assert.equal(saved,2);
  const bad=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:'foreign0000'}]},channelId,limit:50});
- assert.equal(bad.verified,0);assert.equal(bad.readErrors,1);assert.equal(saved,1);
+ assert.equal(bad.verified,0);assert.equal(bad.readErrors,1);assert.equal(saved,2);
  const duplicate=await auditPublishedMetadata({store,youtube:{videoMetadata:async()=>[{...video,id:rows[0].videoId},{...video,id:rows[0].videoId}]},channelId,limit:50});
- assert.equal(duplicate.verified,0);assert.equal(duplicate.readErrors,1);assert.equal(saved,1);
+ assert.equal(duplicate.verified,0);assert.equal(duplicate.readErrors,1);assert.equal(saved,2);
 });
 test('batched quota failure persists no false verification',async()=>{
  const rows=[{...item,videoId:'abcdefghijk'}];let saved=0;
@@ -85,4 +85,24 @@ test('single-video fallback cannot verify a different video from the same channe
  const store={listSeoReadbackCandidates:async()=>[item],saveSeoReadback:async(i,c,r)=>{receipt=r;return true;}};
  const report=await auditPublishedMetadata({store,youtube:{getVideo:async()=>({...video,id:'other'})},channelId});
  assert.equal(report.verified,0);assert.equal(receipt.state,'identity_or_visibility_changed');
+});
+
+test('missing receipt lifecycle: persist uncertainty, wait, recover and verify without YouTube writes',async()=>{
+ const a={...item,videoId:'abcdefghijk'},b={...item,videoId:'abcdefghij2'};
+ const rows=[a,b];let clock=Date.parse('2026-12-13T19:00:00Z'),calls=0,writes=0,available=false;
+ const store={
+  listSeoReadbackCandidates:async()=>rows.filter(x=>!x.applied.readback||x.applied.readback.state==='video_not_returned'&&Date.parse(x.applied.readback.retryAfter)<=clock),
+  saveSeoReadback:async(x,c,r)=>{assert.equal(c,channelId);x.applied={...x.applied,readback:r};return true;}
+ };
+ const youtube={videoMetadata:async(ids)=>{calls++;return ids.filter(id=>id!==a.videoId||available).map(id=>({...video,id}));},updateVideoSeo:async()=>{writes++;throw Error('no writes');}};
+ const first=await auditPublishedMetadata({store,youtube,channelId,now:()=>clock});
+ assert.equal(first.verified,1);assert.equal(first.other,1);
+ assert.equal(a.applied.readback.state,'video_not_returned');
+ assert.equal(b.applied.readback.state,'verified');
+ const second=await auditPublishedMetadata({store,youtube,channelId,now:()=>clock});
+ assert.equal(second.verified,0);assert.equal(calls,1);
+ clock+=24*60*60*1000;available=true;
+ const third=await auditPublishedMetadata({store,youtube,channelId,now:()=>clock});
+ assert.equal(third.verified,1);assert.equal(a.applied.readback.state,'verified');
+ assert.equal(calls,2);assert.equal(writes,0);
 });

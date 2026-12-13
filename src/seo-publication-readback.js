@@ -48,7 +48,19 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
   try{
    // An omitted batch result is not proof of a changed or deleted video.
    // Leave it unchecked for a later read, rather than assigning a false state.
-   if(byId&&!byId.has(item.videoId)){report.readErrors++;continue;}
+   if(byId&&!byId.has(item.videoId)){
+    report.readErrors++;
+    // An explicit omission in an otherwise valid batch is not deletion or
+    // successful readback. Persist only an unverified, retryable observation.
+    // This prevents one missing video from monopolizing the next audit.
+    const checkedAt=now();
+    if(await store.saveSeoReadback(item,channelId,{
+     state:'video_not_returned',checkedAt:new Date(checkedAt).toISOString(),
+     retryAfter:new Date(checkedAt+24*60*60*1000).toISOString(),diagnosticVersion:4,
+     mismatchFields:[],tagDrift:null,providerTagMatch:null,losslessCreatorNormalization:false
+    }))report.other++;
+    continue;
+   }
    const video=byId?byId.get(item.videoId):await youtube.getVideo(item.videoId);
    const state=verifyPublishedMetadata(item,video,channelId);
    report.reviewed++;
