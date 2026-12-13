@@ -4,10 +4,11 @@ const {isYouTubeQuotaError,youtubeQuotaRetryAt}=require('./youtube-quota');
 const sameTags=(a,b)=>JSON.stringify([...(a||[])].sort())===JSON.stringify([...(b||[])].sort());
 function verifyPublishedMetadata(item,video,channelId){
  if(item.source?.channelId!==channelId||item.source?.privacyStatus!=='public'||item.applied?.privacyStatus!=='public')return 'ineligible';
- if(!video||video.snippet?.channelId!==channelId||video.status?.privacyStatus!=='public')return 'identity_or_visibility_changed';
+ if(!video||video.id!==item.videoId||video.snippet?.channelId!==channelId||video.status?.privacyStatus!=='public')return 'identity_or_visibility_changed';
  const a=item.applied,s=video.snippet;
  if(typeof a.title!=='string'||typeof a.description!=='string'||!Array.isArray(a.tags))return 'incomplete_receipt';
- return a.title===s.title&&a.description===(s.description||'')&&sameTags(a.tags,s.tags)?'verified':'metadata_mismatch';
+ if(typeof s.title!=='string'||typeof s.description!=='string'||!Array.isArray(s.tags)||s.tags.some(t=>typeof t!=='string'))return 'incomplete_readback';
+ return a.title===s.title&&a.description===s.description&&sameTags(a.tags,s.tags)?'verified':'metadata_mismatch';
 }
 function metadataMismatchFields(item,video){
  const a=item.applied||{},s=video?.snippet||{};
