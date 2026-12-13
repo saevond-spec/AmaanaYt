@@ -295,11 +295,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     if (!playlistAuto?.enabled || !state.completed ||
         typeof playlistAuto.reconcilePlaylistCoverage !== 'function') return null;
     const previous = state.playlistCoverageAudit || null;
-    if (previous?.complete && previous.catalogScanComplete && previous.missingCount === 0) return null;
+    if (previous?.complete && previous.catalogScanComplete && previous.missingCount === 0 && previous.gamePolicyVersion===1 && previous.gameDuplicateCount===0 && previous.gameReviewCount===0 && Date.now()-Date.parse(previous.checkedAt)<24*60*60*1000) return null;
     const checkedAt = Date.parse(previous?.checkedAt || '');
     const intervalMs = previous?.complete && previous.catalogScanComplete
       ? 24 * 60 * 60 * 1000 : 15 * 60 * 1000;
-    if (Number.isFinite(checkedAt) && Date.now() - checkedAt < intervalMs) return null;
+    if (previous?.gamePolicyVersion===1 && Number.isFinite(checkedAt) && Date.now() - checkedAt < intervalMs) return null;
     try {
       const report = await playlistAuto.reconcilePlaylistCoverage();
       const audit = {
@@ -313,6 +313,9 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         coveredCount: report.coveredCount || 0,
         publicCoverageCount: report.publicCoverageCount || 0,
         missingCount: report.missingCount || 0,
+        gamePolicyVersion:report.gamePolicyVersion||0,
+        gameDuplicateCount:report.gameDuplicateCount||0,
+        gameReviewCount:report.gameReviewVideoIds?.length||0,
         failedPlaylistCount: (report.failedPlaylists || []).length,
         complete: report.complete === true,
         catalogScanComplete: report.catalogScanComplete === true,
