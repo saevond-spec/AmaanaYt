@@ -72,7 +72,8 @@ function normalizeSource(video) {
     viewCount: video.status?.privacyStatus === 'public' &&
       /^\d+$/.test(String(video.statistics?.viewCount ?? ''))
       ? String(video.statistics.viewCount) : null,
-    durationSeconds
+    durationSeconds,
+    ...(['true','false'].includes(video.contentDetails?.caption)?{captionAvailable:video.contentDetails.caption==='true'}:{})
   };
 }
 
