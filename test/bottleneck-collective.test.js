@@ -21,7 +21,7 @@ test('collective owns 42 unique findings and does not duplicate original worker 
  assert.equal(timers.length,2);assert.deepEqual(timers.map(t=>t.ms),[900000,300000]);
  const first=await collective.status();
  assert.equal(first.roleCount,42);assert.equal(new Set(first.roles.map(r=>r.name)).size,42);
- assert.equal(first.scheduledRoleCount,2);assert.equal(first.triggerRoleCount,7);assert.equal(first.diagnosticRoleCount,31);
+ assert.equal(first.scheduledRoleCount,2);assert.equal(first.triggerRoleCount,7);assert.equal(first.diagnosticRoleCount,30);
  assert.equal(first.additionalExternalApiCalls,0);
  assert.deepEqual(calls,{ja:0,mon:0});
  timers[0].fn();timers[1].fn();assert.deepEqual(calls,{ja:1,mon:1});
@@ -53,7 +53,7 @@ test('existing growth, SEO and offline triggers delegate only their own task and
  collective.delegate(9);collective.delegate(12);collective.delegate(24);
  assert.deepEqual(calls,['growth','seo','offline']);
  const s=await collective.status();for(const id of [9,12,24])assert.equal(s.roles.find(r=>r.id===id).dispatch.state,'scheduler_checked');
- assert.equal(s.triggerRoleCount,7);assert.equal(s.diagnosticRoleCount,31);
+ assert.equal(s.triggerRoleCount,7);assert.equal(s.diagnosticRoleCount,30);
 });
 
 test('priority planner evaluates all 42 roles without authorizing blocked work',()=>{
@@ -170,7 +170,7 @@ test('playlist and SEO readback execution receipts are surfaced without another 
  assert.equal(result.assigned,2);
  await subtasks.run(23,async()=>{calls++;return {reviewed:4,verified:3,readErrors:1};});
  let report=await collective.status();
- assert.equal(calls,2);assert.equal(report.subtaskRoleCount,2);assert.equal(report.diagnosticRoleCount,31);
+ assert.equal(calls,2);assert.equal(report.subtaskRoleCount,3);assert.equal(report.diagnosticRoleCount,30);
  assert.equal(report.roles.find(r=>r.id===15).dispatch.assigned,2);
  assert.equal(report.tasks.find(r=>r.id===23).result,'read_errors');
  assert.ok(report.tasks.every(t=>t.repairVerified===false));
@@ -178,4 +178,21 @@ test('playlist and SEO readback execution receipts are surfaced without another 
  report=await collective.status();
  assert.equal(report.tasks.find(t=>t.id===15).result,'dispatch_failed');
  assert.equal(calls,2);
+});
+
+test('Polish exposes only actual expired lease recovery counts, not a repaired metadata claim',async()=>{
+ const {createCollectiveSeoTasks}=require('../src/collective-seo-tasks');
+ const subtasks=createCollectiveSeoTasks();let calls=0;
+ const collective=createBottleneckCollective({
+  japanese:{schedule(){},getState:async()=>({})},monetization:{schedule(){},inventoryStatus:async()=>({})},
+  offline:{status:()=>({})},native:{status:()=>({})},seo:{collectiveTaskStatus:subtasks.status}
+ });
+ await subtasks.run(17,async()=>{calls++;return {recovered:2};});
+ const r=await collective.status();
+ assert.equal(calls,1);
+ assert.equal(r.subtaskRoleCount,3);
+ assert.equal(r.roles.find(x=>x.id===17).dispatch.recovered,2);
+ assert.equal(r.tasks.find(x=>x.id===17).repairVerified,false);
+ await subtasks.run(17,async()=>({recovered:0}));
+ assert.equal(subtasks.status()[17].recovered,0);
 });
