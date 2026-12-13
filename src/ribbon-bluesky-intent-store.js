@@ -34,8 +34,8 @@ async function reserveIntent({pool,accountDid,videoId,enabled=false,ownerApprove
   const existing=await client.query('SELECT video_id,account_did,rkey,created_at FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND video_id=$3',[CHANNEL,accountDid,videoId]);
   let row=existing.rows[0];
   if(!row){
-   // Cap new intents, including ambiguous or unsuccessful attempts, to one per rolling day per account.
-   const budget=await client.query("SELECT 1 FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND created_at > NOW()-INTERVAL '24 hours' LIMIT 1",[CHANNEL,accountDid]);
+   // Space new intents, including ambiguous or unsuccessful attempts, at least 12 hours apart per account (maximum two per rolling 24 hours).
+   const budget=await client.query("SELECT 1 FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2 AND created_at > NOW()-INTERVAL '12 hours' LIMIT 1",[CHANNEL,accountDid]);
    if(budget.rows.length){await client.query('COMMIT');return {state:'daily_limit'};}
    const clock=await client.query('SELECT NOW() AS at');
    const at=new Date(clock.rows[0].at);
@@ -63,7 +63,7 @@ async function saveVerifiedReceipt({pool,intent,receipt,enabled=false,ownerAppro
     [CHANNEL,intent.accountDid,intent.videoId,intent.rkey,receipt.cid]);
  return r.rowCount===1;
 }
-// One write grant per intent, with a rolling per-account cap on actual write grants.
+// One write grant per intent, with a durable 12-hour spacing on actual write grants.
 // A lost response consumes the grant; later attempts must reconcile read-only.
 async function claimWrite({pool,intent,enabled=false,ownerApproved=false}={}){
  if(enabled!==true||ownerApproved!==true||!validDid(intent?.accountDid)||!validVideo(intent?.videoId)||
@@ -77,7 +77,7 @@ async function claimWrite({pool,intent,enabled=false,ownerApproved=false}={}){
    WHERE i.channel_id=$1 AND i.account_did=$2 AND i.video_id=$3 AND i.rkey=$4
    AND i.write_attempted_at IS NULL AND i.verified_at IS NULL
    AND NOT EXISTS(SELECT 1 FROM amaana_ribbon_bluesky_intents a
-    WHERE a.channel_id=$1 AND a.account_did=$2 AND a.write_attempted_at>NOW()-INTERVAL '24 hours')`,
+    WHERE a.channel_id=$1 AND a.account_did=$2 AND a.write_attempted_at>NOW()-INTERVAL '12 hours')`,
    [CHANNEL,intent.accountDid,intent.videoId,intent.rkey]);
   await c.query('COMMIT');return r.rowCount===1;
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
