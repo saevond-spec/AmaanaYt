@@ -1785,7 +1785,7 @@ store.init()
           finally{ribbonRunning=false;}
         };
         void ribbonCycle();
-        // Hourly receipt recovery and eligibility check; the database enforces one write per rolling day.
+        // Hourly receipt recovery and eligibility check; the database enforces twelve-hour spacing between writes.
         setInterval(()=>void ribbonCycle(),60*60*1000).unref();
       }
       if(process.env.AMAANA_RIBBON_BLUESKY_AUTH_PROBE==='true'){
