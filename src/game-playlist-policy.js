@@ -1,0 +1,82 @@
+'use strict';
+// Explicit game names only. Format labels are not separate games.
+// No game is inferred from unrelated tags, descriptions or market trends.
+const aliases=[
+ ['GTA 6',/\b(?:gta|grand[\s._-]+theft[\s._-]+auto)[\s._-]*(?:6|vi)\b/i],
+ ['GTA 5',/\b(?:gta|grand[\s._-]+theft[\s._-]+auto)[\s._-]*(?:5|v)\b/i],
+ ['GTA Online',/\b(?:gta|grand[\s._-]+theft[\s._-]+auto)[\s._-]+online\b/i],
+ ['ARC Raiders',/\barc\s+raiders\b/i],['NARAKA: BLADEPOINT',/\bnaraka(?:[\s:._-]+bladepoint)?\b/i],
+ ['Apex Legends',/\bapex\s+legends\b/i],['Days Gone',/\bdays\s+gone\b/i],
+ ['Super Animal Royale',/\bsuper\s+animal\s+royale\b/i],['Metal Gear Solid V',/\bmetal\s+gear\s+solid\s+(?:v|5)\b/i],
+ ['Off The Grid',/\boff\s+the\s+grid\b/i],['Fortnite',/\bfortnite\b/i],
+ ['Minecraft',/\bminecraft\b/i],['Roblox',/\broblox\b/i],
+ ['Mortal Kombat 1',/\bmortal\s+kombat\s+(?:1|one)\b/i],['Mortal Kombat 11',/\bmortal\s+kombat\s+11\b/i],
+ ['Call of Duty: Warzone',/\b(?:call\s+of\s+duty[\s:._-]+)?warzone\b/i],
+ ['Red Dead Redemption 2',/\b(?:red\s+dead\s+redemption\s+2|rdr2)\b/i],
+ ['Overwatch 2',/\boverwatch\s+2\b/i],['Marvel Rivals',/\bmarvel\s+rivals\b/i]
+];
+const norm=s=>String(s||'').normalize('NFKC').trim();
+function gameForTitle(title){
+ const matches=aliases.filter(([,re])=>re.test(norm(title)));
+ return matches.length===1?matches[0][0]:null;
+}
+function gamePlaylist(title){
+ // Only exact aliases and explicit game-format suffixes are managed.
+ const raw=norm(title);
+ const base=raw.replace(/[\s:|_-]+(?:gameplay|videos?|livestreams?|live streams?|streams?|shorts?|highlights?|clips?|vods?)$/i,'').trim();
+ const matches=aliases.filter(([,re])=>{const m=base.match(re);return m&&m[0].length===base.length;});
+ return matches.length===1?{game:matches[0][0],general:base===raw}:null;
+}
+function selectGamePlaylist(video,playlists,channelId){
+ const game=gameForTitle(video?.snippet?.title);
+ const privacy=video?.status?.privacyStatus;
+ if(!game||!['public','private','unlisted'].includes(privacy))return null;
+ const managed=playlists.filter(p=>p?.id&&p.channelId===channelId&&gamePlaylist(p.title));
+ const eligible=managed.filter(p=>gamePlaylist(p.title).game===game&&gamePlaylist(p.title).general&&p.privacyStatus===(privacy==='public'?'public':'private'));
+ eligible.sort((a,b)=>Number(norm(b.title).toLowerCase()===game.toLowerCase())-Number(norm(a.title).toLowerCase()===game.toLowerCase())||String(a.id).localeCompare(String(b.id)));
+ return {game,managed,canonical:eligible[0]||null};
+}
+async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,reserve}){
+ const rows=await callApi(()=>youtube.videoMetadata([videoId]));
+ const video=Array.isArray(rows)&&rows.length===1&&rows[0].id===videoId?rows[0]:null;
+ if(!video||video.snippet?.channelId!==channelId)return {state:'manual_review',reason:'video_identity_unverified'};
+ const selected=selectGamePlaylist(video,playlists,channelId);
+ if(!selected?.canonical)return {state:'no_match',reason:'no_confident_general_game_playlist',needsReview:true};
+ const {canonical,managed}=selected;
+ // All managed memberships must be readable before any mutation.
+ const current=new Map();
+ for(const p of managed){
+  const entries=await callApi(()=>youtube.listPlaylistItemsForVideo(p.id,videoId));
+  if(!Array.isArray(entries)||entries.some(e=>e.videoId!==videoId||e.playlistId!==p.id||!e.id))throw Error('Incomplete game membership evidence');
+  current.set(p.id,entries);
+ }
+ let inserted=false,removed=0;
+ let keep=current.get(canonical.id);
+ const bucket=canonical.privacyStatus==='public'?'public':'private';
+ if(!keep.length){
+  if(!await reserve(bucket))return {state:'daily_limit',privacyStatus:bucket};
+  await callApi(()=>youtube.addVideoToPlaylist({playlistId:canonical.id,videoId}));
+  inserted=true;
+  keep=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+  if(!keep.length)return {state:'retry',reason:'destination_membership_unverified'};
+ }
+ if(keep.some(e=>e.videoId!==videoId||e.playlistId!==canonical.id||!e.id))throw Error('Destination identity unverified');
+ const retained=keep[0].id;
+ const extras=[...keep.slice(1).map(e=>({p:canonical,e})),...managed.filter(p=>p.id!==canonical.id).flatMap(p=>current.get(p.id).map(e=>({p,e})))];
+ for(const {p,e} of extras){
+  // Keep at least one confirmed destination entry; never remove the video itself.
+  const dest=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+  if(!dest.some(x=>x.id===retained&&x.videoId===videoId&&x.playlistId===canonical.id))return {state:'retry',reason:'destination_changed'};
+  const removalBucket=p.privacyStatus==='public'?'public':'private';
+  if(!await reserve(removalBucket))return {state:'daily_limit',privacyStatus:removalBucket,removed};
+  await callApi(()=>youtube.removeVerifiedPlaylistItem({playlistId:p.id,videoId,itemId:e.id}));
+  const after=await callApi(()=>youtube.listPlaylistItemsForVideo(p.id,videoId));
+  if(after.some(x=>x.id===e.id))return {state:'retry',reason:'removal_unverified',removed};
+  removed++;
+ }
+ // Fresh canonical read; other managed entries were independently verified removed.
+ const final=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+ if(final.length!==1||final[0].id!==retained)return {state:'retry',reason:'canonical_membership_not_unique'};
+ return {state:inserted?'added':'already_added',playlistId:canonical.id,playlistTitle:canonical.title,privacyStatus:canonical.privacyStatus,removed,gameMembershipVerified:true};
+}
+module.exports={gameForTitle,gamePlaylist,selectGamePlaylist,reconcileGameVideo};
