@@ -242,3 +242,37 @@ test('readback does not count provider acceptance as verified when Japanese loca
  const result=await worker.run();
  assert.equal(result.verifiedTotal,0);assert.equal(result.unverifiedTotal,1);
 });
+
+test('Gemini fallback is selected only on a scheduled retry after provider 503',async()=>{
+ let currentTime=FIXED_NOW;
+ const store=memoryStore({enabled:true});
+ const {youtube,updates}=connectedYouTube({channel:{id:CHANNEL_ID,etag:'etag',title:'Saevond',description:'Profile',localizations:{}}});
+ const models=[];
+ const worker=createJapaneseLocalizationWorker({store,youtube,env:{SEO_AI_API_KEY:'test-only',SEO_AI_MODEL:'primary',SEO_AI_FALLBACK_MODEL:'fallback',SEO_AI_BASE_URL:'https://generativelanguage.googleapis.com/v1beta/openai/'},now:()=>currentTime,logger:{},translate:async(entries,options)=>{
+  models.push(options.model);
+  if(options.model==='primary')throw Object.assign(new Error('Japanese translation provider returned HTTP 503'),{status:503,retryAfterPresent:true,retryAfterMs:30000});
+  return entries.map(japaneseResult);
+ }});
+ const first=await worker.run();
+ assert.equal(first.status,'error');assert.deepEqual(models,['primary']);assert.equal(updates.length,0);
+ await worker.run();assert.deepEqual(models,['primary']);
+ currentTime+=30001;
+ const recovered=await worker.run();
+ assert.deepEqual(models,['primary','fallback']);assert.equal(updates.length,1);
+ assert.equal(recovered.status,'monitoring');assert.equal(recovered.translationModel,'fallback');
+});
+test('model selection does not bypass quota, cross endpoints or accept stale arbitrary models',()=>{
+ const {selectTranslationModel}=require('../src/japanese-localization-worker');
+ const env={SEO_AI_MODEL:'primary',SEO_AI_FALLBACK_MODEL:'fallback',SEO_AI_BASE_URL:'https://generativelanguage.googleapis.com/v1beta/openai/'};
+ const failure='Japanese translation provider returned HTTP 503';
+ for(const previous of [undefined,'primary','fallback','arbitrary']){
+  assert.equal(selectTranslationModel(env,{translationModel:previous,lastError:failure}),previous==='fallback'?'primary':'fallback');
+  for(const lastError of [null,'Japanese translation provider returned HTTP 429','YouTube 503']){
+   assert.equal(selectTranslationModel(env,{translationModel:previous,lastError}),previous==='fallback'?'fallback':'primary');
+  }
+  for(const base of ['https://api.openai.com/v1','https://generativelanguage.googleapis.com.evil.test/','http://generativelanguage.googleapis.com/','https://user@generativelanguage.googleapis.com/']){
+   assert.equal(selectTranslationModel({...env,SEO_AI_BASE_URL:base},{translationModel:previous,lastError:failure}),'primary');
+  }
+ }
+ assert.equal(selectTranslationModel({...env,SEO_AI_FALLBACK_MODEL:'primary'},{lastError:failure}),'primary');
+});
