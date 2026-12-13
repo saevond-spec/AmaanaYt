@@ -1773,6 +1773,11 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
+      if(process.env.AMAANA_RIBBON_BLUESKY_AUTH_PROBE==='true'){
+        void require('./ribbon-bluesky-auth-probe').probeRibbonConnection()
+          .then(({state})=>console.info(JSON.stringify({event:'amaana_ribbon_bluesky_auth_probe',state})))
+          .catch(()=>console.warn('Ribbon authentication probe unavailable'));
+      }
       void bottleneckCollective.delegate(4).then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, store, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
       bottleneckCollective.delegate(9);
       bottleneckCollective.delegate(12);
