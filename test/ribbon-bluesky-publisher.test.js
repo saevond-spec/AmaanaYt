@@ -30,7 +30,7 @@ function fixture({wrongIdentity=false,missingPublic=false,ambiguous=false}={}){
  return {calls,fetchImpl};
 }
 const intent={videoId:row.videoId,accountDid:did,rkey:'3jzfcijpj2z2a',createdAt:new Date(now).toISOString()};
-const args=f=>({row,destination,session,intent,now,enabled:true,fetchImpl:f.fetchImpl});
+const args=f=>({row,destination,session,intent,now,enabled:true,claimWrite:async()=>true,fetchImpl:f.fetchImpl});
 test('disabled, unapproved, foreign and unsafe-origin requests make no network calls',async()=>{
  const f=fixture();
  for(const patch of [{enabled:false},{destination:{...destination,ownerApproved:false}},{destination:{...destination,kind:'designated_showcase'}},{session:{...session,origin:'https://evil.example'}},{row:{...row,source:{...row.source,channelId:'foreign'}}}]){
@@ -60,4 +60,8 @@ test('ambiguous write can reconcile by reading stable record key without duplica
 test('invalid or missing durable publication intent stops without network calls',async()=>{
  const f=fixture();for(const bad of [null,{...intent,rkey:'ribbon-abcdefghijk'},{...intent,videoId:'different01'},{...intent,accountDid:'did:plc:foreign'}])assert.equal((await publishOne({...args(f),intent:bad})).state,'durable_intent_required');
  assert.equal(f.calls.length,0);
+});
+
+test('missing or denied durable write grant prevents record creation',async()=>{
+ for(const claimWrite of [undefined,async()=>false]){const f=fixture();assert.equal((await publishOne({...args(f),claimWrite})).state,'write_grant_required');assert.equal(f.calls.filter(x=>x.method==='com.atproto.repo.createRecord').length,0);}
 });
