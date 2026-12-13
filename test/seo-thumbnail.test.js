@@ -2,6 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSeoPublisher } = require('../src/seo-publish');
 const SEO_AUTOPILOT_VERSION = require('../src/seo-autopilot-version');
+const { execFileSync } = require('node:child_process');
+// A real encoded fixture; the publisher must no longer accept four marker bytes.
+const jpegFixture = execFileSync(require('ffmpeg-static'), [
+  '-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=640x360',
+  '-frames:v','1','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'
+], { maxBuffer: 2 * 1024 * 1024, timeout: 30000 });
+
 
 function makeItem(index, privacyStatus = 'public') {
   const videoId = 'thumb' + String(index).padStart(6, '0');
@@ -105,7 +112,7 @@ function makeHarness(count, options = {}) {
     fetchImpl: options.fetchImpl || (async () => responseImage()),
     renderThumbnail: async (_input, output, renderOptions) => {
       thumbnailRenderOptions = renderOptions;
-      await require('node:fs/promises').writeFile(output, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      await require('node:fs/promises').writeFile(output, jpegFixture);
     },
     logger: { info() {}, warn() {} }
   });
