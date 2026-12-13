@@ -1171,6 +1171,23 @@ async function listSeoNeedsPlaylist(limit = 20, privacyGroup = 'all') {
   return result.rows;
 }
 
+// Prioritize explicit recognized games across the full eligible catalog,
+ // not just the first few old generic records. No provider calls in selection.
+async function listRecognizedGamePlaylistCandidates(limit,privacyGroup,channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!['public','nonpublic'].includes(privacyGroup))throw Error('Invalid game playlist queue scope');
+ await init();
+ const bound=Math.max(1,Math.min(50,Number.isSafeInteger(limit)?limit:4));
+ const statuses=privacyGroup==='public'?['public']:['private','unlisted'];
+ const r=await pool.query(`SELECT video_id AS "videoId",source->>'title' AS title,source->>'privacyStatus' AS "privacyStatus"
+ FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'=ANY($2::text[])
+ AND (playlist_result IS NULL OR (playlist_result->>'state'='retry'
+ AND (playlist_result->>'at')::timestamptz < NOW()-INTERVAL '1 hour'))
+ ORDER BY source->>'publishedAt' ASC NULLS LAST,video_id LIMIT 5001`,[channelId,statuses]);
+ if(r.rows.length>5000)throw Error('Game playlist queue exceeds safe catalog bound');
+ const {gameForTitle}=require('./game-playlist-policy');
+ return r.rows.filter(row=>gameForTitle(row.title)).slice(0,bound).map(row=>({videoId:row.videoId,source:{title:row.title,privacyStatus:row.privacyStatus,channelId}}));
+}
+
 async function markSeoPlaylistResult(videoId, result) {
   await init();
   await pool.query(`UPDATE amaana_seo_packages SET playlist_result = $2::jsonb, updated_at = NOW()
@@ -2168,6 +2185,7 @@ module.exports = {
   saveGoogleSearchSnapshots,
   listSeoChannelCandidates,
   listSeoNeedsPlaylist,
+  listRecognizedGamePlaylistCandidates,
   listPublicGta6Candidates,
   markSeoPlaylistResult,
   resetSeoPlaylistResults,
