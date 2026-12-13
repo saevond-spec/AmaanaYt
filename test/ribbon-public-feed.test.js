@@ -18,6 +18,8 @@ function fixture({feed=xml(),oembed=embed,age='0',status=200}={}){
 }
 test('feed parser requires matching pinned channel and rejects unsafe XML',()=>{
  const rows=parseFeed(xml());assert.equal(rows.length,1);assert.equal(rows[0].source.title,title);
+ assert.equal(parseFeed(xml(CHANNEL,CHANNEL.slice(2))).length,1);
+ assert.deepEqual(parseFeed(xml(CHANNEL.slice(2),CHANNEL.slice(2))),[]);
  assert.deepEqual(parseFeed(xml('foreign')),[]);assert.deepEqual(parseFeed(xml(CHANNEL,'foreign')),[]);
  assert.deepEqual(parseFeed('<!DOCTYPE feed>'+xml()),[]);assert.deepEqual(parseFeed(xml().replace('</feed>','')),[]);
 });
