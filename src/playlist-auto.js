@@ -70,7 +70,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
     try {
       if(singleGameMode){
-        if(gameAssignmentRunning)return {state:'retry',reason:'game_assignment_in_progress'};
+        if(gameAssignmentRunning)return {state:'retry',reason:'game_assignment_in_progress',at:new Date(now()).toISOString()};
         gameAssignmentRunning=true;
         try{
           const bucket=privacyStatus==='public'?'public':'private';
@@ -84,8 +84,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
           await callApi(()=>youtube.assertTargetChannel(channel.id));
           const playlists=await getOwnedPlaylists();
           if(!Array.isArray(playlists)||playlists.some(p=>p.channelId!==channel.id))throw Error('Owned playlist evidence incomplete');
-          return await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,
+          const result=await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,allowCreate:true,
+            invalidatePlaylists:()=>{playlistsCache=null;playlistsCacheAt=0;},
             reserve:async b=>(await store.reservePlaylistAutoSlot(b,dailyLimit,youtubeQuotaDate(now())))?.allowed===true});
+          return result.state==='retry'?{...result,at:new Date(now()).toISOString()}:result;
         }finally{gameAssignmentRunning=false;}
       }
       const playlists = await getOwnedPlaylists();
@@ -197,7 +199,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     }
     const missingVideoIds = [...catalogIds].filter((videoId) => !playlistVideoIds.has(videoId));
     const coveredCount = catalogIds.size - missingVideoIds.length;
-    const gameReviewVideoIds=[...gameMemberships].filter(([,entries])=>entries.length>1||entries.some(e=>!e.general)||syncState.playlistCoverageAudit?.gamePolicyVersion!==2).map(([id])=>id);
+    const gameReviewVideoIds=[...gameMemberships].filter(([,entries])=>entries.length>1||entries.some(e=>!e.general)||syncState.playlistCoverageAudit?.gamePolicyVersion!==3).map(([id])=>id);
     const gameDuplicateCount=[...gameMemberships.values()].filter(entries=>entries.length>1).length;
     const publicCoverageCount = [...catalogIds].filter((videoId) => publicPlaylistVideoIds.has(videoId)).length;
     return {
@@ -212,7 +214,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
       publicCoverageCount,
       missingCount: missingVideoIds.length,
       missingVideoIds,
-      gamePolicyVersion:singleGameMode&&channel.id===GAME_POLICY_CHANNEL?2:0,
+      gamePolicyVersion:singleGameMode&&channel.id===GAME_POLICY_CHANNEL?3:0,
       gameDuplicateCount,gameReviewVideoIds,
       playlists: playlistSummaries,
       failedPlaylists,
@@ -229,8 +231,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         typeof store.requeueSeoPlaylistResults === 'function') {
       requeuedCount = await store.requeueSeoPlaylistResults(reviewIds.slice(0,5000),report.channelId);
     }
-    if(report.complete&&report.catalogScanComplete&&report.gamePolicyVersion===2&&reviewIds.length&&typeof store.requeueRecognizedGamePlaylistResults==='function'){
-      requeuedCount+=await store.requeueRecognizedGamePlaylistResults(reviewIds.slice(0,5000),report.channelId,2);
+    if(report.complete&&report.catalogScanComplete&&report.gamePolicyVersion===3&&reviewIds.length&&typeof store.requeueRecognizedGamePlaylistResults==='function'){
+      requeuedCount+=await store.requeueRecognizedGamePlaylistResults(reviewIds.slice(0,5000),report.channelId,3);
     }
     return { ...report, requeuedCount };
   }
@@ -295,7 +297,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
       if (result.state === 'daily_limit') continue;
       attempted += 1;
       if (['added', 'already_added'].includes(result.state)) assigned += 1;
-      await store.markSeoPlaylistResult(candidate.videoId,singleGameMode?{...result,gamePolicyVersion:2}:result);
+      await store.markSeoPlaylistResult(candidate.videoId,singleGameMode?{...result,gamePolicyVersion:3}:result);
       if (result.state === 'authorization_required' || result.quotaBlockedUntil) break;
     }
     if(singleGameMode)logger.info?.(JSON.stringify({event:'amaana_grove_assignment_outcomes',attempted,assigned,selected:candidates.length,outcomes}));

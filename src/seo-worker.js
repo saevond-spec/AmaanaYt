@@ -295,11 +295,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     if (!playlistAuto?.enabled || !state.completed ||
         typeof playlistAuto.reconcilePlaylistCoverage !== 'function') return null;
     const previous = state.playlistCoverageAudit || null;
-    if (previous?.complete && previous.catalogScanComplete && previous.missingCount === 0 && (!playlistAuto.singleGameMode || (previous.gamePolicyVersion===2 && previous.gameDuplicateCount===0 && previous.gameReviewCount===0 && Date.now()-Date.parse(previous.checkedAt)<24*60*60*1000))) return null;
+    if (previous?.complete && previous.catalogScanComplete && previous.missingCount === 0 && (!playlistAuto.singleGameMode || (previous.gamePolicyVersion===3 && previous.gameDuplicateCount===0 && previous.gameReviewCount===0 && Date.now()-Date.parse(previous.checkedAt)<24*60*60*1000))) return null;
     const checkedAt = Date.parse(previous?.checkedAt || '');
     const intervalMs = previous?.complete && previous.catalogScanComplete
       ? 24 * 60 * 60 * 1000 : 15 * 60 * 1000;
-    if ((!playlistAuto.singleGameMode || previous?.gamePolicyVersion===2) && Number.isFinite(checkedAt) && Date.now() - checkedAt < intervalMs) return null;
+    if ((!playlistAuto.singleGameMode || previous?.gamePolicyVersion===3) && Number.isFinite(checkedAt) && Date.now() - checkedAt < intervalMs) return null;
     try {
       const report = await playlistAuto.reconcilePlaylistCoverage();
       const audit = {
