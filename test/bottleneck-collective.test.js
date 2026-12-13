@@ -131,3 +131,30 @@ test('four new execution delegates preserve original action results and reject f
  assert.equal(report.tasks.find(r=>r.id===1).result,'external_action_required');
  assert.ok(report.tasks.every(r=>r.repairVerified===false));
 });
+
+test('each role has a distinct cheerful work persona and honest status language',()=>{
+ const {profiles,personalityForRole}=require('../src/bottleneck-personalities');
+ const {definitions}=require('../src/bottleneck-collective');
+ assert.equal(profiles.length,42);
+ assert.equal(new Set(profiles.map(p=>p.nickname)).size,42);
+ for(const [id] of definitions){
+  const p=personalityForRole({id,state:'unverified'});
+  for(const trait of ['cheerful','productive','hardworking','cooperative'])assert.ok(p.traits.includes(trait));
+  assert.match(p.update,/not have enough evidence/);
+  assert.ok(p.workStyle);
+  assert.notEqual(personalityForRole({id,state:'blocked'}).update,p.update);
+ }
+});
+test('collective reports personalities without granting authority or changing task outcomes',async()=>{
+ const collective=createBottleneckCollective({
+  japanese:{schedule(){},getState:async()=>({status:'error'})},
+  monetization:{schedule(){},inventoryStatus:async()=>({regularVideoAction:'studio_required'})},
+  offline:{status:()=>({})},native:{status:()=>({publishing:false})}
+ });
+ const s=await collective.status();
+ assert.equal(s.roles.length,42);
+ assert.ok(s.roles.every(r=>r.personality.id===r.id));
+ assert.equal(s.roles.find(r=>r.id===2).state,'blocked');
+ assert.equal(s.tasks.find(t=>t.id===1).result,'external_action_required');
+ assert.ok(s.tasks.every(t=>t.repairVerified===false));
+});
