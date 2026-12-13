@@ -264,6 +264,29 @@ function createYouTubePlaylistClient(getService) {
     return { alreadyAdded: false, itemId: inserted.data?.id || null };
   }
 
+  async function updateBilingualGamePlaylistLocalization(expected) {
+    const target='UC8C-RJ78JgAYHcNzptz2r7w';
+    if(!expected?.id||typeof expected.id!=='string'||expected.id.length>255||!expected.etag)throw inputError('Playlist identity and ETag required');
+    const youtube=await getService();
+    const {planBilingualGamePlaylist}=require('./bilingual-game-playlists');
+    const [owned,response]=await Promise.all([
+      youtube.channels.list({part:['id'],mine:true,fields:'items(id)'}),
+      youtube.playlists.list({part:['snippet','status','localizations'],id:[expected.id],
+        fields:'items(id,etag,snippet(title,description,channelId,defaultLanguage),status(privacyStatus),localizations)'})
+    ]);
+    const current=response.data?.items?.[0];
+    if(owned.data?.items?.length!==1||owned.data.items[0].id!==target||response.data?.items?.length!==1||current?.id!==expected.id||current.snippet?.channelId!==target)throw Object.assign(Error('Bilingual playlist ownership mismatch'),{status:403});
+    if(current.etag!==expected.etag)throw Object.assign(Error('Playlist changed before bilingual localization'),{status:409});
+    const source={id:current.id,channelId:target,title:current.snippet.title,description:current.snippet.description||'',
+      defaultLanguage:current.snippet.defaultLanguage,privacyStatus:current.status?.privacyStatus,localizations:current.localizations||{}};
+    const plan=planBilingualGamePlaylist(source);
+    if(!plan)return {changed:false};
+    await youtube.playlists.update({part:['snippet','localizations'],requestBody:{id:source.id,
+      snippet:{title:source.title,description:source.description,defaultLanguage:source.defaultLanguage||plan.sourceLanguage},
+      localizations:{...source.localizations,...plan.patch}}},{headers:{'If-Match':current.etag}});
+    return {changed:true,plan};
+  }
+
   async function listPlaylistItemsForVideo(playlistId, videoId) {
     if (typeof playlistId!=='string'||!playlistId||playlistId.length>255||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')) throw inputError('Invalid playlist membership scope');
     const youtube=await getService();
@@ -301,7 +324,7 @@ function createYouTubePlaylistClient(getService) {
     return {removed:true};
   }
 
-  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, addVideoToPlaylist, listPlaylistItemsForVideo, removeVerifiedPlaylistItem };
+  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, updateBilingualGamePlaylistLocalization, addVideoToPlaylist, listPlaylistItemsForVideo, removeVerifiedPlaylistItem };
 }
 
 module.exports = { normalizePlaylistInput, canAddVideoToPlaylist, chooseAutoPlaylist, createYouTubePlaylistClient };

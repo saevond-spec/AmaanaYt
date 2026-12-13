@@ -317,3 +317,26 @@ test('partial valid video batch saves valid items and retains page cursor and re
  await worker.run();
  assert.equal(calls,1);
 });
+
+test('bilingual playlist lifecycle works during 503 provider hold and preserves retry deadline',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w';
+ const retryAfter=new Date(FIXED_NOW+86400000).toISOString();
+ const store=memoryStore({enabled:true,status:'error',retryAfter,lastError:'Japanese translation provider returned HTTP 503'});
+ let item={id:'PL1',etag:'p1',channelId:target,title:'GTA 6',description:'',defaultLanguage:'en',privacyStatus:'public',localizations:{}};
+ let calls=0;
+ const {planBilingualGamePlaylist}=require('../src/bilingual-game-playlists');
+ const youtube={async channelSeo(){return {id:target};},async listOwnedPlaylists(){return [structuredClone(item)];},
+  async updateBilingualGamePlaylistLocalization(expected){
+   calls++;assert.equal(expected.etag,item.etag);
+   const plan=planBilingualGamePlaylist(item);
+   item={...item,localizations:{...item.localizations,...plan.patch}};
+   return {changed:true,plan};
+  }};
+ const worker=createJapaneseLocalizationWorker({store,youtube,targetChannelId:target,now:()=>FIXED_NOW,logger:{},
+  translate:async()=>{throw Error('provider must not be called');}});
+ const result=await worker.run();
+ assert.equal(result.retryAfter,retryAfter);assert.equal(result.verifiedTotal,1);assert.equal(result.totalUpdated,1);
+ assert.equal(result.bilingualLastRun.verified,1);assert.equal(calls,1);assert.equal(item.localizations.ja.title,'グランド・セフト・オートVI');
+ assert.equal(item.localizations.en.title,'GTA 6');
+ await worker.run();assert.equal(calls,1);
+});
