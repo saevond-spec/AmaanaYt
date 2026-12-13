@@ -94,7 +94,7 @@ function normalizeBatchEntries(entries) {
 
 async function translateJapaneseVideoLocalizations(entries, {
   apiKey, model, baseUrl = 'https://api.openai.com/v1', timeoutMs,
-  fetchImpl = fetch
+  fetchImpl = fetch, allowPartialValidation = false
 } = {}) {
   if (!apiKey || !model) {
     const error = new Error('Configure SEO_AI_API_KEY and SEO_AI_MODEL to translate Japanese metadata');
@@ -154,17 +154,39 @@ async function translateJapaneseVideoLocalizations(entries, {
     throw new Error('Japanese translation provider returned an incomplete batch');
   }
   const sourceById = new Map(sources.map((source) => [source.id, source]));
-  const translated = new Map();
+  // Validate the entire identity set before allowing any partial result.
+  const seen = new Set();
   for (const item of parsed.items) {
-    if (!sourceById.has(item?.id) || translated.has(item.id)) {
+    if (!sourceById.has(item?.id) || seen.has(item.id)) {
       throw new Error('Japanese translation provider returned unexpected video IDs');
     }
-    const source = sourceById.get(item.id);
-    translated.set(item.id, normalizeJapaneseVideoLocalization(item, source, {
-      titleLimit: source.titleLimit, descriptionLimit: source.descriptionLimit
-    }));
+    seen.add(item.id);
   }
-  return sources.map(({ id }) => ({ id, ...translated.get(id) }));
+  const translated = new Map();
+  let invalid = 0;
+  for (const item of parsed.items) {
+    const source = sourceById.get(item.id);
+    try {
+      if (typeof item.title !== 'string' || typeof item.description !== 'string' ||
+          (source.description.trim() && !item.description.trim())) {
+        throw inputError('Japanese translation must include complete title and description fields');
+      }
+      translated.set(item.id, normalizeJapaneseVideoLocalization(item, source, {
+        titleLimit: source.titleLimit, descriptionLimit: source.descriptionLimit
+      }));
+    } catch (error) {
+      if (!allowPartialValidation || error.status !== 400) throw error;
+      invalid++;
+    }
+  }
+  const valid = sources.filter(({id})=>translated.has(id)).map(({id})=>({id,...translated.get(id)}));
+  if (invalid) {
+    const error = new Error('Japanese translation batch contains invalid items; retry pending items later');
+    error.status = 422;
+    error.partialTranslations = valid;
+    throw error;
+  }
+  return valid;
 }
 
 module.exports = {
