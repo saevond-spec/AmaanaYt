@@ -267,11 +267,12 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     const boundedBatch=singleGameMode?Math.min(batchSize,4):batchSize;
     const publicLimit = Math.ceil(boundedBatch / 2);
     const nonPublicLimit = boundedBatch - publicLimit;
+    const selectCandidates=(limit,group)=>singleGameMode&&typeof store.listRecognizedGamePlaylistCandidates==='function'
+      ?store.listRecognizedGamePlaylistCandidates(limit,group,GAME_POLICY_CHANNEL)
+      :store.listSeoNeedsPlaylist(limit,group);
     const [publicCandidates, nonPublicCandidates] = await Promise.all([
-      store.listSeoNeedsPlaylist(publicLimit, 'public'),
-      nonPublicLimit
-        ? store.listSeoNeedsPlaylist(nonPublicLimit, 'nonpublic')
-        : Promise.resolve([])
+      selectCandidates(publicLimit,'public'),
+      nonPublicLimit?selectCandidates(nonPublicLimit,'nonpublic'):Promise.resolve([])
     ]);
     const candidates = [];
     const pairCount = Math.max(publicCandidates?.length || 0, nonPublicCandidates?.length || 0);
@@ -282,6 +283,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
     let attempted = 0;
     let assigned = 0;
+    const outcomes={};
     for (const candidate of candidates) {
       const result = await assign({
         ...(candidate.source || {}),
@@ -289,12 +291,14 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         context: candidate.context || {},
         package: candidate.package || null
       });
+      if(singleGameMode){const key=['added','already_added','daily_limit','no_match','manual_review','retry','authorization_required','ineligible','disabled'].includes(result.state)?result.state:'other';outcomes[key]=(outcomes[key]||0)+1;}
       if (result.state === 'daily_limit') continue;
       attempted += 1;
       if (['added', 'already_added'].includes(result.state)) assigned += 1;
       await store.markSeoPlaylistResult(candidate.videoId,singleGameMode?{...result,gamePolicyVersion:2}:result);
       if (result.state === 'authorization_required' || result.quotaBlockedUntil) break;
     }
+    if(singleGameMode)logger.info?.(JSON.stringify({event:'amaana_grove_assignment_outcomes',attempted,assigned,selected:candidates.length,outcomes}));
     return { attempted, assigned };
   }
 

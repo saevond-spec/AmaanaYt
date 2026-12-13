@@ -280,3 +280,18 @@ test('Grove migration recovers previously unmatched known-game candidates on com
  assert.equal(report.requeuedCount,1);
  assert.deepEqual(calls,[{ids:[b,a],channel:channelId,version:2}]);
 });
+
+test('known-game queue bypasses generic unmatched jobs and records quota holds without marking them completed',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',id='aaaaaaaaaaa';
+ const selected=[],logs=[],marks=[];
+ const store={listSeoNeedsPlaylist:async()=>{throw Error('legacy queue should not be used');},
+  listRecognizedGamePlaylistCandidates:async(limit,group,channel)=>{selected.push({limit,group,channel});return group==='public'?[{videoId:id,source:{title:'GTA 6',privacyStatus:'public',channelId}}]:[];},
+  markSeoPlaylistResult:async(...args)=>marks.push(args),playlistAutoBudget:async()=>({used:30})};
+ const youtube={ownedChannel:async()=>{throw Error('held budget must prevent provider calls');},assertTargetChannel:async()=>{},videoMetadata:async()=>[],listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{}};
+ const worker=createPlaylistAutoAssigner({store,youtube,logger:{info:x=>logs.push(JSON.parse(x)),warn(){}}});
+ const r=await worker.assignCatalogBacklog();
+ assert.deepEqual(r,{attempted:0,assigned:0});
+ assert.deepEqual(selected,[{limit:2,group:'public',channel:channelId},{limit:2,group:'nonpublic',channel:channelId}]);
+ assert.equal(marks.length,0);
+ assert.deepEqual(logs[0].outcomes,{daily_limit:1});
+});
