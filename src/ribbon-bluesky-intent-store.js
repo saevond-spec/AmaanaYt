@@ -16,11 +16,12 @@ const SCHEMA=`
  channel_id TEXT NOT NULL CHECK(channel_id='UC8C-RJ78JgAYHcNzptz2r7w'),
  account_did TEXT NOT NULL, video_id TEXT NOT NULL, rkey TEXT NOT NULL,
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- verified_cid TEXT, verified_at TIMESTAMPTZ,
+ verified_cid TEXT, verified_at TIMESTAMPTZ, write_attempted_at TIMESTAMPTZ,
  PRIMARY KEY(channel_id,account_did,video_id), UNIQUE(account_did,rkey)
  );
  ALTER TABLE amaana_ribbon_bluesky_intents ADD COLUMN IF NOT EXISTS verified_cid TEXT;
  ALTER TABLE amaana_ribbon_bluesky_intents ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ ALTER TABLE amaana_ribbon_bluesky_intents ADD COLUMN IF NOT EXISTS write_attempted_at TIMESTAMPTZ;
 `;
 async function reserveIntent({pool,accountDid,videoId,enabled=false,ownerApproved=false}={}){
  if(enabled!==true||ownerApproved!==true||!validDid(accountDid)||!validVideo(videoId))return {state:'not_authorized'};
@@ -62,4 +63,23 @@ async function saveVerifiedReceipt({pool,intent,receipt,enabled=false,ownerAppro
     [CHANNEL,intent.accountDid,intent.videoId,intent.rkey,receipt.cid]);
  return r.rowCount===1;
 }
-module.exports={SCHEMA,tid,reserveIntent,saveVerifiedReceipt};
+// One write grant per intent, with a rolling per-account cap on actual write grants.
+// A lost response consumes the grant; later attempts must reconcile read-only.
+async function claimWrite({pool,intent,enabled=false,ownerApproved=false}={}){
+ if(enabled!==true||ownerApproved!==true||!validDid(intent?.accountDid)||!validVideo(intent?.videoId)||
+    !/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(intent?.rkey||''))return false;
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  await c.query("SET LOCAL lock_timeout = '5s'");
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['amaana-ribbon-bluesky:'+intent.accountDid]);
+  const r=await c.query(`UPDATE amaana_ribbon_bluesky_intents i SET write_attempted_at=NOW()
+   WHERE i.channel_id=$1 AND i.account_did=$2 AND i.video_id=$3 AND i.rkey=$4
+   AND i.write_attempted_at IS NULL AND i.verified_at IS NULL
+   AND NOT EXISTS(SELECT 1 FROM amaana_ribbon_bluesky_intents a
+    WHERE a.channel_id=$1 AND a.account_did=$2 AND a.write_attempted_at>NOW()-INTERVAL '24 hours')`,
+   [CHANNEL,intent.accountDid,intent.videoId,intent.rkey]);
+  await c.query('COMMIT');return r.rowCount===1;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+module.exports={SCHEMA,tid,reserveIntent,saveVerifiedReceipt,claimWrite};
