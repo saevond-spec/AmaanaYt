@@ -364,7 +364,7 @@ function thumbnailOverlay(headline, width = 1280, height = 720) {
     throw new Error('Thumbnail overlay dimensions must be positive integers');
   }
   const pixels = Buffer.alloc(width * height * 4);
-  const bandHeight = Math.round(height * 220 / 720);
+  const bandHeight = Math.round(height * 170 / 720);
   const bandY = height - bandHeight;
   const accentWidth = Math.max(1, Math.round(width * 18 / 1280));
   fillRect(pixels, width, height, 0, bandY, width, bandHeight, [0, 0, 0, 210]);
