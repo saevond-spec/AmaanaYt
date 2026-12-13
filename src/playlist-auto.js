@@ -296,7 +296,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   }
 
   return {
-    enabled, dailyLimit, assign, assignCatalogBacklog, auditCatalogCoverage, reconcilePlaylistCoverage,
+    enabled, dailyLimit, singleGameMode, assign, assignCatalogBacklog, auditCatalogCoverage, reconcilePlaylistCoverage,
     assignPublicBacklog: assignCatalogBacklog,
     invalidatePlaylists: () => { playlistsCache = null; playlistsCacheAt = 0; },
     resumeAfterYouTubeReconnect: () => {
