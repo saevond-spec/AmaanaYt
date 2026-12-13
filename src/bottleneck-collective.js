@@ -1,0 +1,102 @@
+'use strict';
+// Each role owns exactly one audit finding. No role receives secrets, creates
+// provider clients, or grants itself new write permissions. Existing workers
+// remain the only executors and retain their quota/consent safeguards.
+const definitions = [
+[1,'monetization-permission','monetization','regularVideoAction','studio_required','blocked'],
+[2,'japanese-provider','localization','status','error','blocked'],
+[3,'shorts-publication','native','publishing',false,'blocked'],
+[4,'native-clips-activation','native','active',false,'blocked'],
+[5,'youtube-source-media','external',null,null,'unverified'],
+[6,'legacy-upload-reconciliation','uploads','missingTimestampNoMatch',0,'remaining'],
+[7,'historical-short-receipt','external',null,null,'unverified'],
+[8,'video-analysis-permission','external',null,null,'unverified'],
+[9,'campaign-growth','campaign','currentLifetimeViews',null,'missing'],
+[10,'twitch-vod-write','external',null,null,'unsupported'],
+[11,'monetization-inventory','monetization','unverified',0,'remaining'],
+[12,'seo-publication-backlog','queue','seoRunnable',0,'remaining'],
+[13,'seo-substantive-quality','copy','narrowDrafts',0,'remaining'],
+[14,'footage-analysis-coverage','coverage','cachedAnalysis',null,'observed'],
+[15,'gta-playlist-cap','external',null,null,'unverified'],
+[16,'archive-throttling','external',null,null,'unverified'],
+[17,'stale-seo-receipts','coverage','staleReceipts',0,'remaining'],
+[18,'translation-backoff','localization','retryAfter',null,'retry'],
+[19,'shared-quota','offline','quotaBlockedUntil',null,'retry'],
+[20,'hosting-continuity','external',null,null,'risk'],
+[21,'shorts-1080p-quality','external',null,null,'unverified'],
+[22,'seo-title-mismatch','external',null,null,'unverified'],
+[23,'seo-readback-completeness','external',null,null,'unverified'],
+[24,'safe-incremental-change','held','no_safe_incremental_change',0,'remaining'],
+[25,'topic-evidence','held','insufficient_topic_evidence',0,'remaining'],
+[26,'source-constraints','held','source_constraints',0,'remaining'],
+[27,'tag-budget','held','tag_budget',0,'remaining'],
+[28,'work-coordination','external',null,null,'risk'],
+[29,'japanese-subtitles-dubbing','external',null,null,'unverified'],
+[30,'future-monetization-defaults','external',null,null,'unverified'],
+[31,'repository-exposure','external',null,null,'risk'],
+[32,'single-instance-hosting','external',null,null,'risk'],
+[33,'memory-pressure','process','rssBytes',null,'observed'],
+[34,'cpu-allocation','external',null,null,'risk'],
+[35,'database-identity','external',null,null,'unverified'],
+[36,'database-pool','external',null,null,'risk'],
+[37,'deployment-continuity','process','uptimeSeconds',null,'observed'],
+[38,'http-metrics','external',null,null,'unverified'],
+[39,'tiktok-delivery','external',null,null,'unverified'],
+[40,'owner-session-lifetime','external',null,null,'risk'],
+[41,'source-security-audit','external',null,null,'unverified'],
+[42,'studio-action-queue','monetization','regularVideoAction','studio_required','blocked']
+];
+const scheduledIds = new Set([2,11]);
+const safeScalar = v => typeof v==='number'&&Number.isFinite(v) || typeof v==='boolean' ||
+  typeof v==='string'&&(/^[a-z_]{1,40}$/.test(v)||/^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(v));
+function evaluateRole(def,snap){
+ const [id,name,group,key,expected,mode]=def;
+ const source=snap[group];
+ let value=key&&source?source[key]:undefined;
+ let state='unverified';
+ if(group==='external') state=mode;
+ else if(value===undefined) state='unverified';
+ else if(mode==='missing') state=value===null?'blocked':safeScalar(value)?'observed':'unverified';
+ else if(mode==='retry') state=value===null?'no_current_hold':safeScalar(value)?'hold_recorded':'unverified';
+ else if(mode==='remaining') state=typeof value==='number'&&value>=0?(value>0?'remaining':'none_reported'):'unverified';
+ else if(mode==='observed') state=safeScalar(value)?'observed':'unverified';
+ else if(mode==='blocked') state=value===expected?'blocked':safeScalar(value)?'observed':'unverified';
+ return {id,name,mode:scheduledIds.has(id)?'existing_worker_dispatch':'diagnostic',state,
+   ...(safeScalar(value)||value===null?{value}:{}),
+   ...(group==='offline'||['uploads','campaign','queue','copy','coverage','held'].includes(group)?{observedAt:snap.offline?.checkedAt||null}:{})};
+}
+function createBottleneckCollective({japanese,monetization,offline,native,clock=Date.now,
+ setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
+ if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
+ let timers=[],lastDispatch={};
+ function dispatch(id,worker){
+  try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
+  catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
+ }
+ function start(){
+  if(timers.length)return;
+  // Replace the two existing periodic timers, preserving their original
+  // cadence. Never force a worker, never retry a publication.
+  for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
+   const timer=setTimer(()=>dispatch(id,worker),ms);timer?.unref?.();timers.push(timer);
+  }
+ }
+ function stop(){for(const t of timers)clearTimer(t);timers=[];}
+ async function status(){
+  const get=async f=>{try{return await f()||{};}catch{return {};}};
+  const off=await get(()=>offline.status());
+  const ja=await get(()=>japanese.getState());
+  const mon=await get(()=>monetization.inventoryStatus());
+  const nat=await get(()=>native.status());
+  const held=Object.fromEntries((Array.isArray(off.heldReasons)?off.heldReasons:[])
+    .filter(r=>typeof r.reason==='string'&&Number.isFinite(r.count)).map(r=>[r.reason,r.count]));
+  const snap={offline:off,localization:ja,monetization:mon,native:nat,uploads:off.uploadReconciliation,
+   campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
+   held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
+  const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
+  return {version:1,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,diagnosticRoleCount:roles.length-scheduledIds.size,
+   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles};
+ }
+ return {start,stop,status};
+}
+module.exports={createBottleneckCollective,evaluateRole,definitions};
