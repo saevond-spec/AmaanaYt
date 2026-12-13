@@ -4,6 +4,7 @@ const { Pool } = require('pg');
 const { prioritizeSeoAutoCandidates } = require('./seo-priority');
 const { trendPrioritySql,activeRows,snapshot }=require('./vidiq-trend-priority');
 const SEO_AUTOPILOT_VERSION = require('./seo-autopilot-version');
+const ribbonBluesky = require('./ribbon-bluesky-intent-store');
 
 function databaseConnectionString(value, production = false) {
   if (!production || !value) return value;
@@ -172,6 +173,7 @@ async function initializeSchema() {
       CREATE INDEX IF NOT EXISTS amaana_youtube_search_snapshots_recent_idx
         ON amaana_youtube_search_snapshots (video_id, period_end DESC);
     `);
+      await client.query(ribbonBluesky.SCHEMA);
       await client.query('COMMIT');
       return;
     }catch(error){
@@ -2316,6 +2318,21 @@ async function nextSeoNeedsAnalysis() {
   return candidates[0] || null;
 }
 
+// Explicit owner approval is required; no scheduler or social credential access here.
+async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,ownerApproved=false}={}) {
+  if(enabled!==true || ownerApproved!==true || process.env.AMAANA_RIBBON_BLUESKY_ENABLED!=='true' ||
+     process.env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID!==accountDid ||
+     !/^did:plc:[a-z2-7]{24}$/.test(accountDid||'') || !/^[A-Za-z0-9_-]{11}$/.test(videoId||'')) {
+    return {state:'not_authorized'};
+  }
+  await init();
+  const candidate=await pool.query(`SELECT 1 FROM amaana_seo_packages
+    WHERE video_id=$1 AND source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w'
+    AND source->>'privacyStatus'='public' LIMIT 1`,[videoId]);
+  if(candidate.rowCount!==1)return {state:'ineligible'};
+  return ribbonBluesky.reserveIntent({pool,accountDid,videoId,enabled:true,ownerApproved:true});
+}
+
 module.exports = {
   pool,
   databaseConnectionString,
@@ -2371,6 +2388,7 @@ module.exports = {
   listSeoVideos,
   countPublicSeoVideos,
   communityOutreachCandidates,
+  reserveRibbonBlueskyIntent,
   listPublicSeoMetadata,
   listYoutubeSearchCandidates,
   saveYoutubeSearchSnapshots,
