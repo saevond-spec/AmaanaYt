@@ -276,3 +276,20 @@ test('model selection does not bypass quota, cross endpoints or accept stale arb
  }
  assert.equal(selectTranslationModel({...env,SEO_AI_FALLBACK_MODEL:'primary'},{lastError:failure}),'primary');
 });
+
+test('public-first localization prioritizes viewer-facing videos within the existing run cap', async () => {
+ const store=memoryStore({enabled:true});
+ const make=(id,privacyStatus,localizations={})=>({id,etag:'etag-'+id,status:{privacyStatus},snippet:{channelId:CHANNEL_ID,title:'Gameplay',description:'Original'},localizations});
+ const videos=[make('aaaaaaaaaaa','private'),make('bbbbbbbbbbb','unlisted'),make('ccccccccccc','public'),make('ddddddddddd','public',{ja:{title:'既存',description:'保存'}}),make('eeeeeeeeeee','public')];
+ const {youtube,updates}=connectedYouTube({channel:{id:CHANNEL_ID,etag:'channel-etag',title:'Saevond',description:'Profile',localizations:{ja:{title:'既存',description:'保存'}}},videos});
+ const worker=createJapaneseLocalizationWorker({store,youtube,env:{SEO_AI_API_KEY:'configured',SEO_AI_MODEL:'test-model'},translate,runUpdateLimit:2,now:()=>FIXED_NOW,logger:{error(){}}});
+ const result=await worker.run();
+ assert.equal(result.updatesToday,2);
+ assert.deepEqual(updates.map(u=>u.expected.id),['ccccccccccc','eeeeeeeeeee']);
+});
+test('visibility prioritization preserves membership and stable ordering in each tier',()=>{
+ const {prioritizeLocalizationCandidates}=require('../src/japanese-localization-worker');
+ const items=[{id:'p1',status:{privacyStatus:'private'}},{id:'u1',status:{privacyStatus:'unlisted'}},{id:'x1'},{id:'a1',status:{privacyStatus:'public'}},{id:'a2',status:{privacyStatus:'public'}},{id:'p2',status:{privacyStatus:'private'}}];
+ assert.deepEqual(prioritizeLocalizationCandidates(items).map(v=>v.id),['a1','a2','u1','p1','x1','p2']);
+ assert.deepEqual(items.map(v=>v.id),['p1','u1','x1','a1','a2','p2']);
+});
