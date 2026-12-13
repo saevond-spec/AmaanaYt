@@ -55,3 +55,38 @@ test('existing growth, SEO and offline triggers delegate only their own task and
  const s=await collective.status();for(const id of [9,12,24])assert.equal(s.roles.find(r=>r.id===id).dispatch.state,'scheduler_checked');
  assert.equal(s.triggerRoleCount,3);assert.equal(s.diagnosticRoleCount,37);
 });
+
+test('priority planner evaluates all 42 roles without authorizing blocked work',()=>{
+ const {rankRoles,evaluateRole,definitions}=require('../src/bottleneck-collective');
+ let checked=0;
+ for(const value of [undefined,null,0,7,false,true,'error','raw / error']){
+  const roles=definitions.map(d=>evaluateRole(d,d[3]?{[d[2]]:{[d[3]]:value}}:{}));
+  const ranked=rankRoles(roles);
+  assert.equal(ranked.length,42);
+  assert.equal(new Set(ranked.map(r=>r.id)).size,42);
+  for(const p of ranked){
+   const role=roles.find(r=>r.id===p.id);
+   if(['blocked','unsupported','hold_recorded'].includes(role.state))assert.notEqual(p.action,'existing_delegate_only');
+   if(p.action==='existing_delegate_only')assert.equal(role.state,'remaining');
+   checked++;
+  }
+ }
+ assert.equal(checked,336);
+});
+test('collective assessment coalesces concurrent status reads and refreshes on existing five-minute tick',async()=>{
+ let now=Date.parse('2026-12-13T19:00:00Z'),reads=0;const timers=[],logs=[];
+ const collective=createBottleneckCollective({
+  japanese:{schedule(){},async getState(){reads++;return {status:'error'};}},
+  monetization:{schedule(){},async inventoryStatus(){reads++;return {unverified:741};}},
+  offline:{status:()=>({})},native:{status:()=>({})},clock:()=>now,
+  setTimer:(fn,ms)=>{timers.push({fn,ms});return {unref(){}};},clearTimer(){},
+  logger:{info:v=>logs.push(v),warn(){}}
+ });
+ collective.start();assert.equal(timers.length,2);
+ const reports=await Promise.all(Array.from({length:42},()=>collective.status()));
+ assert.equal(reads,2);assert.ok(reports.every(r=>r.priorities.length===42));
+ now+=300000;timers.find(t=>t.ms===300000).fn();
+ await collective.status();await Promise.resolve();
+ assert.equal(reads,4);assert.equal(timers.length,2);
+ assert.ok(logs.some(v=>JSON.parse(v).event==='amaana_collective_assessment'));
+});
