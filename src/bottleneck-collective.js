@@ -47,6 +47,7 @@ const definitions = [
 [42,'studio-action-queue','monetization','regularVideoAction','studio_required','blocked']
 ];
 const scheduledIds = new Set([2,11]);
+const triggerIds = new Set([9,12,24]);
 const safeScalar = v => typeof v==='number'&&Number.isFinite(v) || typeof v==='boolean' ||
   typeof v==='string'&&(/^[a-z_]{1,40}$/.test(v)||/^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(v));
 function evaluateRole(def,snap){
@@ -61,17 +62,23 @@ function evaluateRole(def,snap){
  else if(mode==='remaining') state=typeof value==='number'&&value>=0?(value>0?'remaining':'none_reported'):'unverified';
  else if(mode==='observed') state=safeScalar(value)?'observed':'unverified';
  else if(mode==='blocked') state=value===expected?'blocked':safeScalar(value)?'observed':'unverified';
- return {id,name,mode:scheduledIds.has(id)?'existing_worker_dispatch':'diagnostic',state,
+ return {id,name,mode:scheduledIds.has(id)?'existing_worker_dispatch':triggerIds.has(id)?'existing_trigger_delegate':'diagnostic',state,
    ...(safeScalar(value)||value===null?{value}:{}),
    ...(group==='offline'||['uploads','campaign','queue','copy','coverage','held'].includes(group)?{observedAt:snap.offline?.checkedAt||null}:{})};
 }
-function createBottleneckCollective({japanese,monetization,offline,native,clock=Date.now,
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={};
  function dispatch(id,worker){
   try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
   catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
+ }
+ function delegate(id){
+  const action=id===9?shortViewCheck:id===12?()=>seo.schedule():id===24?()=>offline.start():null;
+  if(!triggerIds.has(id)||typeof action!=='function')throw Error('Unknown collective trigger');
+  try{const result=action();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};return result;}
+  catch(error){lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};throw error;}
  }
  function start(){
   if(timers.length)return;
@@ -94,9 +101,9 @@ function createBottleneckCollective({japanese,monetization,offline,native,clock=
    campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
    held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
   const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
-  return {version:1,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,diagnosticRoleCount:roles.length-scheduledIds.size,
+  return {version:1,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size,
    checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles};
  }
- return {start,stop,status};
+ return {start,stop,status,delegate};
 }
 module.exports={createBottleneckCollective,evaluateRole,definitions};
