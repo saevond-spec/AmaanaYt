@@ -9,7 +9,7 @@ const ID='47053ed9-ec05-4f59-a68e-54c2e947090a';
 const TITLE='Gameplay fight moment | Saevond #Shorts';
 const TAGS=['@saevond','gaming','gameplay','Shorts'];
 const validId=id=>/^[A-Za-z0-9_-]{11}$/.test(id||'');
-const consentActive=now=>now>=Date.parse('2026-12-12T13:43:11Z')&&now<Date.parse('2026-12-13T13:43:11Z');
+const consentActive=now=>now>=Date.parse('2026-12-13T18:02:01Z')&&now<Date.parse('2026-12-14T18:02:01Z');
 function receiptMatches(d){return d?.id===ID&&d.ownerApprovedEvidenceHash===HASH&&d.sourceType==='twitch_vod'&&d.discoverySource==='owner_approved_evidence_short';}
 function sourceBlocked(drafts,e){
  return drafts.some(d=>d.id!==ID&&(
