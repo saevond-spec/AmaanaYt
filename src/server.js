@@ -595,7 +595,11 @@ const twitchHighlightDiscovery = createTwitchHighlightDiscovery({
   visualGameplayVerificationAvailable: () => video.gameplayVisionStatus().enabled
 });
 const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
-const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck });
+const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck,
+  existingTriggers: { 4:()=>nativeClips.probe(), 10:probeTwitchMetadata, 16:()=>twitchHighlightDiscovery.start(), 20:()=>store.ping() },
+  localReadback:()=>store.seoReadbackCoverage('UC8C-RJ78JgAYHcNzptz2r7w'),
+  archiveStatus:()=>twitchHighlightDiscovery.status().lastRunResult
+});
 let highlightRetryScanRunning = false;
 async function scheduleDueHighlightRetries() {
   if (highlightRetryScanRunning) return;
@@ -672,7 +676,7 @@ app.get('/', (_req, res) => {
 
 app.get('/healthz', async (_req, res) => {
   try {
-    await store.ping();
+    await bottleneckCollective.delegate(20);
     channelTagWorker.schedule();
     bottleneckCollective.delegate(9);
     bottleneckCollective.delegate(12);
@@ -1377,7 +1381,7 @@ app.get('/oauth/twitch/callback', async (req, res, next) => {
     if(!grant)return res.status(400).send('Twitch authorization session expired. Reopen the dashboard.');
     await twitch.exchangeCode(req.query.code,grant);
     res.redirect('/?twitch=connected');
-    void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
+    void bottleneckCollective.delegate(10).catch(()=>console.warn('Twitch metadata capability probe unavailable'));
   } catch (error) {
     next(error);
   }
@@ -1767,7 +1771,7 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
-      void nativeClips.probe().then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, store, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
+      void bottleneckCollective.delegate(4).then(state => { if (state.ready && process.env.AMAANA_NATIVE_BENCHMARK_RUN) return require('./native-owned-benchmark').benchmark({ root: uploadDir, twitch, store, video, binary: require('ffmpeg-static') }); }).catch(() => console.warn('Native Clips readiness or benchmark unavailable'));
       bottleneckCollective.delegate(9);
       bottleneckCollective.delegate(12);
       channelTagWorker.schedule();
@@ -1787,13 +1791,13 @@ store.init()
         liveScanIntervalMs: DEFAULT_LIVE_SCAN_INTERVAL_MS,
         liveCaptureIntervalMs: DEFAULT_LIVE_CAPTURE_INTERVAL_MS
       }));
-      twitchHighlightDiscovery.start();
+      bottleneckCollective.delegate(16);
       bottleneckCollective.delegate(24);
       bottleneckCollective.start();
-      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,triggered:3,diagnostic:37}));
+      console.info(JSON.stringify({event:'amaana_bottleneck_collective_started',roles:42,scheduled:2,triggered:7,diagnostic:33}));
       void scanTwitchVods();
       void optimizeTwitchStream();
-      void probeTwitchMetadata().catch(()=>console.warn('Twitch metadata capability probe unavailable'));
+      void bottleneckCollective.delegate(10).catch(()=>console.warn('Twitch metadata capability probe unavailable'));
       try {
         const drafts = await store.listDrafts();
         resumableTwitchClipDrafts(drafts)

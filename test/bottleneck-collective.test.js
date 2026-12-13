@@ -21,7 +21,7 @@ test('collective owns 42 unique findings and does not duplicate original worker 
  assert.equal(timers.length,2);assert.deepEqual(timers.map(t=>t.ms),[900000,300000]);
  const first=await collective.status();
  assert.equal(first.roleCount,42);assert.equal(new Set(first.roles.map(r=>r.name)).size,42);
- assert.equal(first.scheduledRoleCount,2);assert.equal(first.triggerRoleCount,3);assert.equal(first.diagnosticRoleCount,37);
+ assert.equal(first.scheduledRoleCount,2);assert.equal(first.triggerRoleCount,7);assert.equal(first.diagnosticRoleCount,33);
  assert.equal(first.additionalExternalApiCalls,0);
  assert.deepEqual(calls,{ja:0,mon:0});
  timers[0].fn();timers[1].fn();assert.deepEqual(calls,{ja:1,mon:1});
@@ -53,7 +53,7 @@ test('existing growth, SEO and offline triggers delegate only their own task and
  collective.delegate(9);collective.delegate(12);collective.delegate(24);
  assert.deepEqual(calls,['growth','seo','offline']);
  const s=await collective.status();for(const id of [9,12,24])assert.equal(s.roles.find(r=>r.id===id).dispatch.state,'scheduler_checked');
- assert.equal(s.triggerRoleCount,3);assert.equal(s.diagnosticRoleCount,37);
+ assert.equal(s.triggerRoleCount,7);assert.equal(s.diagnosticRoleCount,33);
 });
 
 test('priority planner evaluates all 42 roles without authorizing blocked work',()=>{
@@ -89,4 +89,45 @@ test('collective assessment coalesces concurrent status reads and refreshes on e
  await collective.status();await Promise.resolve();
  assert.equal(reads,4);assert.equal(timers.length,2);
  assert.ok(logs.some(v=>JSON.parse(v).event==='amaana_collective_assessment'));
+});
+
+test('all role tasks have a unique authority boundary and never claim a completed repair from diagnostic evidence',()=>{
+ const {taskForRole,actions}=require('../src/bottleneck-role-tasks');
+ const {definitions,evaluateRole}=require('../src/bottleneck-collective');
+ assert.equal(Object.keys(actions).length,42);
+ let n=0;
+ for(const d of definitions)for(const value of [undefined,null,0,7,false,true,'error','raw / error']){
+  const role=evaluateRole(d,d[3]?{[d[2]]:{[d[3]]:value}}:{});
+  const task=taskForRole(role);
+  assert.equal(task.id,role.id);
+  assert.ok(task.task&&task.authority&&task.dependency);
+  assert.equal(task.repairVerified,false);
+  if(['owner','studio_owner','provider'].includes(task.authority))assert.equal(task.phase,'external_dependency');
+  if(task.phase==='existing_worker_only')assert.ok(['existing_worker_dispatch','existing_trigger_delegate'].includes(role.mode));
+  n++;
+ }
+ assert.equal(n,336);
+});
+test('four new execution delegates preserve original action results and reject failed asynchronous checks',async()=>{
+ const calls=[];
+ const collective=createBottleneckCollective({
+  japanese:{schedule(){},getState:async()=>({})},monetization:{schedule(){},inventoryStatus:async()=>({})},
+  offline:{status:()=>({})},native:{status:()=>({})},
+  existingTriggers:{4:async()=>{calls.push(4);return {ready:true};},10:async()=>{calls.push(10);throw Error('test rejection');},16:()=>calls.push(16),20:async()=>{calls.push(20);return true;}},
+  localReadback:async()=>({titleMismatches:1,unchecked:1,other:1}),archiveStatus:()=>({throttled:25}),
+  setTimer:()=>{throw Error('no new timers');}
+ });
+ assert.deepEqual(await collective.delegate(4),{ready:true});
+ await assert.rejects(collective.delegate(10),/test rejection/);
+ collective.delegate(16);assert.equal(await collective.delegate(20),true);
+ assert.deepEqual(calls,[4,10,16,20]);
+ const report=await collective.status();
+ assert.equal(report.tasks.length,42);assert.equal(report.triggerRoleCount,7);
+ assert.equal(report.roles.find(r=>r.id===16).value,25);
+ assert.equal(report.roles.find(r=>r.id===22).value,1);
+ assert.equal(report.roles.find(r=>r.id===23).value,2);
+ assert.equal(report.tasks.find(r=>r.id===10).result,'dispatch_failed');
+ assert.equal(report.tasks.find(r=>r.id===4).result,'dispatch_recorded');
+ assert.equal(report.tasks.find(r=>r.id===1).result,'external_action_required');
+ assert.ok(report.tasks.every(r=>r.repairVerified===false));
 });
