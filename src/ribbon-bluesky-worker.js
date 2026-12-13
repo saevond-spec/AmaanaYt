@@ -4,6 +4,7 @@ const {publishOne}=require('./ribbon-bluesky-publisher');
 const {claimWrite,saveVerifiedReceipt}=require('./ribbon-bluesky-intent-store');
 const {outreachCandidates,outreachDraft}=require('./community-outreach');
 const {lookupPublicRibbonVideo}=require('./ribbon-public-feed');
+const {lookupPublicWatchVideo}=require('./ribbon-public-watch');
 // Reuse the existing read-only YouTube metadata API; exactly one video lookup.
 // No extra OAuth scopes, search queries, video downloads or YouTube writes.
 async function lookupRibbonVideo(youtube,videoId){
@@ -23,7 +24,8 @@ async function runRibbonBlueskyOnce({store,youtube,liveVideoLookup,videoId,desti
     session?.did!==destination?.accountDid)return held('not_authorized');
  // Public mode does not call the YouTube Data API even if its client is supplied.
  const publicMode=process.env.AMAANA_RIBBON_PUBLIC_FEED_ONLY==='true';
- const lookup=publicMode? id=>lookupPublicRibbonVideo(id,{fetchImpl}):typeof liveVideoLookup==='function'?liveVideoLookup:youtube? id=>lookupRibbonVideo(youtube,id):null;
+ const independent=publicMode&&process.env.AMAANA_RIBBON_INDEPENDENT_PUBLISH==='true';
+ const lookup=independent? id=>lookupPublicWatchVideo(id,{fetchImpl}):publicMode? id=>lookupPublicRibbonVideo(id,{fetchImpl}):typeof liveVideoLookup==='function'?liveVideoLookup:youtube? id=>lookupRibbonVideo(youtube,id):null;
  if(!store||!lookup||!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))return held('connection_required');
  // Live owner-channel and privacy lookup is required rather than relying on a stale catalog.
  try{
@@ -31,13 +33,14 @@ async function runRibbonBlueskyOnce({store,youtube,liveVideoLookup,videoId,desti
   if(row?.videoId!==videoId)return held('ineligible');
   // Public-only evidence cannot establish instantaneous privacy with API-level certainty.
   // This mode is discovery/readback only until a separate owner-approved policy is implemented.
-  if(publicMode)return {...held('public_candidate_verified'),videoId,publicEvidence:row.publicEvidence};
+  if(publicMode&&!independent)return {...held('public_candidate_verified'),videoId,publicEvidence:row.publicEvidence};
+  if(independent&&row.publicEvidence!=='public_watch_player_explicitly_listed')return held('public_visibility_unverified');
   const candidate=outreachCandidates([row],now)[0];
   if(!candidate||!outreachDraft(candidate,destination,now))return held('ineligible');
   const reservation=await store.reserveRibbonBlueskyIntent({accountDid:session.did,videoId,enabled:true,ownerApproved:true});
   if(reservation?.state!=='reserved')return held(reservation?.state==='daily_limit'?'daily_limit':'reservation_required');
   const intent=reservation.intent;
-  const receipt=await publishOne({row,destination,session,intent,enabled:true,now,fetchImpl,
+  const receipt=await publishOne({row,destination,session,intent,enabled:true,now:independent?Date.now():now,fetchImpl,
     claimWrite:()=>claimWrite({pool:store.pool,intent,enabled:true,ownerApproved:true})});
   if(receipt.publicationVerified!==true)return receipt;
   try{

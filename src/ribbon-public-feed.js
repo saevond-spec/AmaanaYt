@@ -19,7 +19,9 @@ function field(xml,tag){
 function parseFeed(xml){
  if(typeof xml!=='string'||Buffer.byteLength(xml)>MAX_BYTES||/<!DOCTYPE|<!ENTITY/i.test(xml)||!/<feed(?:\s|>)/.test(xml)||!/<\/feed>\s*$/.test(xml))return [];
  const before=xml.split('<entry>')[0];
- if(field(before,'yt:channelId')!==CHANNEL)return [];
+ // YouTube's Atom header can omit the UC prefix; each entry must still match the full pinned ID.
+ const header=field(before,'yt:channelId');
+ if(header!==CHANNEL&&header!==CHANNEL.slice(2))return [];
  const rows=[],seen=new Set();
  for(const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)){
   const entry=m[1],videoId=field(entry,'yt:videoId'),channelId=field(entry,'yt:channelId'),title=field(entry,'title'),publishedAt=field(entry,'published');

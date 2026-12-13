@@ -1,0 +1,27 @@
+'use strict';
+const {CHANNEL}=require('./community-outreach');
+const {openRibbonSession}=require('./ribbon-bluesky-session');
+const {runRibbonBlueskyOnce}=require('./ribbon-bluesky-worker');
+const RULES='https://bsky.social/about/support/community-guidelines';
+async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetchImpl=globalThis.fetch}={}){
+ const held=state=>({state,publicationVerified:false});
+ if(env.AMAANA_RIBBON_BLUESKY_ENABLED!=='true'||env.AMAANA_RIBBON_PUBLIC_FEED_ONLY!=='true'||env.AMAANA_RIBBON_INDEPENDENT_PUBLISH!=='true')return held('disabled');
+ const did=env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID,checked=Date.parse(env.AMAANA_RIBBON_RULES_CHECKED_AT||'');
+ if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
+ if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
+ try{
+  const candidates=await store.communityOutreachCandidates(CHANNEL);
+  // Skip all previously attempted or verified videos. Never retry an uncertain write here.
+  const prior=await store.pool.query('SELECT video_id FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2',[CHANNEL,did]);
+  const seen=new Set(prior.rows.map(x=>x.video_id));
+  const candidate=candidates.find(x=>!seen.has(x.videoId));
+  if(!candidate)return held('no_new_candidate');
+  const auth=await openRibbonSession({enabled:true,ownerApproved:true,handle:env.AMAANA_RIBBON_BLUESKY_HANDLE,expectedDid:did,appPassword:env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD,fetchImpl});
+  if(auth.state!=='connected')return held(auth.state);
+  const result=await runRibbonBlueskyOnce({store,videoId:candidate.videoId,session:auth.session,enabled:true,now,fetchImpl,
+   destination:{kind:'owned_channel',platform:'bluesky',accountDid:did,ownerApproved:true,creatorLinksAllowed:true,game:candidate.game,rulesUrl:RULES,rulesCheckedAt:new Date(checked).toISOString()}});
+  // Only allowlisted non-secret fields leave this worker.
+  return {state:result.state,publicationVerified:result.publicationVerified===true,receiptPersisted:result.receiptPersisted===true,...(result.publicationVerified===true?{permalink:result.permalink}: {})};
+ }catch{return held('cycle_failed');}
+}
+module.exports={independentRibbonCycle};
