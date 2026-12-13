@@ -287,3 +287,33 @@ test('public backlog drains in daily batches and remains idempotent over a two-y
   assert.equal(h.live.get('thumb000130').status.privacyStatus, 'private');
   assert.equal(h.live.get('thumb000131').status.privacyStatus, 'unlisted');
 });
+
+test('durable thumbnail intent prevents duplicate edits after package regeneration', async () => {
+  const h=makeHarness(1);
+  const row=h.rows.get('thumb000000');
+  let persisted=null;
+  h.store.claimThumbnailIntent=async(channelId,videoId,quality)=>{
+    assert.equal(channelId,'channel-1');assert.equal(videoId,row.videoId);assert.equal(quality.geometryVerified,true);
+    if(persisted)return null;
+    persisted='claimed';return {channelId,videoId,token:'fixture'};
+  };
+  h.store.finishThumbnailIntent=async(intent,state)=>{assert.equal(persisted,'claimed');persisted=state;return true;};
+  assert.equal((await h.publisher.publishVideo(row.videoId)).thumbnailState,'applied');
+  assert.equal(persisted,'accepted');assert.equal(h.thumbnailWrites,1);
+  row.generatedAt='2026-10-04T00:00:00.000Z';
+  row.autoResult=null;
+  const second=await h.publisher.publishVideo(row.videoId);
+  assert.equal(second.thumbnailState,'skipped');assert.match(second.thumbnailReason,/duplicate editing/);
+  assert.equal(h.thumbnailWrites,1);
+});
+test('an ambiguous thumbnail upload is held rather than repeated', async () => {
+  const h=makeHarness(1);
+  const row=h.rows.get('thumb000000');let persisted=null,attempts=0;
+  h.store.claimThumbnailIntent=async()=>{if(persisted)return null;persisted='claimed';return{token:'fixture'};};
+  h.store.finishThumbnailIntent=async(intent,state)=>{persisted=state;return true;};
+  h.youtube.setThumbnail=async()=>{attempts++;throw Object.assign(Error('connection lost'),{code:'ECONNRESET'});};
+  assert.equal((await h.publisher.publishVideo(row.videoId)).thumbnailState,'retry');
+  assert.equal(persisted,'uncertain');
+  const second=await h.publisher.publishVideo(row.videoId);
+  assert.equal(second.thumbnailState,'skipped');assert.equal(attempts,1);
+});
