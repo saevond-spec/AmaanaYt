@@ -293,3 +293,27 @@ test('visibility prioritization preserves membership and stable ordering in each
  assert.deepEqual(prioritizeLocalizationCandidates(items).map(v=>v.id),['a1','a2','u1','p1','x1','p2']);
  assert.deepEqual(items.map(v=>v.id),['p1','u1','x1','a1','a2','p2']);
 });
+
+test('partial valid video batch saves valid items and retains page cursor and retry hold',async()=>{
+ const store=memoryStore({enabled:true});
+ const {youtube,updates}=connectedYouTube({
+  channel:{id:CHANNEL_ID,etag:'channel',title:'Channel',description:'Gaming',localizations:{ja:{title:'日本語',description:'説明'}}},
+  videos:['aaaaaaaaaaa','bbbbbbbbbbb','ccccccccccc'].map(id=>({id,etag:id,snippet:{channelId:CHANNEL_ID,title:'Gameplay',description:'Gameplay description'},localizations:{}}))
+ });
+ let calls=0;
+ const worker=createJapaneseLocalizationWorker({store,youtube,env:{SEO_AI_API_KEY:'configured',SEO_AI_MODEL:'test'},now:()=>FIXED_NOW,logger:{error(){}},translate:async(entries,opts)=>{
+  calls++;assert.equal(opts.allowPartialValidation,true);
+  const error=Object.assign(new Error('Japanese translation batch contains invalid items; retry pending items later'),{status:422,partialTranslations:[japaneseResult(entries[0]),japaneseResult(entries[2])]});
+  throw error;
+ }});
+ const state=await worker.run();
+ assert.equal(calls,1);
+ assert.equal(state.status,'error');
+ assert.equal(state.videoPageToken,null);
+ assert.equal(state.totalUpdated,2);
+ assert.equal(state.lastRun.videos,2);
+ assert.ok(Date.parse(state.retryAfter)>FIXED_NOW);
+ assert.deepEqual(updates.map(x=>x.expected.id),['aaaaaaaaaaa','ccccccccccc']);
+ await worker.run();
+ assert.equal(calls,1);
+});

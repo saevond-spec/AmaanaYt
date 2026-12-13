@@ -92,3 +92,15 @@ test('long playlist identity is accepted only when explicitly typed as a playlis
  assert.throws(()=>normalizeBatchEntries([{id,title:'Gameplay'}]),/valid YouTube/);
  assert.throws(()=>normalizeBatchEntries([{id:'PL/invalid',kind:'playlist'}]),/valid YouTube/);
 });
+
+test('partial validation preserves valid entries only after validating all batch IDs',async()=>{
+ const sources=[source,{id:'bbbbbbbbbbb',title:'Gameplay',description:'Original description'}];
+ const valid={id:source.id,title:'Apex Legendsのクラッチ #Shorts',description:'ここで見てください: https://example.com/vod\n00:01:23 - 最後の戦い\n@Saevondをフォロー'};
+ const bad={id:'bbbbbbbbbbb',title:'ゲームプレイ',description:''};
+ let calls=0;
+ const opts=items=>({apiKey:'test',model:'test',allowPartialValidation:true,fetchImpl:async()=>{calls++;return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({items})}}]})};}});
+ await assert.rejects(translateJapaneseVideoLocalizations(sources,opts([valid,bad])),e=>e.status===422&&e.partialTranslations.length===1&&e.partialTranslations[0].id===source.id);
+ assert.equal(calls,1);
+ await assert.rejects(translateJapaneseVideoLocalizations(sources,opts([valid,{...bad,id:source.id}])),e=>!e.partialTranslations&&/unexpected video IDs/.test(e.message));
+ await assert.rejects(translateJapaneseVideoLocalizations(sources,{...opts([valid,bad]),allowPartialValidation:false}),e=>e.status===400&&!e.partialTranslations);
+});
