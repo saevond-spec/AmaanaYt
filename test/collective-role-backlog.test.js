@@ -1,0 +1,50 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {definitions,evaluateRole,createBottleneckCollective}=require('../src/bottleneck-collective');
+const {CHANNEL,reconcileRoleBacklog}=require('../src/collective-role-backlog');
+const time='2026-12-13T19:00:00Z';
+const later='2026-12-13T19:05:00Z';
+function report(snap,checkedAt=time){return {checkedAt,roles:definitions.map(d=>evaluateRole(d,snap))};}
+test('all 42 role responsibilities survive persisted restart and missing evidence',()=>{
+ const first=reconcileRoleBacklog(null,report({monetization:{unverified:741,regularVideoAction:'studio_required'},localization:{status:'error',retryAfter:later}}));
+ assert.equal(first.roleCount,42);assert.equal(first.entries.length,42);
+ assert.equal(first.executableRoleCount,12);
+ const old=JSON.parse(JSON.stringify(first));
+ const next=reconcileRoleBacklog(old,report({},later));
+ assert.equal(next.entries.length,42);assert.equal(next.entries.find(x=>x.id===11).remaining,741);
+ assert.equal(next.entries.find(x=>x.id===18).retryAfter,new Date(later).toISOString());
+ assert.equal(next.entries.find(x=>x.id===1).state,'blocked');
+ assert.equal(next.entries.find(x=>x.id===11).pendingSince,new Date(time).toISOString());
+ assert.ok(next.entries.every(x=>x.repairVerified===false));
+ assert.equal(next.completedRepairCount,0);
+ assert.equal(reconcileRoleBacklog(next,report({},time)),next);
+ assert.throws(()=>reconcileRoleBacklog({...old,channelId:'foreign'},report({},later)),/channel mismatch/);
+});
+test('dispatch evidence is preserved without treating scheduler return as repair or leaking raw errors',()=>{
+ const r=report({});r.roles.find(x=>x.id===15).dispatch={state:'worker_returned',at:time,assigned:2,secret:'not for output'};
+ const first=reconcileRoleBacklog(null,r);
+ const second=reconcileRoleBacklog(first,report({},later));
+ assert.equal(second.entries.find(x=>x.id===15).lastDispatch.assigned,2);
+ assert.equal(second.entries.find(x=>x.id===15).repairVerified,false);
+ assert.ok(!JSON.stringify(second).includes('not for output'));
+});
+test('collective persists once for concurrent refreshes, restores outstanding work and survives DB failure',async()=>{
+ let disk=null,writes=0,fail=false,now=Date.parse(time);
+ const store={async saveCollectiveRoleBacklog(r){writes++;if(fail)throw Error('DB down');disk=JSON.parse(JSON.stringify(reconcileRoleBacklog(disk,r)));return disk;}};
+ const make=(count)=>createBottleneckCollective({japanese:{schedule(){},getState:async()=>({})},monetization:{schedule(){},inventoryStatus:async()=>count===null?{}:{unverified:count}},offline:{status:()=>({})},native:{status:()=>({})},backlogStore:store,clock:()=>now,logger:{info(){},warn(){}}});
+ const first=make(741);
+ await Promise.all(Array.from({length:42},()=>first.refreshBacklog()));
+ assert.equal(writes,1);
+ assert.equal((await first.status()).backlogPersistence,'persisted');
+ now+=300000;
+ const restarted=make(null);
+ await restarted.refreshBacklog();
+ assert.equal(writes,2);
+ assert.equal((await restarted.status()).backlog.entries.find(x=>x.id===11).remaining,741);
+ fail=true;now+=300000;
+ await restarted.refreshBacklog();
+ const status=await restarted.status();
+ assert.equal(status.backlogPersistence,'unavailable');
+ assert.equal(status.backlog.entries.length,42);
+ assert.equal(status.backlog.completedRepairCount,0);
+});

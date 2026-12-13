@@ -80,10 +80,10 @@ function rankRoles(roles){
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
 }
-function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,clock=Date.now,
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
- let timers=[],lastDispatch={},assessment=null,inFlight=null;
+ let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  function dispatch(id,worker){
   try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
@@ -102,8 +102,9 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   // Replace the two existing periodic timers, preserving their original
   // cadence. Never force a worker, never retry a publication.
   for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
-   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)void status().then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
+   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)void (backlogStore?.saveCollectiveRoleBacklog?refreshBacklog():status()).then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
   }
+  if(backlogStore?.saveCollectiveRoleBacklog)void refreshBacklog();
  }
  function stop(){for(const t of timers)clearTimer(t);timers=[];}
  async function evaluateAll(){
@@ -131,8 +132,25 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   }
   const subtasks=seo?.collectiveTaskStatus?.()||{};
   const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:seoSubtaskIds.includes(r.id)&&subtasks[r.id]?{dispatch:subtasks[r.id]}:{})}));
-  return {...assessment,running:timers.length>0,roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
+  return {...assessment,running:timers.length>0,...(backlogStore?{backlog,backlogPersistence:backlogError?'unavailable':backlog?'persisted':'pending'}:{}),roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
  }
- return {start,stop,status,delegate};
+ async function refreshBacklog(){
+  if(!backlogStore?.saveCollectiveRoleBacklog)return status();
+  if(backlogFlight)return backlogFlight;
+  backlogFlight=(async()=>{
+   const report=await status();
+   try{
+    backlog=await backlogStore.saveCollectiveRoleBacklog(report);
+    backlogError=false;
+    logger.info?.(JSON.stringify({event:'amaana_collective_backlog_saved',roleCount:backlog.roleCount,pendingRoleCount:backlog.pendingRoleCount,executableRoleCount:backlog.executableRoleCount,counts:backlog.counts,completedRepairCount:backlog.completedRepairCount}));
+   }catch{
+    backlogError=true;
+    logger.warn?.('Collective backlog persistence unavailable');
+   }
+   return status();
+  })().finally(()=>{backlogFlight=null;});
+  return backlogFlight;
+ }
+ return {start,stop,status,delegate,refreshBacklog};
 }
 module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles};
