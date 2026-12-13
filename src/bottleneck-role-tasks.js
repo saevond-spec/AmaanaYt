@@ -22,7 +22,7 @@ const actions=Object.freeze({
 18:['local','Check provider retry timestamp without resetting backoff','retry'],
 19:['local','Check shared quota hold without forcing writes','quota'],
 20:['worker','Check production database health through existing health handler','health'],
-21:['owner','Verify actual 1080p source-derived rendered media and quality','media_quality'],
+21:['owner','Coordinate source-accurate thumbnail editing, decoded image quality gates and verified publication; retain 1080p media review','media_quality'],
 22:['local','Read stored SEO title mismatch count without overwriting owner edits','seo_readback'],
 23:['worker','Run existing bounded publication readback and record actual verification results','seo_readback'],
 24:['worker','Start existing offline evidence recovery and preparation','offline_recovery'],

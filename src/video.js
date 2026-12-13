@@ -364,7 +364,7 @@ function thumbnailOverlay(headline, width = 1280, height = 720) {
     throw new Error('Thumbnail overlay dimensions must be positive integers');
   }
   const pixels = Buffer.alloc(width * height * 4);
-  const bandHeight = Math.round(height * 220 / 720);
+  const bandHeight = Math.round(height * 170 / 720);
   const bandY = height - bandHeight;
   const accentWidth = Math.max(1, Math.round(width * 18 / 1280));
   fillRect(pixels, width, height, 0, bandY, width, bandHeight, [0, 0, 0, 210]);
@@ -428,15 +428,18 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
-  const source = Number(sourceWidth) > 0 && Number(sourceHeight) > 0
-    ? { width: Number(sourceWidth), height: Number(sourceHeight) }
-    : await inspectImageDimensions(inputPath);
+  // The CDN may return a fallback or placeholder rather than the advertised variant.
+  // Decode the actual image geometry before allocating the overlay.
+  const source = await inspectImageDimensions(inputPath);
+  if (source.width < 480 || source.height < 270 || source.width > 4096 || source.height > 4096) {
+    throw new Error('Thumbnail source geometry is outside supported bounds');
+  }
   const size = thumbnailDimensions(source.width, source.height);
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
   await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height));
   try {
     await runFfmpeg([
-      '-y', '-i', inputPath, '-i', overlayPath,
+      '-filter_complex_threads', '1', '-threads', '1', '-y', '-i', inputPath, '-i', overlayPath,
       '-filter_complex',
       `[0:v]scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,` +
         `crop=${size.width}:${size.height}[base];` +
