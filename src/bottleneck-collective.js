@@ -155,6 +155,12 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     backlogError=true;
     logger.warn?.('Collective backlog persistence unavailable');
    }
+   if(typeof backlogStore.localizationReconciliationCoverage==='function'){
+    try{
+     const evidence=await backlogStore.localizationReconciliationCoverage('UC8C-RJ78JgAYHcNzptz2r7w');
+     logger.info?.(JSON.stringify({event:'amaana_work_localization_reconciliation',...evidence}));
+    }catch{logger.warn?.('Localization reconciliation unavailable');}
+   }
    return status();
   })().finally(()=>{backlogFlight=null;});
   return backlogFlight;
