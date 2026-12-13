@@ -12,7 +12,7 @@ function approvedHost(origin){
     (u.hostname==='bsky.social'||/^[a-z0-9-]+\.bsky\.network$/.test(u.hostname));
  }catch{return false;}
 }
-async function publishOne({row,destination,session,intent,enabled=false,fetchImpl=globalThis.fetch,now=Date.now()}={}){
+async function publishOne({row,destination,session,intent,claimWrite,enabled=false,fetchImpl=globalThis.fetch,now=Date.now()}={}){
  if(enabled!==true||destination?.kind!=='owned_channel'||destination?.platform!=='bluesky'||
     destination?.ownerApproved!==true||destination?.creatorLinksAllowed!==true||
     !/^did:plc:[a-z2-7]{24}$/.test(destination?.accountDid||'')||
@@ -58,6 +58,7 @@ async function publishOne({row,destination,session,intent,enabled=false,fetchImp
    cid=old.data.cid;
   }else{
    if(old.status!==400||old.data.error!=='RecordNotFound')return result('preflight_failed');
+   if(typeof claimWrite!=='function'||await claimWrite(intent)!==true)return result('write_grant_required',{uri});
    writeAttempted=true;
    const created=await call(session.origin,'com.atproto.repo.createRecord',null,{repo,collection:COLLECTION,rkey,record,validate:true},true);
    if(!created.ok||created.data.uri!==uri||typeof created.data.cid!=='string'||!created.data.cid)return result('write_unverified',{uri});
