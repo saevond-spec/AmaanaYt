@@ -1,5 +1,6 @@
 'use strict';
 const {taskForRole}=require('./bottleneck-role-tasks');
+const {personalityForRole}=require('./bottleneck-personalities');
 // Each role owns exactly one audit finding. No role receives secrets, creates
 // provider clients, or grants itself new write permissions. Existing workers
 // remain the only executors and retain their quota/consent safeguards.
@@ -128,7 +129,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    await inFlight;
   }
   const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:{})}));
-  return {...assessment,running:timers.length>0,roles,tasks:roles.map(taskForRole)};
+  return {...assessment,running:timers.length>0,roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
  }
  return {start,stop,status,delegate};
 }
