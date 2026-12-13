@@ -1785,7 +1785,8 @@ store.init()
           finally{ribbonRunning=false;}
         };
         void ribbonCycle();
-        setInterval(()=>void ribbonCycle(),24*60*60*1000).unref();
+        // Hourly receipt recovery and eligibility check; the database enforces one write per rolling day.
+        setInterval(()=>void ribbonCycle(),60*60*1000).unref();
       }
       if(process.env.AMAANA_RIBBON_BLUESKY_AUTH_PROBE==='true'){
         void require('./ribbon-bluesky-auth-probe').probeRibbonConnection()
