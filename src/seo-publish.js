@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const { descriptionChapters } = require('./seo-package');
 const { createThumbnailFromImage, thumbnailHeadline } = require('./video');
+const { verifyThumbnailOutput } = require('./thumbnail-output-verification');
 const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
 const { findMetadataConflicts } = require('./metadata-uniqueness');
@@ -385,12 +386,9 @@ async function uploadSeoThumbnail(videoId, video, item, { youtube, fetchImpl, re
     await renderThumbnail(inputPath, outputPath, { headline,
       sourceWidth: image.width, sourceHeight: image.height });
     const output = await fs.readFile(outputPath);
-    if (output.length < 4 || output[0] !== 0xff || output[1] !== 0xd8) {
-      throw new Error('Thumbnail renderer did not produce a JPEG');
-    }
-    if (output.length > 50 * 1024 * 1024) throw problem('Generated thumbnail exceeds YouTube’s upload limit', 413);
+    const quality = verifyThumbnailOutput(output);
     await youtube.setThumbnail(videoId, outputPath);
-    return { state: 'applied', headline, selection: choice.selection };
+    return { state: 'applied', headline, selection: choice.selection, quality };
   } finally {
     await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
   }
@@ -416,6 +414,8 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       if (thumbnail.reason) result.thumbnailReason = thumbnail.reason;
       if (thumbnail.headline) result.thumbnailHeadline = thumbnail.headline;
       if (thumbnail.selection) result.thumbnailSelection = thumbnail.selection;
+      if (thumbnail.quality) result.thumbnailQuality = thumbnail.quality;
+      else if (prior.thumbnailQuality) result.thumbnailQuality = prior.thumbnailQuality;
       if (thumbnail.state === 'applied') result.thumbnailAt = at;
       else if (prior.thumbnailAt) result.thumbnailAt = prior.thumbnailAt;
     } else if (prior.thumbnailState) {
@@ -423,6 +423,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       if (prior.thumbnailReason) result.thumbnailReason = prior.thumbnailReason;
       if (prior.thumbnailHeadline) result.thumbnailHeadline = prior.thumbnailHeadline;
       if (prior.thumbnailSelection) result.thumbnailSelection = prior.thumbnailSelection;
+      if (prior.thumbnailQuality) result.thumbnailQuality = prior.thumbnailQuality;
       if (prior.thumbnailAt) result.thumbnailAt = prior.thumbnailAt;
     }
     await store.markSeoAutoResult(videoId, result);
@@ -478,7 +479,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
     let thumbnail = thumbnailDone
       ? { state: prior.thumbnailState, reason: prior.thumbnailReason, headline: prior.thumbnailHeadline,
-        selection: prior.thumbnailSelection }
+        selection: prior.thumbnailSelection, quality: prior.thumbnailQuality }
       : null;
     let selectedThumbnail = null;
     let headline = null;
