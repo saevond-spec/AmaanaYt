@@ -350,14 +350,14 @@ async function updateJapaneseChannelLocalization(expected, edit) {
 
 async function ownedChannel() {
   const youtube = await service();
-  const response = await youtube.channels.list({ part: ['snippet', 'contentDetails', 'brandingSettings'], mine: true,
-    fields: 'items(id,snippet(title,defaultLanguage),brandingSettings(channel(defaultLanguage)),contentDetails(relatedPlaylists(uploads)))' });
+  const response = await youtube.channels.list({ part: ['snippet', 'contentDetails', 'brandingSettings','statistics'], mine: true,
+    fields: 'items(id,snippet(title,defaultLanguage),brandingSettings(channel(defaultLanguage)),contentDetails(relatedPlaylists(uploads)),statistics(viewCount,subscriberCount,hiddenSubscriberCount,videoCount))' });
   const channel = response.data.items?.[0];
   if (!channel?.id || !channel.contentDetails?.relatedPlaylists?.uploads) {
     throw new Error('The connected YouTube account has no uploads playlist');
   }
   return { id: channel.id, title: channel.snippet?.title, uploads: channel.contentDetails.relatedPlaylists.uploads,
-    defaultLanguage: channel.brandingSettings?.channel?.defaultLanguage || channel.snippet?.defaultLanguage || null };
+    defaultLanguage: channel.brandingSettings?.channel?.defaultLanguage || channel.snippet?.defaultLanguage || null, ...(channel.statistics?{statistics:channel.statistics}:{}) };
 }
 
 async function uploadsPage(playlistId, pageToken) {

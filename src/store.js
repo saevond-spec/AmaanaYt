@@ -55,6 +55,12 @@ async function initializeSchema() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(channel_id,video_id)
       );
+      CREATE TABLE IF NOT EXISTS amaana_growth_samples (
+        channel_id TEXT NOT NULL, subject_id TEXT NOT NULL, sample_day DATE NOT NULL,
+        sampled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), views BIGINT NOT NULL,
+        subscribers BIGINT, public_videos BIGINT,
+        PRIMARY KEY(channel_id,subject_id,sample_day)
+      );
       CREATE TABLE IF NOT EXISTS amaana_drafts (
         id UUID PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -1718,6 +1724,37 @@ async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
   return require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
 }
 
+async function recordGrowthSamples(channelId,samples){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(samples)||samples.length>50)throw Error('Invalid growth tracking scope');
+  if(!samples.length)return 0;
+  await init();
+  const result=await pool.query(`INSERT INTO amaana_growth_samples(channel_id,subject_id,sample_day,views,subscribers,public_videos)
+    SELECT $1,s."subjectId",(NOW() AT TIME ZONE 'UTC')::date,s.views::bigint,s.subscribers::bigint,s."publicVideos"::bigint
+    FROM jsonb_to_recordset($2::jsonb) AS s("subjectId" text,views text,subscribers text,"publicVideos" text)
+    WHERE s.views ~ '^[0-9]{1,15}$' AND (s."subjectId"=$1 OR (s."subjectId" ~ '^[A-Za-z0-9_-]{11}$'
+      AND EXISTS(SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=s."subjectId" AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public')))
+    ON CONFLICT(channel_id,subject_id,sample_day) DO NOTHING`,[channelId,JSON.stringify(samples)]);
+  if(result.rowCount&&samples.some(s=>s.subjectId===channelId)){
+    await pool.query("DELETE FROM amaana_growth_samples WHERE channel_id=$1 AND sample_day<(NOW() AT TIME ZONE 'UTC')::date-35",[channelId]);
+  }
+  return result.rowCount;
+}
+async function growthTrackingCoverage(channelId){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid growth tracking scope');
+  await init();
+  const r=await pool.query(`WITH eligible AS (
+    SELECT s.*,row_number() OVER(PARTITION BY subject_id ORDER BY sampled_at DESC) AS rank
+    FROM amaana_growth_samples s WHERE channel_id=$1 AND sampled_at>=NOW()-INTERVAL '10 days'
+    AND (subject_id=$1 OR EXISTS(SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=s.subject_id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'))
+  ), latest AS (SELECT * FROM eligible WHERE rank=1), pairs AS (
+    SELECT e.* FROM latest e UNION ALL
+    SELECT prior.* FROM latest e JOIN LATERAL(SELECT p.* FROM eligible p WHERE p.subject_id=e.subject_id
+    AND p.sampled_at<=e.sampled_at-INTERVAL '20 hours' AND p.sampled_at>=e.sampled_at-INTERVAL '8 days'
+    ORDER BY p.sampled_at DESC LIMIT 1) prior ON TRUE
+  ) SELECT subject_id AS "subjectId",sampled_at::text AS "sampledAt",views::text,subscribers::text,public_videos::text AS "publicVideos"
+    FROM pairs LIMIT 10003`,[channelId]);
+  return require('./channel-growth-tracking').summarizeGrowth(r.rows);
+}
 async function millionViewCampaignCoverage(channelId) {
   await init();
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')return null;
@@ -2354,6 +2391,8 @@ module.exports = {
   recentPublicReviewProgress,
   offlineHeldReasons,
   offlineChannelCoverage,
+  recordGrowthSamples,
+  growthTrackingCoverage,
   millionViewCampaignCoverage,
   auditAmbiguousUploadCandidates,
   vidiqTrendCoverage,
