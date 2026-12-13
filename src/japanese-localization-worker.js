@@ -50,6 +50,14 @@ function hasJapaneseLocalization(item) {
   return Boolean(item?.localizations && Object.prototype.hasOwnProperty.call(item.localizations, 'ja'));
 }
 
+function prioritizeLocalizationCandidates(items) {
+  // Public content can reach viewers now. Preserve source order inside each
+  // visibility tier, retain all candidates, and make no additional API calls.
+  const rank = item => item.status?.privacyStatus === 'public' ? 2 :
+    item.status?.privacyStatus === 'unlisted' ? 1 : 0;
+  return [...items].sort((a,b) => rank(b)-rank(a));
+}
+
 function isConflict(error) {
   return [404, 409, 412].includes(Number(error?.status || error?.code));
 }
@@ -289,8 +297,8 @@ function createJapaneseLocalizationWorker({
         }
         if(targetChannelId&&page?.channelId!==targetChannelId)throw Object.assign(new Error('Japanese video inventory channel identity mismatch'),{status:403});
         const videos = Array.isArray(page?.items) ? page.items : [];
-        const missing = videos.filter((item) => item?.id && item.snippet?.channelId === page.channelId &&
-          !hasJapaneseLocalization(item));
+        const missing = prioritizeLocalizationCandidates(videos.filter((item) => item?.id && item.snippet?.channelId === page.channelId &&
+          !hasJapaneseLocalization(item)));
         let pageComplete = true;
 
         for (let index = 0; index < missing.length;) {
@@ -438,6 +446,7 @@ module.exports = {
   hasJapaneseLocalization,
   normalizeState,
   selectTranslationModel,
+  prioritizeLocalizationCandidates,
   createJapaneseLocalizationWorker
 };
 
