@@ -140,6 +140,7 @@ function createYouTubePlaylistClient(getService) {
       }
       if (!response.data.nextPageToken) break;
       pageToken = response.data.nextPageToken;
+      if(page===19)throw Error('Owned playlist listing incomplete');
     }
     return playlists;
   }
@@ -263,7 +264,44 @@ function createYouTubePlaylistClient(getService) {
     return { alreadyAdded: false, itemId: inserted.data?.id || null };
   }
 
-  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, addVideoToPlaylist };
+  async function listPlaylistItemsForVideo(playlistId, videoId) {
+    if (typeof playlistId!=='string'||!playlistId||playlistId.length>255||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')) throw inputError('Invalid playlist membership scope');
+    const youtube=await getService();
+    const result=[],seen=new Set(),tokens=new Set();
+    let pageToken=null;
+    for(let page=0;page<20;page++){
+      const response=await youtube.playlistItems.list({part:['snippet'],playlistId,videoId,maxResults:50,
+        ...(pageToken?{pageToken}:{}),fields:'nextPageToken,items(id,snippet(playlistId,resourceId(videoId)))'});
+      if(!Array.isArray(response.data?.items))throw Error('Playlist membership response unavailable');
+      for(const item of response.data.items){
+        if(!item.id||seen.has(item.id)||item.snippet?.playlistId!==playlistId||item.snippet?.resourceId?.videoId!==videoId)throw Error('Playlist membership identity mismatch');
+        seen.add(item.id);result.push({id:item.id,playlistId,videoId});
+      }
+      pageToken=response.data.nextPageToken||null;
+      if(!pageToken)return result;
+      if(tokens.has(pageToken))throw Error('Playlist membership pagination repeated');
+      tokens.add(pageToken);
+    }
+    throw Error('Playlist membership scan incomplete');
+  }
+
+  async function removeVerifiedPlaylistItem({playlistId,videoId,itemId}={}){
+    if(typeof playlistId!=='string'||!playlistId||playlistId.length>255||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')||typeof itemId!=='string'||!itemId||itemId.length>255)throw inputError('Invalid playlist removal scope');
+    const youtube=await getService();
+    const target='UC8C-RJ78JgAYHcNzptz2r7w';
+    const channel=await youtube.channels.list({part:['id'],mine:true,fields:'items(id)'});
+    if(channel.data?.items?.length!==1||channel.data.items[0].id!==target)throw Error('Playlist cleanup channel identity mismatch');
+    const playlists=await youtube.playlists.list({part:['snippet'],id:[playlistId],fields:'items(id,snippet(channelId,title))'});
+    const playlist=playlists.data?.items?.[0];
+    if(playlists.data?.items?.length!==1||playlist?.id!==playlistId||playlist.snippet?.channelId!==target||!require('./game-playlist-policy').gamePlaylist(playlist.snippet?.title))throw Error('Playlist cleanup ownership or game scope mismatch');
+    const current=await youtube.playlistItems.list({part:['snippet'],id:[itemId],fields:'items(id,snippet(playlistId,resourceId(videoId)))'});
+    const item=current.data?.items?.[0];
+    if(current.data?.items?.length!==1||item?.id!==itemId||item.snippet?.playlistId!==playlistId||item.snippet?.resourceId?.videoId!==videoId)throw Error('Playlist item changed before removal');
+    await youtube.playlistItems.delete({id:itemId});
+    return {removed:true};
+  }
+
+  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, addVideoToPlaylist, listPlaylistItemsForVideo, removeVerifiedPlaylistItem };
 }
 
 module.exports = { normalizePlaylistInput, canAddVideoToPlaylist, chooseAutoPlaylist, createYouTubePlaylistClient };

@@ -682,4 +682,6 @@ module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizatio
   listPlaylistVideoIds: playlistClient.listPlaylistVideoIds,
   createPlaylist: playlistClient.createPlaylist,
   updateJapanesePlaylistLocalization: playlistClient.updateJapanesePlaylistLocalization,
-  addVideoToPlaylist: playlistClient.addVideoToPlaylist };
+  addVideoToPlaylist: playlistClient.addVideoToPlaylist,
+  listPlaylistItemsForVideo: playlistClient.listPlaylistItemsForVideo,
+  removeVerifiedPlaylistItem: playlistClient.removeVerifiedPlaylistItem };

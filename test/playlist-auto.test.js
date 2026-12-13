@@ -236,3 +236,32 @@ test('a full public playlist quota does not block private playlist repairs', asy
   assert.deepEqual(additions, [{ playlistId: 'PL_PRIVATE', videoId: 'lmnopqrstuv' }]);
   assert.deepEqual(marked.map(([id]) => id), ['lmnopqrstuv']);
 });
+
+test('Grove target mode requeues existing managed game memberships and missing uploads for canonical reconciliation',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',a='aaaaaaaaaaa',b='bbbbbbbbbbb',c='ccccccccccc';
+ const calls=[];
+ const store={getSeoSyncState:async()=>({channelId,completed:true,playlistCoverageAudit:{gamePolicyVersion:1}}),
+  requeueSeoPlaylistResults:async(ids,channel)=>{calls.push({ids,channel});return ids.length;}};
+ const youtube={ownedChannel:async()=>({id:channelId,uploads:'uploads'}),assertTargetChannel:async()=>{},
+  uploadsPage:async()=>({ids:[a,b,c]}),listOwnedPlaylists:async()=>[
+   {id:'game',title:'GTA 6',privacyStatus:'public',channelId},
+   {id:'format',title:'GTA 6 Shorts',privacyStatus:'public',channelId},
+   {id:'curated',title:'Best of 2026',privacyStatus:'public',channelId}],
+  listPlaylistVideoIds:async(id)=>id==='game'?[a,b]:id==='format'?[a]:[b],
+  videoMetadata:async()=>[],listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{}};
+ const worker=createPlaylistAutoAssigner({store,youtube});
+ assert.equal(worker.singleGameMode,true);
+ const report=await worker.reconcilePlaylistCoverage();
+ assert.equal(report.gameDuplicateCount,1);assert.deepEqual(report.gameReviewVideoIds,[a]);
+ assert.equal(report.gamePolicyVersion,1);assert.equal(report.requeuedCount,2);
+ assert.deepEqual(calls,[{ids:[c,a],channel:channelId}]);
+});
+test('Grove persisted daily cap skips target provider scans before new game assignments',async()=>{
+ let providerCalls=0;
+ const store={playlistAutoBudget:async()=>({used:30})};
+ const youtube={ownedChannel:async()=>{providerCalls++;},assertTargetChannel:async()=>{},videoMetadata:async()=>[],
+  listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{}};
+ const worker=createPlaylistAutoAssigner({store,youtube});
+ const r=await worker.assign({id:'abcdefghijk',privacyStatus:'public',title:'GTA 6 livestream'});
+ assert.equal(r.state,'daily_limit');assert.equal(providerCalls,0);
+});

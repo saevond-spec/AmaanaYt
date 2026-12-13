@@ -2,6 +2,8 @@
 
 const { chooseAutoPlaylist } = require('./youtube-playlists');
 const { createGta6PlaylistWorker } = require('./gta6-playlist');
+const { gamePlaylist, reconcileGameVideo } = require('./game-playlist-policy');
+const GAME_POLICY_CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { youtubeQuotaDate, nextYoutubeQuotaReset, callYouTubeDataApi, getYouTubeDataApiQuotaBlock, isYouTubeQuotaError } = require('./youtube-quota');
 
@@ -40,6 +42,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   let playlistsCache = null;
   let playlistsCacheAt = 0;
   let authorizationBlocked = false;
+  let gameAssignmentRunning=false;
+  const singleGameMode=['ownedChannel','assertTargetChannel','videoMetadata','listPlaylistItemsForVideo','removeVerifiedPlaylistItem'].every(name=>typeof youtube[name]==='function');
   const gta6 = typeof store.listPublicGta6Candidates === 'function' &&
     ['ownedChannel','listOwnedPlaylists','listPlaylistVideoIds','videoMetadata','createPlaylist','addVideoToPlaylist'].every(name => typeof youtube[name] === 'function')
     ? createGta6PlaylistWorker({ store, youtube, dailyLimit, now, quotaDate: youtubeQuotaDate,
@@ -65,6 +69,25 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     if (authorizationBlocked) return { state: 'authorization_required', reason: 'reconnect_youtube' };
 
     try {
+      if(singleGameMode){
+        if(gameAssignmentRunning)return {state:'retry',reason:'game_assignment_in_progress'};
+        gameAssignmentRunning=true;
+        try{
+          const bucket=privacyStatus==='public'?'public':'private';
+          if(typeof store.playlistAutoBudget==='function'){
+            const budget=await store.playlistAutoBudget(bucket,youtubeQuotaDate(now()));
+            if(budget?.used>=dailyLimit)return {state:'daily_limit',privacyStatus:bucket,limit:dailyLimit};
+          }
+          const callApi=operation=>callYouTubeDataApi(store,operation,now());
+          const channel=await callApi(()=>youtube.ownedChannel());
+          if(channel?.id!==GAME_POLICY_CHANNEL)return {state:'manual_review',reason:'game_policy_channel_mismatch'};
+          await callApi(()=>youtube.assertTargetChannel(channel.id));
+          const playlists=await getOwnedPlaylists();
+          if(!Array.isArray(playlists)||playlists.some(p=>p.channelId!==channel.id))throw Error('Owned playlist evidence incomplete');
+          return await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,
+            reserve:async b=>(await store.reservePlaylistAutoSlot(b,dailyLimit,youtubeQuotaDate(now())))?.allowed===true});
+        }finally{gameAssignmentRunning=false;}
+      }
       const playlists = await getOwnedPlaylists();
       const selected = chooseAutoPlaylist({ ...video, id: videoId, privacyStatus }, playlists);
       const playlist = selected.playlist;
@@ -144,6 +167,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     const playlistSummaries = [];
     const failedPlaylists = [];
     let membershipCount = 0;
+    const gameMemberships=new Map();
     for (const playlist of playlists) {
       try {
         const ids = await callYouTubeDataApi(store, () => youtube.listPlaylistVideoIds(playlist.id), now());
@@ -152,6 +176,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         for (const videoId of videoIds) {
           playlistVideoIds.add(videoId);
           if (playlist.privacyStatus === 'public') publicPlaylistVideoIds.add(videoId);
+          if(singleGameMode&&channel.id===GAME_POLICY_CHANNEL&&playlist.channelId===channel.id&&gamePlaylist(playlist.title)&&catalogIds.has(videoId)){
+            const list=gameMemberships.get(videoId)||[];
+            list.push({id:playlist.id,general:gamePlaylist(playlist.title).general});gameMemberships.set(videoId,list);
+          }
         }
         playlistSummaries.push({
           title: playlist.title,
@@ -169,6 +197,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     }
     const missingVideoIds = [...catalogIds].filter((videoId) => !playlistVideoIds.has(videoId));
     const coveredCount = catalogIds.size - missingVideoIds.length;
+    const gameReviewVideoIds=[...gameMemberships].filter(([,entries])=>entries.length>1||entries.some(e=>!e.general)||syncState.playlistCoverageAudit?.gamePolicyVersion!==1).map(([id])=>id);
+    const gameDuplicateCount=[...gameMemberships.values()].filter(entries=>entries.length>1).length;
     const publicCoverageCount = [...catalogIds].filter((videoId) => publicPlaylistVideoIds.has(videoId)).length;
     return {
       channelId: channel.id,
@@ -182,6 +212,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
       publicCoverageCount,
       missingCount: missingVideoIds.length,
       missingVideoIds,
+      gamePolicyVersion:singleGameMode&&channel.id===GAME_POLICY_CHANNEL?1:0,
+      gameDuplicateCount,gameReviewVideoIds,
       playlists: playlistSummaries,
       failedPlaylists,
       complete: failedPlaylists.length === 0,
@@ -192,9 +224,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   async function reconcilePlaylistCoverage() {
     const report = await auditCatalogCoverage();
     let requeuedCount = 0;
-    if (report.complete && report.catalogScanComplete && report.missingVideoIds.length &&
+    const reviewIds=[...new Set([...report.missingVideoIds,...report.gameReviewVideoIds])];
+    if (report.complete && report.catalogScanComplete && reviewIds.length &&
         typeof store.requeueSeoPlaylistResults === 'function') {
-      requeuedCount = await store.requeueSeoPlaylistResults(report.missingVideoIds);
+      requeuedCount = await store.requeueSeoPlaylistResults(reviewIds.slice(0,5000),report.channelId);
     }
     return { ...report, requeuedCount };
   }
@@ -208,7 +241,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     if (authorizationBlocked) return { attempted: 0, assigned: 0, blocked: 'authorization_required' };
 
     // Give explicitly identified GTA 6 uploads first access to the shared public quota.
-    if (gta6) {
+    if (gta6 && !singleGameMode) {
       try {
         const report = await gta6.run();
         if (!report.skipped) logger.info?.('GTA 6 playlist reconciliation: ' + JSON.stringify(report));
@@ -228,8 +261,9 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
     // Separate the public and non-public queues so a long run of public videos cannot
     // monopolize every batch. Hidden videos are still routed only to private playlists.
-    const publicLimit = Math.ceil(batchSize / 2);
-    const nonPublicLimit = batchSize - publicLimit;
+    const boundedBatch=singleGameMode?Math.min(batchSize,4):batchSize;
+    const publicLimit = Math.ceil(boundedBatch / 2);
+    const nonPublicLimit = boundedBatch - publicLimit;
     const [publicCandidates, nonPublicCandidates] = await Promise.all([
       store.listSeoNeedsPlaylist(publicLimit, 'public'),
       nonPublicLimit
@@ -262,7 +296,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   }
 
   return {
-    enabled, dailyLimit, assign, assignCatalogBacklog, auditCatalogCoverage, reconcilePlaylistCoverage,
+    enabled, dailyLimit, singleGameMode, assign, assignCatalogBacklog, auditCatalogCoverage, reconcilePlaylistCoverage,
     assignPublicBacklog: assignCatalogBacklog,
     invalidatePlaylists: () => { playlistsCache = null; playlistsCacheAt = 0; },
     resumeAfterYouTubeReconnect: () => {

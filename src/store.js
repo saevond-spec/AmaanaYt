@@ -778,6 +778,15 @@ async function getSeoMarketBudget() {
   return result.rows[0]?.value || null;
 }
 
+async function playlistAutoBudget(privacyStatus,date){
+  if(!['public','private','unlisted'].includes(privacyStatus)||!/^\d{4}-\d{2}-\d{2}$/.test(String(date||'')))throw Error('Invalid playlist budget scope');
+  await init();
+  const key=privacyStatus==='public'?'playlist_auto_public_budget':'playlist_auto_private_budget';
+  const r=await pool.query('SELECT value FROM amaana_state WHERE key=$1',[key]);
+  const current=r.rows[0]?.value||{};
+  return {used:current.date===date&&Number.isSafeInteger(current.used)&&current.used>=0?current.used:0};
+}
+
 async function reservePlaylistAutoSlot(privacyStatus, limit, date) {
   await init();
   if (!['public', 'private', 'unlisted'].includes(privacyStatus) ||
@@ -1177,7 +1186,7 @@ async function resetSeoPlaylistResults() {
   return result.rowCount;
 }
 
-async function requeueSeoPlaylistResults(videoIds = []) {
+async function requeueSeoPlaylistResults(videoIds = [], channelId = null) {
   await init();
   if (!Array.isArray(videoIds)) throw new Error('Video IDs must be an array');
   const ids = [...new Set(videoIds.filter((videoId) => /^[A-Za-z0-9_-]{11}$/.test(String(videoId || ''))))];
@@ -1186,8 +1195,9 @@ async function requeueSeoPlaylistResults(videoIds = []) {
   const result = await pool.query(`UPDATE amaana_seo_packages
     SET playlist_result = NULL, updated_at = NOW()
     WHERE video_id = ANY($1::text[])
+      AND ($2::text IS NULL OR source->>'channelId'=$2)
       AND source->>'privacyStatus' IN ('public', 'private', 'unlisted')
-      AND playlist_result->>'state' IN ('added', 'already_added', 'fallback_added', 'fallback_already_added')`, [ids]);
+      AND playlist_result->>'state' IN ('added', 'already_added', 'fallback_added', 'fallback_already_added')`, [ids,channelId]);
   return result.rowCount;
 }
 
@@ -2125,6 +2135,7 @@ module.exports = {
   saveVidIQMarketSnapshot,
   getVidIQResearchBudget,
   reserveVidIQResearchSlot,
+  playlistAutoBudget,
   reservePlaylistAutoSlot,
   upsertSeoVideo,
   getSeoVideo,
