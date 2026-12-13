@@ -16,6 +16,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # Temporary branch-only live diagnostic; read-only and no credentials.
+      - name: Ribbon live endpoint diagnostic
+        if: github.event_name == 'pull_request' && github.head_ref == 'ribbon-independent-publish-runner'
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          node - <<'NODE'
+          const {parsePlayer}=require('./src/ribbon-public-watch');
+          const {parseFeed}=require('./src/ribbon-public-feed');
+          const id='CFTmdLAKLhw';
+          const targets=[['watch','https://www.youtube.com/watch?v='+id],['feed','https://www.youtube.com/feeds/videos.xml?channel_id=UC8C-RJ78JgAYHcNzptz2r7w'],['bluesky','https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=youtuber1082.bsky.social']];
+          (async()=>{for(const [name,url] of targets){try{const r=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(8000),headers:{'cache-control':'no-cache'}});const result={probe:'ribbon_live_endpoint',name,status:r.status,contentType:r.headers.get('content-type')};if(r.ok&&r.body){const reader=r.body.getReader();const chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>2097152){await reader.cancel();break;}chunks.push(Buffer.from(value));}const body=Buffer.concat(chunks).toString('utf8');result.bytes=n;if(name==='watch'){result.playerMarker=/ytInitialPlayerResponse/.test(body);result.verified=!!parsePlayer(body,id);}if(name==='feed'){result.feedMarker=/<feed(?:\\s|>)/.test(body);result.count=parseFeed(body).length;}if(name==='bluesky'){try{result.identityVerified=JSON.parse(body).did==='did:plc:usr4cgabz2yfelbysecldgdj';}catch{result.identityVerified=false;}}}console.log(JSON.stringify(result));}catch(e){console.log(JSON.stringify({probe:'ribbon_live_endpoint',name,error:e.cause?.code||e.name}));}}})()
+          NODE
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
