@@ -58,6 +58,7 @@ function descriptionChapters(description, durationSeconds) {
   return valid ? markers : [];
 }
 
+const {localizationObservation}=require('./localization-reconciliation');
 function normalizeSource(video) {
   const durationSeconds = secondsFromIso(video.contentDetails?.duration);
   return {
@@ -73,6 +74,7 @@ function normalizeSource(video) {
       /^\d+$/.test(String(video.statistics?.viewCount ?? ''))
       ? String(video.statistics.viewCount) : null,
     durationSeconds,
+    localizationObservation:localizationObservation(video),
     ...(['true','false'].includes(video.contentDetails?.caption)?{captionAvailable:video.contentDetails.caption==='true'}:{})
   };
 }

@@ -2106,6 +2106,18 @@ async function saveSeoReadback(item,channelId,result) {
         AND (applied->'readback'->>'retryAfter')::timestamptz <= NOW()))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
   return r.rowCount===1;
 }
+async function localizationReconciliationCoverage(channelId){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid reconciliation channel');
+  await init();
+  const r=await pool.query(`SELECT COUNT(*)::integer AS "catalogPublic",
+    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'jaLocalization'='present')::integer AS "jaPresent",
+    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'jaLocalization'='not_returned')::integer AS "jaNotReturned",
+    COUNT(*) FILTER(WHERE COALESCE(source->'localizationObservation'->>'jaLocalization','unknown')='unknown')::integer AS "jaUnknown",
+    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'mainTitleKana'='true')::integer AS "mainTitleKana",
+    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'languageReview'='true')::integer AS "languageReview"
+    FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'`,[channelId]);
+  return {...r.rows[0],scope:'cached_public_catalog',attribution:'unverified'};
+}
 async function seoReadbackCoverage(channelId) {
   await init();
   const r=await pool.query(`SELECT COUNT(*)::integer AS "acceptedPublicWrites",
@@ -2365,6 +2377,7 @@ module.exports = {
   listSeoReadbackCandidates,
   saveSeoReadback,
   seoReadbackCoverage,
+  localizationReconciliationCoverage,
   claimThumbnailIntent,
   finishThumbnailIntent,
   markSeoAutoResult,
