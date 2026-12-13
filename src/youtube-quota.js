@@ -55,11 +55,12 @@ function isYouTubeDailyQuotaError(error) {
 }
 
 function isYouTubeQuotaError(error) {
-  return isYouTubeDailyQuotaError(error) ||
+  return error?.code === 'YOUTUBE_DATA_API_QUOTA_PAUSED' || isYouTubeDailyQuotaError(error) ||
     /ratelimitexceeded|userratelimitexceeded|resourceexhausted/.test(youtubeErrorText(error));
 }
 
 function youtubeQuotaRetryAt(error, timestamp = Date.now()) {
+  if(error?.code==='YOUTUBE_DATA_API_QUOTA_PAUSED')return normalizedQuotaBlock(error.youtubeDataApiQuotaBlock,timestamp)?.blockedUntil||null;
   return isYouTubeDailyQuotaError(error)
     ? nextYoutubeQuotaReset(timestamp)
     : isYouTubeQuotaError(error) ? timestamp + 5 * 60 * 1000 : null;
