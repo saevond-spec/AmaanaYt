@@ -65,7 +65,7 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
         }else if(v.contentKind==='nonbroadcast')unresolved.nonbroadcast++;
         else unresolved.unknown++;
       }
-      if(Number.isFinite(v.enabledAt)&&v.enabledAt<=t&&t-v.enabledAt<=day)c.newlyMonetized++;
+      if(v.monetization==='on'&&Number.isFinite(v.checkedAt)&&v.checkedAt<=t&&t-v.checkedAt<=day&&Number.isFinite(v.enabledAt)&&v.enabledAt<=t&&t-v.enabledAt<=day)c.newlyMonetized++;
     }
     const eligible=c.monetized+c.eligibleOff,complete=!!s.lastComplete&&s.mode!=='full';
     const a=s.archiveScan;
