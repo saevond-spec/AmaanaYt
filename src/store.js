@@ -1201,6 +1201,27 @@ async function requeueSeoPlaylistResults(videoIds = [], channelId = null) {
   return result.rowCount;
 }
 
+// A completed inventory can reconsider older no-match receipts once per
+// game policy revision, but only for explicit known games on this channel.
+async function requeueRecognizedGamePlaylistResults(videoIds,channelId,version=2){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||version!==2||!Array.isArray(videoIds)||videoIds.length>5000)throw Error('Invalid game playlist review scope');
+  const ids=[...new Set(videoIds.filter(id=>/^[A-Za-z0-9_-]{11}$/.test(id||'')))];
+  if(!ids.length)return 0;
+  await init();
+  const {gameForTitle}=require('./game-playlist-policy');
+  const rows=await pool.query(`SELECT video_id,source->>'title' AS title FROM amaana_seo_packages
+    WHERE video_id=ANY($1::text[]) AND source->>'channelId'=$2
+      AND playlist_result->>'state' IN ('no_match','ambiguous')
+      AND playlist_result->>'gamePolicyVersion' IS DISTINCT FROM $3`,[ids,channelId,String(version)]);
+  const eligible=rows.rows.filter(row=>gameForTitle(row.title)).map(row=>row.video_id);
+  if(!eligible.length)return 0;
+  const updated=await pool.query(`UPDATE amaana_seo_packages SET playlist_result=NULL,updated_at=NOW()
+    WHERE video_id=ANY($1::text[]) AND source->>'channelId'=$2
+      AND playlist_result->>'state' IN ('no_match','ambiguous')
+      AND playlist_result->>'gamePolicyVersion' IS DISTINCT FROM $3`,[eligible,channelId,String(version)]);
+  return updated.rowCount;
+}
+
 async function requeueSeoPlaylistAuthorizationFailures() {
   await init();
   const result = await pool.query(`UPDATE amaana_seo_packages
@@ -2151,6 +2172,7 @@ module.exports = {
   markSeoPlaylistResult,
   resetSeoPlaylistResults,
   requeueSeoPlaylistResults,
+  requeueRecognizedGamePlaylistResults,
   requeueSeoPlaylistAuthorizationFailures,
   getVideoAnalysis,
   saveVideoAnalysis,
