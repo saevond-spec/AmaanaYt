@@ -5,7 +5,7 @@ async function probeRibbonConnection({env=process.env,fetchImpl=globalThis.fetch
  if(env.AMAANA_RIBBON_BLUESKY_AUTH_PROBE!=='true')return {state:'disabled'};
  const result=await openRibbonSession({enabled:true,ownerApproved:true,
   handle:env.AMAANA_RIBBON_BLUESKY_HANDLE,expectedDid:env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID,
-  appPassword:env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD,fetchImpl});
+  appPassword:(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky),fetchImpl});
  if(result.state!=='connected')return {state:result.state};
  const session=result.session;
  try{
