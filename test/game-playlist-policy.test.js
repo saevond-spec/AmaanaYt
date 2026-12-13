@@ -80,3 +80,33 @@ test('Japanese and English game aliases share one canonical identity, not a seco
  assert.equal(result.playlistId,'canonical');assert.equal(result.gameMembershipVerified,true);
  assert.equal(f.rows.get('canonical').length,1);assert.equal(f.rows.get('shorts').length,0);
 });
+
+test('Grove creates a missing canonical destination once, verifies it, and resumes without duplicates',async()=>{
+ const owned=[p('format','GTA VI Shorts')],members=new Map([['format',[{id:'old',playlistId:'format',videoId}]]]);
+ let budget=1,creates=0,adds=0,removes=0;
+ const youtube={
+  async videoMetadata(){return [{id:videoId,snippet:{title:'GTA VI livestream',channelId:target},status:{privacyStatus:'public'}}];},
+  async listOwnedPlaylists(){return owned.map(x=>({...x}));},
+  async createPlaylist(input){assert.equal(input.title,'GTA 6');assert.equal(input.privacyStatus,'public');creates++;owned.push(p('new',input.title,input.privacyStatus));members.set('new',[]);return {id:'new'};},
+  async listPlaylistItemsForVideo(id){return members.get(id).map(x=>({...x}));},
+  async addVideoToPlaylist({playlistId}){adds++;members.get(playlistId).push({id:'keep',playlistId,videoId});},
+  async removeVerifiedPlaylistItem({playlistId,itemId}){assert.equal(members.get('new').length,1);removes++;members.set(playlistId,members.get(playlistId).filter(x=>x.id!==itemId));}
+ };
+ const run=()=>reconcileGameVideo({videoId,playlists:[p('format','GTA VI Shorts')],channelId:target,youtube,callApi:f=>f(),reserve:async()=>budget-->0,allowCreate:true});
+ const first=await run();assert.equal(first.state,'daily_limit');assert.equal(creates,1);assert.equal(adds,0);assert.equal(removes,0);
+ budget=2;
+ const second=await run();assert.equal(second.gameMembershipVerified,true);assert.equal(second.playlistId,'new');
+ assert.equal(creates,1);assert.equal(adds,1);assert.equal(removes,1);
+ assert.equal((await run()).removed,0);assert.equal(creates,1);assert.equal(adds,1);
+});
+test('missing destination recovery refuses incomplete inventory and unconfirmed creation',async()=>{
+ const f=fixture();f.playlists.splice(0,1);
+ let creates=0;
+ f.youtube.listOwnedPlaylists=async()=>[p('foreign','GTA 6','public','other')];
+ f.youtube.createPlaylist=async()=>{creates++;return {id:'not-confirmed'};};
+ const run=()=>reconcileGameVideo({videoId,playlists:f.playlists,channelId:target,youtube:f.youtube,callApi:f=>f(),reserve:async()=>true,allowCreate:true});
+ await assert.rejects(run(),/inventory incomplete/);assert.equal(creates,0);
+ f.youtube.listOwnedPlaylists=async()=>f.playlists.map(x=>({...x}));
+ const result=await run();assert.equal(result.state,'retry');assert.equal(result.reason,'canonical_creation_unverified');assert.equal(creates,1);
+ assert.equal(f.counts().writes,0);
+});
