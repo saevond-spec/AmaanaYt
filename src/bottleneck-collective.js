@@ -80,7 +80,7 @@ function rankRoles(roles){
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
 }
-function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,clock=Date.now,
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,quotaFreeExecution,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
@@ -160,6 +160,12 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
      const evidence=await backlogStore.localizationReconciliationCoverage('UC8C-RJ78JgAYHcNzptz2r7w');
      logger.info?.(JSON.stringify({event:'amaana_work_localization_reconciliation',...evidence}));
     }catch{logger.warn?.('Localization reconciliation unavailable');}
+   }
+   if(quotaFreeExecution?.run){
+    try{
+     const result=await quotaFreeExecution.run();
+     if(result)logger.info?.(JSON.stringify({event:'amaana_collective_quota_free_execution',...result}));
+    }catch{logger.warn?.('Quota-independent execution unavailable');}
    }
    if(typeof backlogStore.growthTrackingCoverage==='function'){
     try{const growth=await backlogStore.growthTrackingCoverage('UC8C-RJ78JgAYHcNzptz2r7w');logger.info?.(JSON.stringify({event:'amaana_bloom_growth_tracking',...growth}));}
