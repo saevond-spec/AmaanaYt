@@ -16,7 +16,7 @@ const actions=Object.freeze({
 12:['worker','Schedule existing SEO publisher and generation worker','seo'],
 13:['local','Measure narrow drafts and prioritize substantive evidence','seo_quality'],
 14:['local','Measure cached footage analysis coverage','analysis_coverage'],
-15:['local','Inspect persisted playlist coverage audit and daily cap evidence','playlist_coverage'],
+15:['worker','Run existing bounded playlist backlog assignment and record actual results','playlist_coverage'],
 16:['worker','Start existing archive discovery worker with unchanged source policy','archive'],
 17:['local','Check stale receipts for safe regeneration through existing SEO worker','seo_receipts'],
 18:['local','Check provider retry timestamp without resetting backoff','retry'],
@@ -24,7 +24,7 @@ const actions=Object.freeze({
 20:['worker','Check production database health through existing health handler','health'],
 21:['owner','Verify actual 1080p source-derived rendered media and quality','media_quality'],
 22:['local','Read stored SEO title mismatch count without overwriting owner edits','seo_readback'],
-23:['local','Read stored unchecked and other SEO receipt counts','seo_readback'],
+23:['worker','Run existing bounded publication readback and record actual verification results','seo_readback'],
 24:['worker','Start existing offline evidence recovery and preparation','offline_recovery'],
 25:['local','Count holds requiring stronger topic evidence','topic_evidence'],
 26:['local','Count source-constraint holds; preserve source claims','source_constraints'],
@@ -52,10 +52,10 @@ function taskForRole(role){
  const local=authority==='local', worker=authority==='worker';
  // A scheduled or trigger-based role can only delegate through its existing
  // registered action. External dependencies stay explicitly unresolved.
- const executable=worker&&['existing_worker_dispatch','existing_trigger_delegate'].includes(role.mode);
+ const executable=worker&&['existing_worker_dispatch','existing_trigger_delegate','existing_subtask_delegate'].includes(role.mode);
  const phase=local?'local_check':executable?'existing_worker_only':'external_dependency';
  const result=local?(role.state==='unverified'?'evidence_unavailable':'evidence_evaluated'):
-  executable?(role.dispatch?.state==='dispatch_failed'?'dispatch_failed':role.dispatch?'dispatch_recorded':'await_existing_trigger'):
+  executable?(['dispatch_failed','dependency_blocked','read_errors'].includes(role.dispatch?.state)?role.dispatch.state:role.dispatch?'dispatch_recorded':'await_existing_trigger'):
   'external_action_required';
  return {id:role.id,authority,dependency,task,phase,result,repairVerified:false};
 }
