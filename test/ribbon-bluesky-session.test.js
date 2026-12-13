@@ -37,3 +37,18 @@ test('public handle resolution sends no credentials and validates returned DID',
  assert.equal((await resolveRibbonIdentity({handle,fetchImpl:async()=>({ok:true,json:async()=>({did:'bad'})})})).state,'identity_unverified');
  assert.equal((await resolveRibbonIdentity({handle,fetchImpl:async()=>{throw Error('network unavailable')}})).state,'identity_unavailable');
 });
+
+test('regional PDS compatibility retains strict origin and identity checks',async()=>{
+ for(const [origin,state] of [
+ ['https://fixture.us-east.host.bsky.network','connected'],
+ ['https://fixture.eu-west.host.bsky.network','connected'],
+ ['https://fixture.us-east.host.bsky.network.evil.example','pds_unverified'],
+ ['https://fixture.us-east.host.bsky.network/extra','pds_unverified'],
+ ['http://fixture.us-east.host.bsky.network','pds_unverified'],
+ ['https://fixture.us-east.host.bsky.network:8080','pds_unverified'],
+ ['https://user@fixture.us-east.host.bsky.network','pds_unverified']]){
+  const f=fixture({didDoc:{id:did,service:[{id:'#atproto_pds',type:'AtprotoPersonalDataServer',serviceEndpoint:origin}]}});
+  const r=await openRibbonSession({...args,fetchImpl:f.fetchImpl});
+  assert.equal(r.state,state);if(state==='connected')assert.equal(r.session.origin,origin);
+ }
+});
