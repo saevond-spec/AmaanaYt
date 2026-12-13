@@ -54,6 +54,27 @@ function isConflict(error) {
   return [404, 409, 412].includes(Number(error?.status || error?.code));
 }
 
+// Use only the same Gemini endpoint and existing SEO model fallback. Select
+// on the next scheduled attempt, never add an immediate provider request.
+function selectTranslationModel(env, state) {
+  const primary = env.SEO_AI_MODEL;
+  let isGemini = false;
+  try {
+    const url = new URL(env.SEO_AI_BASE_URL || 'https://api.openai.com/v1');
+    isGemini = url.protocol === 'https:' &&
+      url.hostname === 'generativelanguage.googleapis.com' &&
+      !url.username && !url.password && !url.port;
+  } catch {}
+  if (!isGemini) return primary;
+  const fallback = env.SEO_AI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  if (!fallback || fallback === primary) return primary;
+  const current = state.translationModel === fallback ? fallback : primary;
+  if (state.lastError === 'Japanese translation provider returned HTTP 503') {
+    return current === primary ? fallback : primary;
+  }
+  return current;
+}
+
 function createJapaneseLocalizationWorker({
   store,
   youtube,
@@ -99,10 +120,10 @@ function createJapaneseLocalizationWorker({
     return (await store.getJapaneseLocalizationAutopilotState())?.enabled === true;
   }
 
-  async function makeTranslations(entries) {
+  async function translateWithModel(entries, model) {
     return translate(entries, {
       apiKey: env.SEO_AI_API_KEY,
-      model: env.SEO_AI_MODEL,
+      model,
       baseUrl: env.SEO_AI_BASE_URL || 'https://api.openai.com/v1',
       timeoutMs: env.SEO_AI_TIMEOUT_MS
     });
@@ -140,6 +161,9 @@ function createJapaneseLocalizationWorker({
       return writeState(state);
     }
 
+    const selectedModel = selectTranslationModel(env, state);
+    const makeTranslations = entries => translateWithModel(entries, selectedModel);
+    state.translationModel = selectedModel;
     lastRunAt = now();
     state.status = 'running';
     state.lastError = null;
@@ -413,6 +437,7 @@ module.exports = {
   DEFAULT_RUN_UPDATE_LIMIT,
   hasJapaneseLocalization,
   normalizeState,
+  selectTranslationModel,
   createJapaneseLocalizationWorker
 };
 
