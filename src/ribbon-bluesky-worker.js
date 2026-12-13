@@ -3,6 +3,7 @@
 const {publishOne}=require('./ribbon-bluesky-publisher');
 const {claimWrite,saveVerifiedReceipt}=require('./ribbon-bluesky-intent-store');
 const {outreachCandidates,outreachDraft}=require('./community-outreach');
+const {lookupPublicRibbonVideo}=require('./ribbon-public-feed');
 // Reuse the existing read-only YouTube metadata API; exactly one video lookup.
 // No extra OAuth scopes, search queries, video downloads or YouTube writes.
 async function lookupRibbonVideo(youtube,videoId){
@@ -20,12 +21,17 @@ async function runRibbonBlueskyOnce({store,youtube,liveVideoLookup,videoId,desti
     destination?.ownerApproved!==true||destination?.kind!=='owned_channel'||destination?.platform!=='bluesky'||
     destination?.accountDid!==process.env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID||
     session?.did!==destination?.accountDid)return held('not_authorized');
- const lookup=typeof liveVideoLookup==='function'?liveVideoLookup:youtube? id=>lookupRibbonVideo(youtube,id):null;
+ // Public mode does not call the YouTube Data API even if its client is supplied.
+ const publicMode=process.env.AMAANA_RIBBON_PUBLIC_FEED_ONLY==='true';
+ const lookup=publicMode? id=>lookupPublicRibbonVideo(id,{fetchImpl}):typeof liveVideoLookup==='function'?liveVideoLookup:youtube? id=>lookupRibbonVideo(youtube,id):null;
  if(!store||!lookup||!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))return held('connection_required');
  // Live owner-channel and privacy lookup is required rather than relying on a stale catalog.
  try{
   const row=await lookup(videoId);
   if(row?.videoId!==videoId)return held('ineligible');
+  // Public-only evidence cannot establish instantaneous privacy with API-level certainty.
+  // This mode is discovery/readback only until a separate owner-approved policy is implemented.
+  if(publicMode)return {...held('public_candidate_verified'),videoId,publicEvidence:row.publicEvidence};
   const candidate=outreachCandidates([row],now)[0];
   if(!candidate||!outreachDraft(candidate,destination,now))return held('ineligible');
   const reservation=await store.reserveRibbonBlueskyIntent({accountDid:session.did,videoId,enabled:true,ownerApproved:true});
