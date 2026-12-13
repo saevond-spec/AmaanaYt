@@ -1129,6 +1129,16 @@ async function countPublicSeoVideos(channelId) {
   return result.rows[0]?.count || 0;
 }
 
+async function ribbonPublicCatalogMatches(channelId,videoIds){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(videoIds)||videoIds.length>50||
+     videoIds.some(id=>!/^[A-Za-z0-9_-]{11}$/.test(id)))throw Error('Invalid Ribbon catalog scope');
+  if(!videoIds.length)return [];
+  await init();
+  const r=await pool.query(`SELECT video_id AS "videoId",source FROM amaana_seo_packages
+    WHERE video_id=ANY($2::text[]) AND source->>'channelId'=$1 AND source->>'privacyStatus'='public'`,[channelId,[...new Set(videoIds)]]);
+  return r.rows;
+}
+
 async function communityOutreachCandidates(channelId){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid outreach channel');
   await init();
@@ -2388,6 +2398,7 @@ module.exports = {
   listSeoVideos,
   countPublicSeoVideos,
   communityOutreachCandidates,
+  ribbonPublicCatalogMatches,
   reserveRibbonBlueskyIntent,
   listPublicSeoMetadata,
   listYoutubeSearchCandidates,
