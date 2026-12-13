@@ -40,7 +40,7 @@ const actions=Object.freeze({
 36:['owner','Review database pool pressure and connection limits','database_pool'],
 37:['local','Measure process uptime and deployment continuity','uptime'],
 38:['owner','Inspect available host HTTP metrics; do not invent missing samples','http_metrics'],
-39:['owner','Verify authorized TikTok delivery receipt','tiktok_receipt'],
+39:['owner','Coordinate permission-based community promotion, public video candidates and authorized TikTok delivery receipts','tiktok_receipt'],
 40:['owner','Review owner session policy without weakening authentication','session'],
 41:['owner','Run separate scoped application security audit','security'],
 42:['studio_owner','Resolve regular-video Studio action queue with verified access','authorization']
