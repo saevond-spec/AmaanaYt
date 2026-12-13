@@ -11,14 +11,18 @@ async function independentRibbonCycle({store,env=process.env,now=Date.now(),fetc
  if(!/^did:plc:[a-z2-7]{24}$/.test(did||'')||!(env.AMAANA_RIBBON_BLUESKY_APP_PASSWORD||env.Bluesky)||!env.AMAANA_RIBBON_BLUESKY_HANDLE)return held('credentials_required');
  if(!Number.isFinite(checked)||checked>now||now-checked>7*86400000)return held('rules_review_required');
  try{
-  const cached=await store.communityOutreachCandidates(CHANNEL);
   const feed=await readPublicFeed({fetchImpl});
   if(!feed.length)return held('public_feed_unavailable');
-  const publicCandidates=outreachCandidates(feed,now);
-  const catalog=new Map(cached.map(x=>[x.videoId,x]));
-  // Only promote matching fresh public listings already present in the owned catalog.
-  const candidates=publicCandidates.filter(x=>catalog.get(x.videoId)?.game===x.game);
-  if(!candidates.length)return held('no_matching_public_candidate');
+  const cached=await store.ribbonPublicCatalogMatches(CHANNEL,feed.map(x=>x.videoId));
+  const catalog=new Map(cached.filter(x=>x.source?.channelId===CHANNEL&&x.source?.privacyStatus==='public').map(x=>[x.videoId,x]));
+  // Match all current feed IDs before imposing the ten-candidate limit.
+  const matching=feed.filter(x=>catalog.has(x.videoId));
+  const publicCandidates=outreachCandidates(matching,now);
+  const candidates=publicCandidates.filter(x=>{
+   const cachedGame=outreachCandidates([catalog.get(x.videoId)],now)[0]?.game;
+   return !cachedGame||cachedGame===x.game;
+  });
+  if(!candidates.length)return {...held('no_matching_public_candidate'),feedCount:feed.length,catalogMatchCount:matching.length,recognizedGameCount:publicCandidates.length};
   // Skip all previously attempted or verified videos. Never retry an uncertain write here.
   const prior=await store.pool.query('SELECT video_id FROM amaana_ribbon_bluesky_intents WHERE channel_id=$1 AND account_did=$2',[CHANNEL,did]);
   const seen=new Set(prior.rows.map(x=>x.video_id));
