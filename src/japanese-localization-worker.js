@@ -179,7 +179,7 @@ function createJapaneseLocalizationWorker({
       const {planBilingualGamePlaylist,verifyBilingualReadback}=require('./bilingual-game-playlists');
       state.bilingualCheckedAt=timestamp();
       state=await writeState(state);
-      let changed=0,verified=0,attempted=0;
+      let changed=0,verified=0,attempted=0,failed=false;
       try{
         if(await stateIsEnabled()){
           const channel=await callYouTubeDataApi(store,()=>youtube.channelSeo(),now());
@@ -197,13 +197,15 @@ function createJapaneseLocalizationWorker({
               state.updatesToday++;
               state.totalUpdated++;
               state=await writeState(state);
-              const actual=(await callYouTubeDataApi(store,()=>youtube.listOwnedPlaylists(),now())).find(p=>p.id===item.id);
+              let actual=null,readError=null;
+              try{actual=(await callYouTubeDataApi(store,()=>youtube.listOwnedPlaylists(),now())).find(p=>p.id===item.id);}catch(error){readError=error;}
               const ok=verifyBilingualReadback(item,actual,result.plan);
               verified+=Number(ok);
               state.verifiedTotal=(Number(state.verifiedTotal)||0)+Number(ok);
               state.unverifiedTotal=(Number(state.unverifiedTotal)||0)+Number(!ok);
               state.lastVerification={kind:'playlist_bilingual',id:item.id,verified:ok,at:timestamp()};
               state=await writeState(state);
+              if(readError)throw readError;
             }catch(error){
               if(isConflict(error))continue;
               throw error;
@@ -211,13 +213,14 @@ function createJapaneseLocalizationWorker({
           }
         }
       }catch(error){
+        failed=true;
         logger.warn?.('Bilingual game playlist pass deferred: '+Number(error?.status||error?.code||0));
       }
       state.bilingualLastRun={attempted,changed,verified,at:timestamp()};
       state=await writeState(state);
       logger.info?.(JSON.stringify({event:'amaana_bilingual_playlist_readback',attempted,changed,verified,providerCalls:0}));
       // Do not run another write batch if this pass attempted any update.
-      if(attempted||providerHeld)return state;
+      if(attempted||providerHeld||failed)return state;
     }
     if(providerHeld)return state;
     const selectedModel = selectTranslationModel(env, state);
