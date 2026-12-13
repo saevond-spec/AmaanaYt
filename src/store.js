@@ -293,6 +293,8 @@ async function claimAccessibilityAudit(channelId,quotaDate,limit=4){
          OR (a.evidence->'translationPreparation'->>'state'='unverified' AND a.checked_at<NOW()-INTERVAL '7 days')
          OR (a.evidence->'translationPreparation' IS NULL AND a.checked_at<NOW()-INTERVAL '1 hour'))))
       ORDER BY CASE WHEN a.state='observed' THEN 0 WHEN a.state IN ('retry','claimed','blocked') THEN 1 ELSE 2 END,
+        CASE WHEN $2::boolean AND p.source->>'captionAvailable'='true' THEN 0
+          WHEN p.source->>'captionAvailable' IS NULL THEN 1 ELSE 2 END,
         CASE WHEN a.video_id IS NOT NULL THEN a.checked_at END ASC NULLS LAST,
         p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT 1`,[channelId,preparationAvailable])).rows[0];
     if(!candidate){await client.query('COMMIT');return null;}
