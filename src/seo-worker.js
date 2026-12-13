@@ -80,6 +80,21 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   let youtubeAuthBlockedUntil = 0;
   let catalogScanIncomplete = false;
   let lastDiagnostic = null;
+  // Explicit, bounded owner-content review; shares the existing analysis slot and provider cooldown.
+  let reviewedTarget = null;
+  let nextTargetReviewAt = 0;
+  function reportTargetReview(videoId, analysis) {
+    if (!analysis || !analysis.model || typeof analysis.summary !== 'string') return false;
+    logger.info?.(JSON.stringify({ event: 'amaana_youtube_content_review', videoId,
+      model: analysis.model, source: 'youtube_video_analysis',
+      summary: analysis.summary.slice(0, 1000),
+      visualContext: String(analysis.visualContext || '').slice(0, 700),
+      moments: (Array.isArray(analysis.moments) ? analysis.moments : []).slice(0, 8)
+        .map(m => ({time: String(m.time || '').slice(0, 12), detail: String(m.detail || '').slice(0, 180), approximate: true})),
+      clipTimestampsVerified: false, rendered: false }));
+    reviewedTarget = videoId;
+    return true;
+  }
   let legacyTagRecoveryChecked = false;
   let quotaResumeTimer = null;
   let quotaResumeAt = 0;
@@ -557,13 +572,31 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           typeof store.listSeoNeedsAnalysis === 'function' &&
           typeof store.stageSeoEvidenceRefresh === 'function') {
         const limit = Math.min(analysisBatchSize, analysisSharesSeoQuota ? 1 : 2);
-        const candidates = await store.listSeoNeedsAnalysis(limit);
+        let candidates = await store.listSeoNeedsAnalysis(limit);
+        const targetId = String(env.AMAANA_YOUTUBE_REVIEW_VIDEO_ID || '').trim();
+        // Restrict the review to the actual configured creator channel and public completed uploads.
+        if (/^[A-Za-z0-9_-]{11}$/.test(targetId) && channel.id === 'UC8C-RJ78JgAYHcNzptz2r7w' &&
+            reviewedTarget !== targetId && Date.now() >= nextTargetReviewAt) {
+          nextTargetReviewAt = Date.now() + 6 * 60 * 60 * 1000;
+          const live = await callYouTubeDataApi(store, () => youtube.getVideo(targetId));
+          if (live?.snippet?.channelId === channel.id && live?.status?.privacyStatus === 'public' &&
+              (!live.snippet.liveBroadcastContent || live.snippet.liveBroadcastContent === 'none')) {
+            const cached = await store.getVideoAnalysis(targetId);
+            if (!reportTargetReview(targetId, cached?.analysis)) {
+              candidates = [{videoId: targetId, source: normalizeSource(live), ownerContentReview: true},
+                ...(candidates || []).filter(item => item.videoId !== targetId)];
+            }
+          } else {
+            logger.warn?.(JSON.stringify({event: 'amaana_youtube_content_review_blocked',
+              videoId: targetId, reason: 'not_owned_public_completed_video'}));
+          }
+        }
         let analyzed = 0;
         let staged = 0;
         for (const candidate of (candidates || []).slice(0, limit)) {
           if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
           try {
-            if (typeof youtube.getVideo === 'function') {
+            if (!candidate.ownerContentReview && typeof youtube.getVideo === 'function') {
               const live = await callYouTubeDataApi(store, () => youtube.getVideo(candidate.videoId));
               if (live?.snippet?.channelId !== channel.id || live?.status?.privacyStatus !== 'public') continue;
               if (live.snippet.liveBroadcastContent && live.snippet.liveBroadcastContent !== 'none') continue;
@@ -571,7 +604,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             const analysis = await videoAnalysis(candidate, state);
             if (analysis) {
               analyzed += 1;
-              if (await store.stageSeoEvidenceRefresh(candidate)) staged += 1;
+              if (candidate.ownerContentReview) reportTargetReview(candidate.videoId, analysis);
+              else if (await store.stageSeoEvidenceRefresh(candidate)) staged += 1;
             }
           } catch (error) {
             if (!error.sharedProviderRateLimit) throw error;
