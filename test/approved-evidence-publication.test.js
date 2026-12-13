@@ -32,3 +32,26 @@ test('renewed consent does not bypass an uncertain existing receipt or expired w
  const expired=createApprovedEvidencePublication({store,preview,now:()=>Date.parse('2026-12-14T18:02:01Z'),logger:{info(){}}});
  await expired.run();assert.equal(reads,1);assert.equal(previewReads,0);
 });
+
+test('completed publication receipt gets a fresh identity and visibility check without writes',async()=>{
+ const id='47053ed9-ec05-4f59-a68e-54c2e947090a',hash='47053ed9ec05cf59368e54c2e947090ab1cbfe66177c08aa8a24023bb090b80b';
+ const videoId='abcdefghijk',channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ for(const privacyStatus of ['public','private']){
+  let reads=0;const events=[];
+  const store={getDraft:async()=>({id,ownerApprovedEvidenceHash:hash,sourceType:'twitch_vod',discoverySource:'owner_approved_evidence_short',youtubeVideoId:videoId,publicationStatus:'published',previewPublicReadback:true}),updateDraft:async()=>{throw Error('unexpected mutation');}};
+  const youtube={getVideo:async requested=>{reads++;assert.equal(requested,videoId);return {id:videoId,snippet:{channelId},status:{privacyStatus}};},uploadPrivate:async()=>{throw Error('unexpected upload');},publish:async()=>{throw Error('unexpected publish');}};
+  const job=createApprovedEvidencePublication({store,youtube,now:()=>Date.parse('2026-12-13T18:03:00Z'),logger:{info:s=>events.push(JSON.parse(s))}});
+  await job.run();await job.run();
+  assert.equal(reads,1);assert.equal(events[0].state,'checking_receipt');
+  assert.equal(events[1].state,privacyStatus==='public'?'public_verified':'published_receipt_no_longer_verified');
+  if(privacyStatus==='public')assert.equal(events[1].existingReceipt,true);
+ }
+});
+test('receipt lookup failure reports its stage before any follow-up operations',async()=>{
+ let reads=0;const events=[];
+ const store={getDraft:async()=>{reads++;throw Object.assign(Error('lookup unavailable'),{status:503});}};
+ const job=createApprovedEvidencePublication({store,now:()=>Date.parse('2026-12-13T18:03:00Z'),logger:{info:s=>events.push(JSON.parse(s))}});
+ await job.run();assert.equal(reads,1);
+ assert.deepEqual(events.map(e=>e.state),['checking_receipt','blocked']);
+ assert.equal(events[1].stage,'receipt_lookup');assert.equal(events[1].httpStatus,503);
+});

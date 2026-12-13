@@ -27,30 +27,45 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
  async function run(){
   const t=now();if(running||finished||!consentActive(t)||t-last<30000)return;
   running=true;last=t;
+  let stage='receipt_lookup';
   try{
+   log('checking_receipt');
    let d=await store.getDraft(ID);
    if(d&&!receiptMatches(d)){log('receipt_identity_conflict');finished=true;return;}
    if(d?.status==='excluded_by_owner'||['excluded','ambiguous','publishing'].includes(d?.publicationStatus)||d?.status==='preview_upload_uncertain'||d?.youtubeUploadIntentId&&!d?.youtubeVideoId){log('reconciliation_or_exclusion_hold');return;}
-   if(d?.publicationStatus==='published'&&d.previewPublicReadback===true){finished=true;return;}
+   stage='quota_check';
    const block=await getYouTubeDataApiQuotaBlock(store,t);
    if(block&&block.blockedUntil+60000>t){log('quota_deferred');return;}
+   if(d?.publicationStatus==='published'&&d.previewPublicReadback===true){
+    stage='existing_public_readback';
+    if(!validId(d.youtubeVideoId)){log('published_receipt_identity_unverified');finished=true;return;}
+    const current=await api(()=>youtube.getVideo(d.youtubeVideoId));
+    if(publicReceipt(current,d.youtubeVideoId))log('public_verified',{videoId:d.youtubeVideoId,url:'https://youtu.be/'+d.youtubeVideoId,existingReceipt:true});
+    else log('published_receipt_no_longer_verified');
+    finished=true;return;
+   }
    if(!d?.youtubeVideoId){
+    stage='preview_evidence';
     const e=await preview.publicationEvidence();
     if(!e){log('awaiting_verified_preview');return;}
     if(e.sha256!==HASH||Math.abs(e.duration-13.01)>.02||e.plan.eventType!=='fight'){log('approved_hash_mismatch');finished=true;return;}
     const hash=crypto.createHash('sha256');for await(const b of fs.createReadStream(e.file))hash.update(b);
     if(hash.digest('hex')!==HASH){log('approved_file_mismatch');finished=true;return;}
     if(sourceBlocked(await store.listDrafts(),e)){log('source_excluded_or_duplicate_uncertain');finished=true;return;}
+    stage='approval_scope';
     if(!await youtube.canApprove()){log('approval_scope_missing');return;}
     const channel=await api(()=>youtube.channelSeo());
     if(channel.id!==CHANNEL){log('wrong_youtube_channel');finished=true;return;}
     await api(()=>youtube.assertTargetChannel(CHANNEL));
     const description='A short gameplay fight moment from my Twitch footage. Original gameplay audio.\nSource: https://clips.twitch.tv/'+e.plan.clipId+'\n#Gaming #Shorts';
+    stage='draft_receipt';
     if(!d)d=await store.addDraft({id:ID,sourceType:'twitch_vod',discoverySource:'owner_approved_evidence_short',vodId:e.vodId,twitchClipId:e.plan.clipId,twitchBroadcasterId:e.owner,twitchEditorId:e.owner,duration:e.duration,title:TITLE,description,tags:TAGS,ownerApprovedEvidenceHash:HASH,previewRenderSha256:HASH,mediaValidation:'passed',status:'preview_preparing',publicationStatus:'pending',autoPublishEligible:false,createdAt:new Date(t).toISOString()});
-    if(!receiptMatches(d)||d.twitchClipId!==e.plan.clipId||String(d.vodId)!==e.vodId||!consentActive(now()))return;
+    if(!receiptMatches(d)||d.twitchClipId!==e.plan.clipId||String(d.vodId)!==e.vodId||!consentActive(now())){log('draft_identity_or_consent_hold');return;}
+    stage='upload_claim';
     const uploaded=await api(async()=>{
      const c=await store.claimYoutubeUpload(ID,crypto.randomUUID(),new Date(now()).toISOString(),{title:TITLE,description,duration:e.duration});
-     if(!c.claimed)return null;
+     if(!c.claimed){log('upload_claim_not_acquired');return null;}
+     stage='private_upload';log('private_upload_started');
      return youtube.uploadPrivate({filePath:e.file,title:TITLE,description,tags:TAGS,madeForKids:false});
     });
     if(!uploaded)return;
@@ -58,7 +73,8 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
     d=await store.updateDraft(ID,{youtubeVideoId:uploaded.id,youtubeUploadIntentId:null,youtubeUploadIntentCreatedAt:null,status:'awaiting_owner_approval',productionState:'ready'});
     log('private_upload_accepted',{videoId:uploaded.id});
    }
-   if(!receiptMatches(d)||!validId(d.youtubeVideoId))return;
+   if(!receiptMatches(d)||!validId(d.youtubeVideoId)){log('upload_receipt_identity_unverified');return;}
+   stage='upload_readback';
    const v=await api(()=>youtube.getVideo(d.youtubeVideoId));
    if(publicReceipt(v,d.youtubeVideoId)&&d.publicationStatus==='published'){
     await store.updateDraft(ID,{previewPublicReadback:true});log('public_verified',{videoId:d.youtubeVideoId,url:'https://youtu.be/'+d.youtubeVideoId});finished=true;return;
@@ -74,9 +90,11 @@ function createApprovedEvidencePublication({store,twitch,youtube,preview,now=Dat
    if(publicReceipt(current,d.youtubeVideoId)){await store.updateDraft(ID,{previewPublicReadback:true});log('public_verified',{videoId:d.youtubeVideoId,url:'https://youtu.be/'+d.youtubeVideoId});finished=true;}
    else log('public_readback_pending');
   }catch(e){
-   const d=await store.getDraft(ID).catch(()=>null);
-   if(receiptMatches(d)&&!d.youtubeVideoId&&d.youtubeUploadIntentId)await store.updateDraft(ID,{status:'preview_upload_uncertain'}).catch(()=>{});
-   log('blocked',{httpStatus:Number(e.status)||null,quotaBlocked:Boolean(e.youtubeDataApiQuotaBlock)});
+   log('blocked',{stage,httpStatus:Number(e.status)||null,quotaBlocked:Boolean(e.youtubeDataApiQuotaBlock)});
+   if(stage==='upload_claim'||stage==='private_upload'){
+    const d=await store.getDraft(ID).catch(()=>null);
+    if(receiptMatches(d)&&!d.youtubeVideoId&&d.youtubeUploadIntentId)await store.updateDraft(ID,{status:'preview_upload_uncertain'}).catch(()=>{});
+   }
   }finally{running=false;}
  }
  return {run};
