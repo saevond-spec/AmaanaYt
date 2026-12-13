@@ -18,7 +18,7 @@ const actions=Object.freeze({
 14:['local','Measure cached footage analysis coverage','analysis_coverage'],
 15:['worker','Run existing bounded playlist backlog assignment and record actual results','playlist_coverage'],
 16:['worker','Start existing archive discovery worker with unchanged source policy','archive'],
-17:['local','Check stale receipts for safe regeneration through existing SEO worker','seo_receipts'],
+17:['worker','Recover expired SEO processing leases for the verified channel; preserve active claims and retry hold','seo_receipts'],
 18:['local','Check provider retry timestamp without resetting backoff','retry'],
 19:['local','Check shared quota hold without forcing writes','quota'],
 20:['worker','Check production database health through existing health handler','health'],
