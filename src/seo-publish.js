@@ -370,7 +370,7 @@ async function youtubeThumbnailImage(video, fetchImpl = fetch) {
   throw lastError || problem('YouTube thumbnail image could not be downloaded', 502);
 }
 
-async function uploadSeoThumbnail(videoId, video, item, { youtube, fetchImpl, renderThumbnail, selection }) {
+async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchImpl, renderThumbnail, selection }) {
   const choice = selection || thumbnailChoiceFor(item);
   const headline = choice?.headline;
   if (!headline) return { state: 'skipped', reason: 'No supported, evidence-grounded thumbnail text is available' };
@@ -387,7 +387,24 @@ async function uploadSeoThumbnail(videoId, video, item, { youtube, fetchImpl, re
       sourceWidth: image.width, sourceHeight: image.height });
     const output = await fs.readFile(outputPath);
     const quality = verifyThumbnailOutput(output);
-    await youtube.setThumbnail(videoId, outputPath);
+    let intent=null;
+    if(typeof store?.claimThumbnailIntent==='function'){
+      intent=await store.claimThumbnailIntent(video.snippet?.channelId,videoId,quality);
+      if(!intent)return {state:'skipped',reason:'Existing thumbnail write or reconciliation hold prevents duplicate editing'};
+    }
+    try{
+      await youtube.setThumbnail(videoId, outputPath);
+    }catch(error){
+      if(intent){
+        const status=Number(error?.response?.status||error?.status);
+        // An explicit rate-limit rejection can retry; ambiguous outcomes never do.
+        await store.finishThumbnailIntent(intent,status===429?'rejected':'uncertain').catch(()=>{});
+      }
+      throw error;
+    }
+    if(intent&&!await store.finishThumbnailIntent(intent,'accepted')){
+      return {state:'skipped',reason:'Thumbnail upload accepted but durable receipt requires reconciliation',quality};
+    }
     return { state: 'applied', headline, selection: choice.selection, quality };
   } finally {
     await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
@@ -570,7 +587,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     if (thumbnailWritePending && metadata?.state !== 'retry') {
       try {
         const result = await uploadSeoThumbnail(videoId, video, item, {
-          youtube, fetchImpl, renderThumbnail, selection: selectedThumbnail
+          store, youtube, fetchImpl, renderThumbnail, selection: selectedThumbnail
         });
         thumbnail = result;
         if (result.state === 'applied') logger.info?.('SEO thumbnail applied to public video ' + videoId);
