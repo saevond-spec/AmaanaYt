@@ -44,3 +44,18 @@ test('exact matching uses fresh feed description and skips already attempted vid
  const result=await independentRibbonCycle({env,now,store:{ribbonPublicCatalogMatches:async(channel,ids)=>{assert.equal(channel,CHANNEL);assert.deepEqual(ids,[videoId]);return [{videoId,source:{channelId:CHANNEL,privacyStatus:'public',title:'GTA VI gameplay',publishedAt:'2026-12-13T10:00:00Z'}}];},pool:{query:async(sql)=>({rows:sql.includes('write_attempted_at')?[]:[{video_id:videoId}]})}},fetchImpl:async(url)=>{reads++;assert.ok(url.includes('/feeds/videos.xml'));return new Response(xml,{headers:{'content-type':'application/atom+xml'}});}});
  assert.equal(result.state,'no_new_candidate');assert.equal(reads,1);
 });
+
+test('daily cap survives restart and skips feed and credential exchange',async()=>{
+ const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true',AMAANA_RIBBON_BLUESKY_ACCOUNT_DID:'did:plc:abcdefghijklmnopqrstuvwx',AMAANA_RIBBON_BLUESKY_HANDLE:'fixture.bsky.social',Bluesky:'test-test-test-test',AMAANA_RIBBON_RULES_CHECKED_AT:'2026-12-13'};
+ const now=Date.parse('2026-12-13T20:00:00Z');let calls=0,queries=0;
+ const store={pool:{query:async(sql,args)=>{queries++;assert.deepEqual(args,[CHANNEL,env.AMAANA_RIBBON_BLUESKY_ACCOUNT_DID]);return {rows:sql.includes("INTERVAL '24 hours'")?[{}]:[]};}}};
+ const fetchImpl=async()=>{calls++;throw Error('network must not run');};
+ for(let i=0;i<2;i++)assert.equal((await independentRibbonCycle({store,env,now,fetchImpl})).state,'daily_limit');
+ assert.equal(calls,0);assert.equal(queries,4);
+});
+test('expired rules review holds new posts before any external request',async()=>{
+ const env={AMAANA_RIBBON_BLUESKY_ENABLED:'true',AMAANA_RIBBON_PUBLIC_FEED_ONLY:'true',AMAANA_RIBBON_INDEPENDENT_PUBLISH:'true',AMAANA_RIBBON_BLUESKY_ACCOUNT_DID:'did:plc:abcdefghijklmnopqrstuvwx',AMAANA_RIBBON_BLUESKY_HANDLE:'fixture.bsky.social',Bluesky:'test-test-test-test',AMAANA_RIBBON_RULES_CHECKED_AT:'2026-12-01'};
+ const now=Date.parse('2026-12-13T20:00:00Z');let calls=0;
+ const result=await independentRibbonCycle({env,now,store:{pool:{query:async()=>({rows:[]})}},fetchImpl:async()=>{calls++;throw Error('unexpected');}});
+ assert.equal(result.state,'rules_review_required');assert.equal(calls,0);
+});
