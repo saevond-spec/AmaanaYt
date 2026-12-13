@@ -118,3 +118,16 @@ test('in-flight negative storage read cannot bypass a newly published quota bloc
  await assert.rejects(pending,/paused until/);
  assert.equal(calls,0);
 });
+
+test('a shared pause propagates the original deadline instead of starting a new cooldown',async()=>{
+ const t=Date.parse('2026-12-13T20:00:00Z'),until=Date.parse('2026-12-14T08:00:00Z');
+ const store={getYoutubeDataApiQuotaBlock:async()=>({blockedUntil:new Date(until).toISOString(),reason:'daily quota exceeded'})};
+ let calls=0;
+ await assert.rejects(callYouTubeDataApi(store,async()=>{calls++;},t),error=>{
+  assert.equal(isYouTubeQuotaError(error),true);
+  assert.equal(youtubeQuotaRetryAt(error,t),until);
+  assert.equal(youtubeQuotaRetryAt(error,until),null);
+  return true;
+ });
+ assert.equal(calls,0);
+});
