@@ -1138,3 +1138,19 @@ test('SEO final tag merge never reintroduces creator aliases from old tags',()=>
  assert.deepEqual(edit.tags.filter(t=>/^@?saevond$/i.test(t)),['@saevond']);
  assert.ok(edit.tags.includes('existing keyword'));
 });
+
+test('catalog guard permits only lossless canonical creator normalization on the designated channel',()=>{
+ const {assertVideoMatchesCatalog}=require('../src/seo-publish');
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ const base=item();const row={...base,source:{...base.source,channelId,tags:['ARC Raiders','Saevond','gameplay']}};
+ const video={id:row.videoId,snippet:{...row.source,categoryId:'20',tags:['ARC Raiders','gameplay','@saevond']},status:{privacyStatus:'public'}};
+ assert.doesNotThrow(()=>assertVideoMatchesCatalog(video,channelId,row));
+ for(const tags of [['ARC Raiders','@saevond'],['ARC Raiders','gameplay','@saevond','extra'],['ARC Raiders','gameplay','Saevond','@saevond'],undefined]){
+  assert.throws(()=>assertVideoMatchesCatalog({...video,snippet:{...video.snippet,tags}},channelId,row),/metadata changed/);
+ }
+ assert.throws(()=>assertVideoMatchesCatalog({...video,snippet:{...video.snippet,title:'New owner title'}},channelId,row),/metadata changed/);
+ assert.throws(()=>assertVideoMatchesCatalog({...video,snippet:{...video.snippet,description:'New owner description'}},channelId,row),/metadata changed/);
+ assert.throws(()=>assertVideoMatchesCatalog({...video,status:{privacyStatus:'private'}},channelId,row),/visibility changed/);
+ const other='other-channel';
+ assert.throws(()=>assertVideoMatchesCatalog({...video,snippet:{...video.snippet,channelId:other}},other,{...row,source:{...row.source,channelId:other}}),/metadata changed/);
+});

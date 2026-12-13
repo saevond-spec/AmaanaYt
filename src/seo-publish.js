@@ -87,9 +87,11 @@ function assertVideoMatchesCatalog(video, channelId, item) {
   if (video.status?.privacyStatus !== privacyStatus) {
     throw problem('Video visibility changed since the catalog scan', 409);
   }
+  const canonicalCreatorOnly = channelId === 'UC8C-RJ78JgAYHcNzptz2r7w' &&
+    require('./seo-tag-drift').losslessCreatorNormalization(item.source.tags, video.snippet.tags);
   if (video.snippet.title !== item.source.title ||
       (video.snippet.description || '') !== (item.source.description || '') ||
-      !sameTags(video.snippet.tags, item.source.tags)) {
+      (!sameTags(video.snippet.tags, item.source.tags) && !canonicalCreatorOnly)) {
     throw problem('YouTube metadata changed since the package was generated', 409);
   }
   if (!video.snippet.categoryId) throw problem('YouTube did not return the video category', 409);
