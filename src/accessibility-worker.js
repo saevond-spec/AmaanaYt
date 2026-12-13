@@ -31,6 +31,7 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==claim.videoId||rows[0].snippet?.channelId!==CHANNEL||rows[0].status?.privacyStatus!=='public')throw Object.assign(Error('Video identity unverified'),{status:409});
     const tracks=await call(()=>youtube.listAccessibilityCaptionTracks(claim.videoId));
     evidence=captionEvidence(claim.videoId,tracks);
+    evidence.reportedCaptionAvailability=['true','false'].includes(rows[0].contentDetails?.caption)?rows[0].contentDetails.caption==='true':null;
     const plan=selectCaptionTranslation(claim.videoId,tracks,priorityLanguages);
     if(plan&&typeof store.reserveCaptionPreparation==='function'&&typeof youtube.readAccessibilityCaptionText==='function'){
      evidence.translationPreparation={state:'held'};
