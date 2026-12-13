@@ -237,6 +237,29 @@ const saveTwitchVodDiscoveryState = (state) => saveEncryptedState('twitch_vod_di
 const getTwitchStreamMetadataState=()=>getEncryptedState('twitch_stream_metadata_v1');
 const saveTwitchStreamMetadataState=state=>saveEncryptedState('twitch_stream_metadata_v1',state);
 
+// One bounded, channel-specific role ledger; per-video work stays in the
+// original queues. Transaction lock prevents overlapping rollout snapshots
+// from replacing newer evidence or creating duplicate role responsibilities.
+async function saveCollectiveRoleBacklog(report){
+  const {reconcileRoleBacklog,CHANNEL}=require('./collective-role-backlog');
+  const key='collective_role_backlog_v1:'+CHANNEL;
+  await init();
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[key]);
+    const current=await client.query('SELECT value FROM amaana_state WHERE key=$1 FOR UPDATE',[key]);
+    const previous=current.rows[0]?.value||null;
+    const next=reconcileRoleBacklog(previous,report);
+    if(next!==previous)await client.query(`INSERT INTO amaana_state(key,value,updated_at) VALUES($1,$2::jsonb,NOW())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`,[key,JSON.stringify(next)]);
+    await client.query('COMMIT');
+    return next;
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+  finally{client.release();}
+}
+
 async function getJapaneseLocalizationAutopilotState() {
   return await getEncryptedState('japanese_localization_autopilot') || {
     enabled: true, status: 'queued', videoPageToken: null, quotaDate: null,
@@ -2148,6 +2171,7 @@ module.exports = {
   saveTwitchVodDiscoveryState,
   getTwitchStreamMetadataState,
   saveTwitchStreamMetadataState,
+  saveCollectiveRoleBacklog,
   getJapaneseLocalizationAutopilotState,
   saveJapaneseLocalizationAutopilotState,
   listDrafts,
