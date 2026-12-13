@@ -27,3 +27,14 @@ test('failed authentication does not attempt session readback or leak error bodi
  const r=await probeRibbonConnection({env,fetchImpl:async()=>{calls++;return {ok:false,status:401,json:async()=>({message:'sensitive fixture'})};}});
  assert.deepEqual(r,{state:'authentication_rejected'});assert.equal(calls,1);
 });
+
+test('existing Render Bluesky secret alias is accepted without returning its value',async()=>{
+ const aliasEnv={...env,Bluesky:'test-test-test-test'};delete aliasEnv.AMAANA_RIBBON_BLUESKY_APP_PASSWORD;
+ let calls=0;
+ const result=await probeRibbonConnection({env:aliasEnv,fetchImpl:async(url,opts)=>{
+  calls++;
+  assert.equal(JSON.parse(opts.body).password,'test-test-test-test');
+  return {ok:false,status:401};
+ }});
+ assert.equal(calls,1);assert.deepEqual(result,{state:'authentication_rejected'});
+});
