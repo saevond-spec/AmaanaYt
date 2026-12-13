@@ -1834,14 +1834,15 @@ async function updateSeoContext(videoId, context) {
 }
 
 // Reclaim only expired generating leases; do not modify queued rows or their priority.
-async function recoverStaleSeoClaims() {
+async function recoverStaleSeoClaims(channelId) {
+  if (typeof channelId !== 'string' || !channelId.trim()) throw new Error('Channel identity required for SEO lease recovery');
   await init();
   const result = await pool.query(`UPDATE amaana_seo_packages
     SET status = 'retry', claim_token = NULL, claimed_at = NULL,
       next_attempt_at = NOW() + INTERVAL '1 hour',
       error = 'Previous processing lease expired; retry scheduled', updated_at = NOW()
-    WHERE status = 'generating'
-      AND COALESCE(claimed_at, last_attempt_at, updated_at, created_at) < NOW() - INTERVAL '20 minutes'`);
+    WHERE status = 'generating' AND source->>'channelId' = $1
+      AND COALESCE(claimed_at, last_attempt_at, updated_at, created_at) < NOW() - INTERVAL '20 minutes'`, [channelId]);
   return result.rowCount;
 }
 

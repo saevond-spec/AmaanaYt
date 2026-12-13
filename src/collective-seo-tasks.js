@@ -1,7 +1,7 @@
 'use strict';
 // Existing SEO worker executes these subtasks on its original cadence.
 // This registry adds bounded, per-task execution receipts, not another scheduler.
-const ids=Object.freeze([15,23]);
+const ids=Object.freeze([15,17,23]);
 function createCollectiveSeoTasks({now=Date.now}={}){
  const last=new Map();
  async function run(id,action){
@@ -11,7 +11,7 @@ function createCollectiveSeoTasks({now=Date.now}={}){
   try{
    const value=await action();
    const receipt={at,finishedAt:new Date(now()).toISOString(),state:'worker_returned'};
-   for(const key of ['attempted','assigned','reviewed','verified','mismatch','readErrors']){
+   for(const key of ['attempted','assigned','reviewed','verified','mismatch','readErrors','recovered']){
     if(Number.isSafeInteger(value?.[key])&&value[key]>=0)receipt[key]=value[key];
    }
    if(value?.quotaBlocked===true)receipt.quotaBlocked=true;
