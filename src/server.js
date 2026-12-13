@@ -1773,6 +1773,20 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
+      if(process.env.AMAANA_RIBBON_INDEPENDENT_PUBLISH==='true'&&process.env.AMAANA_RIBBON_BLUESKY_ENABLED==='true'&&process.env.AMAANA_RIBBON_PUBLIC_FEED_ONLY==='true'){
+        let ribbonRunning=false;
+        const ribbonCycle=async()=>{
+          if(ribbonRunning)return;
+          ribbonRunning=true;
+          try{
+            const result=await require('./ribbon-independent-runner').independentRibbonCycle({store});
+            console.info(JSON.stringify({event:'amaana_ribbon_independent_cycle',...result}));
+          }catch{console.warn('Ribbon independent cycle unavailable');}
+          finally{ribbonRunning=false;}
+        };
+        void ribbonCycle();
+        setInterval(()=>void ribbonCycle(),24*60*60*1000).unref();
+      }
       if(process.env.AMAANA_RIBBON_BLUESKY_AUTH_PROBE==='true'){
         void require('./ribbon-bluesky-auth-probe').probeRibbonConnection()
           .then(({state})=>console.info(JSON.stringify({event:'amaana_ribbon_bluesky_auth_probe',state})))
