@@ -4,7 +4,7 @@ const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const ROLE_COUNT=42;
 // Local evidence lanes are not permission grants. Keep their external repair
 // dependencies and the original worker phase intact.
-const LOCAL_EXECUTION_IDS=new Set([5,6,13,14,18,19,21,22,25,26,27,29,33,34,36,37]);
+const LOCAL_EXECUTION_IDS=new Set([1,3,5,6,7,8,13,14,18,19,21,22,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42]);
 const states=new Set(['blocked','unsupported','remaining','hold_recorded','risk','unverified','observed','none_reported','no_current_hold']);
 const receiptStates=new Set(['scheduler_checked','worker_returned','dispatch_failed','dependency_blocked','read_errors','running']);
 const timestamp=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
