@@ -1649,13 +1649,13 @@ async function listRecentPublicReview(channelId,limit=200,allPublic=false) {
   const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort})
     SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recentReviewFingerprint} AS "evidenceFingerprint", COALESCE(r.fingerprint=${recentReviewFingerprint} AND (r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
       AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR
-        (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR (r.result->>'version' IN ('4','5') AND a.analysis->>'schemaVersion'='1'))),false) AS "narrowRefinement"
+        (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR (r.result->>'version' IN ('4','5') AND a.analysis->>'schemaVersion'='1') OR (r.result->>'version' IN ('4','5','6') AND strpos(COALESCE(p.source->>'description',''),'0:00')>0))),false) AS "narrowRefinement"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
     WHERE r.fingerprint IS DISTINCT FROM ${recentReviewFingerprint} OR (r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
       AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR
-        (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR (r.result->>'version' IN ('4','5') AND a.analysis->>'schemaVersion'='1')))
+        (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR (r.result->>'version' IN ('4','5') AND a.analysis->>'schemaVersion'='1') OR (r.result->>'version' IN ('4','5','6') AND strpos(COALESCE(p.source->>'description',''),'0:00')>0)))
     ORDER BY (r.video_id IS NOT NULL),p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
 }
@@ -1676,8 +1676,8 @@ async function saveRecentPublicReview(entries,channelId,allPublic=false) {
         amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint OR
         (amaana_recent_public_review.result->>'state'='draft_ready'
           AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
-          AND COALESCE(amaana_recent_public_review.result->>'version','') IN ('','1','2','3','4','5')
-          AND EXCLUDED.result->>'version'='6' AND EXCLUDED.result->>'automaticPublication'='false'
+          AND COALESCE(amaana_recent_public_review.result->>'version','') IN ('','1','2','3','4','5','6')
+          AND EXCLUDED.result->>'version'='7' AND EXCLUDED.result->>'automaticPublication'='false'
           AND EXCLUDED.result->>'state'='draft_ready'))
     RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
   return r.rows.map(row=>row.videoId);
@@ -1694,6 +1694,8 @@ async function recentPublicReviewProgress(channelId,allPublic=false) {
       COUNT(*) FILTER(WHERE r.result->>'version'='4' AND r.result->>'substantive'='true')::integer AS "v4SubstantiveDrafts",
       COUNT(*) FILTER(WHERE r.result->>'version'='5' AND r.result->>'substantive'='true')::integer AS "v5SubstantiveDrafts",
       COUNT(*) FILTER(WHERE r.result->'analysisAdvisory'->>'independentVerificationRequired'='true' AND r.result->'analysisAdvisory'->>'automaticPublication'='false')::integer AS "analysisReviewOnlyDrafts",
+      COUNT(*) FILTER(WHERE r.result->>'substantive'='true' AND r.result->'evidence'->>'descriptionOrigin'='existing_chapter_labels')::integer AS "chapterOpeningDrafts",
+      COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' AND strpos(COALESCE(p.source->>'description',''),'0:00')>0)::integer AS "narrowWithChapterMarker",
       COUNT(*) FILTER(WHERE r.result->>'version'='5' AND r.result->>'substantive' IS DISTINCT FROM 'true' AND r.result->>'state'='draft_ready')::integer AS "v5NarrowDrafts",
       COUNT(*) FILTER(WHERE r.result->>'version'='4' AND r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true')::integer AS "v4NarrowDrafts",
       COUNT(*) FILTER(WHERE r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' AND a.analysis->>'schemaVersion'='1')::integer AS "narrowWithCachedAnalysis",
@@ -2359,7 +2361,7 @@ async function listSeoNeedsAnalysis(limit = 20) {
        OR (p.status IN ('queued','retry','ready','needs_review')
         AND a.video_id IS NULL AND r.result->>'state'='draft_ready'
         AND r.result->>'substantive' IS DISTINCT FROM 'true'
-        AND COALESCE(r.result->>'version','') IN ('4','5','6')
+        AND COALESCE(r.result->>'version','') IN ('4','5','6','7')
         AND COALESCE(p.source->>'title','') !~* '(test upload|placeholder|untitled|do not publish)')
       )
     ORDER BY CASE WHEN a.video_id IS NOT NULL THEN 0
