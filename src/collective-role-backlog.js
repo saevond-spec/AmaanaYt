@@ -4,7 +4,7 @@ const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const ROLE_COUNT=42;
 // Local evidence lanes are not permission grants. Keep their external repair
 // dependencies and the original worker phase intact.
-const LOCAL_EXECUTION_IDS=new Set([5,14,34,36]);
+const LOCAL_EXECUTION_IDS=new Set([5,6,13,14,18,19,21,22,25,26,27,29,33,34,36,37]);
 const states=new Set(['blocked','unsupported','remaining','hold_recorded','risk','unverified','observed','none_reported','no_current_hold']);
 const receiptStates=new Set(['scheduler_checked','worker_returned','dispatch_failed','dependency_blocked','read_errors','running']);
 const timestamp=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
@@ -49,7 +49,7 @@ function reconcileRoleBacklog(previous,report){
   const observedAt=timestamp(role.observedAt)||checkedAt;
   const localRegistered=localEnabled&&LOCAL_EXECUTION_IDS.has(role.id);
   const localResult=localRegistered?local.results[role.id]:null;
-  const localState=localResult&&['worker_returned','read_errors'].includes(localResult.state)?localResult.state:'await_local_execution';
+  const localState=localResult&&['worker_returned','read_errors','dependency_blocked'].includes(localResult.state)?localResult.state:'await_local_execution';
   return {id:role.id,name:role.name,phase:task.phase,dependency:task.dependency,
    state,evidenceState:role.state,firstSeenAt:old?.firstSeenAt||checkedAt,
    pendingSince:pending?(old?.pendingSince||checkedAt):null,checkedAt,observedAt,
