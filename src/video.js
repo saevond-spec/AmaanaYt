@@ -57,6 +57,36 @@ function runFfmpeg(args, timeout = 15 * 60 * 1000) {
   });
 }
 
+
+ // Owner-provided source only. A 1080 canvas is not a claim of native
+ // vertical detail when the original footage is landscape.
+function ownedHdShortLayout(media){
+ const {width,height}=media||{};
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width>7680||height>4320)return null;
+ if(width>=1080&&height>=1920&&width/height>=.55&&width/height<=.575)return 'portrait_native';
+ if(width>=1920&&height>=1080&&width/height>=1.7&&width/height<=1.85)return 'landscape_fit';
+ return null;
+}
+async function renderOwnedHdShort(inputPath,outputPath,{start=0,length=10}={}){
+ if(!Number.isFinite(start)||start<0||!Number.isFinite(length)||length<10||length>60)throw Error('Invalid HD clip window');
+ const media=await inspectMedia(inputPath),layout=ownedHdShortLayout(media);
+ if(!layout||start+length>media.durationSeconds+.05)throw Error('Original HD source or clip window insufficient');
+ const filter=layout==='portrait_native'
+  ?'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1'
+  :'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1';
+ // Fit rather than crop away gameplay/UI. No generated soundtrack or claims.
+ await runFfmpeg(['-nostdin','-hide_banner','-v','error','-n','-ss',String(start),'-i',inputPath,
+   '-t',String(length),'-map','0:v:0','-map','0:a:0?','-vf',filter,'-filter_threads','1',
+   '-c:v','libx264','-threads','1','-preset','veryfast','-crf','20','-pix_fmt','yuv420p',
+   '-c:a','aac','-b:a','160k','-movflags','+faststart',outputPath],180000);
+ await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-i',outputPath,'-f','null','-'],60000);
+ const checked=await validateShort(outputPath,length);
+ if(checked.width!==1080||checked.height!==1920||Math.abs(checked.durationSeconds-length)>.3)throw Error('HD output geometry or timeline mismatch');
+ return {width:checked.width,height:checked.height,durationSeconds:checked.durationSeconds,layout,
+  sourceWidth:media.width,sourceHeight:media.height,nativeVerticalSource:layout==='portrait_native',
+  decoded:true,publication:false,visualReviewVerified:false};
+}
+
 // Normalize every source so concat timestamps, codecs and dimensions match.
 async function assembleHighlights(sources, outputPath, segmentDir, expectedDurations = [], targetDurationSeconds = null) {
   const normalized = [];
@@ -511,7 +541,7 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   return {...quality,language:'ja',decoded:true,lightPixels,renderer:'canvas',publicationVerified:false};
 }
 
-module.exports = { convertLandscapeToShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
+module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
   thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage };
