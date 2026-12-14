@@ -80,13 +80,45 @@ function rankRoles(roles){
   return {id:role.id,score:impact(role.id)*weight,action};
  }).sort((a,b)=>b.score-a.score||a.id-b.id);
 }
+
+// Turn existing owned-worker observations into bounded, actionable evidence
+// receipts. Absence/staleness is never interpreted as zero outstanding work.
+function snapshotRoleReceipts(snap,stamp,priorProcess){
+ const receipts={};
+ const count=(v)=>Number.isSafeInteger(v)&&v>=0?v:null;
+ const at=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
+ const observed=at(snap.offline?.checkedAt),age=observed?stamp-Date.parse(observed):Infinity;
+ const fresh=age>=0&&age<=15*60*1000;
+ const put=(id,sourceAt,data)=>{receipts[id]=data?{state:'worker_returned',sourceAt,...data}:{state:'await_local_execution',reason:'missing_or_stale_evidence'};};
+ const selected=(obj,keys)=>{const out={};for(const key of keys){const n=count(obj?.[key]);if(n!==null)out[key]=n;}return out;};
+ const u=snap.uploads;
+ const upload=fresh&&u?.automaticBinding===false&&u?.automaticRetry===false&&count(u.reviewed)!==null?selected(u,['reviewed','uniqueReviewCandidates','metadataOnlyReviewCandidates','nonprivateReviewCandidates','missingTimestampNoMatch','ambiguous','noCachedMatch','insufficientEvidence']):null;
+ put(6,observed,upload&&{...upload,automaticBinding:false,automaticRetry:false,nextAction:upload.reviewed===0?'monitor':'owner_receipt_review'});
+ const copy=snap.copy, c=fresh&&count(copy?.narrowDrafts)!==null?selected(copy,['discovered','reviewed','narrowDrafts','substantiveDrafts','unreviewed','insufficientTopicEvidence','noSubstantiveEvidenceSupportedChange']):null;
+ put(13,observed,c&&{...c,nextAction:c.narrowDrafts>0?'prioritize_substantive_rework':'monitor',published:false});
+ const hold=(value)=>value===null?{holdUntil:null,active:false,nextAction:'respect_existing_scheduler'}:at(value)?{holdUntil:at(value),active:Date.parse(value)>stamp,nextAction:Date.parse(value)>stamp?'respect_hold':'existing_scheduler_only'}:null;
+ put(18,new Date(stamp).toISOString(),hold(snap.localization?.retryAfter));
+ put(19,observed,fresh?hold(snap.offline?.quotaBlockedUntil):null);
+ const rb=snap.readback,n=count(rb?.titleMismatches);
+ put(22,new Date(stamp).toISOString(),n===null?null:{...selected(rb,['titleMismatches','verified','mismatch','unchecked']),nextAction:n>0?'review_title_mismatches':'monitor',automaticOverwrite:false});
+ for(const [id,key,nextAction] of [[25,'insufficient_topic_evidence','seek_corroborated_topic_evidence'],[26,'source_constraints','preserve_source_claims'],[27,'tag_budget','preserve_substantive_tags']]){
+  const n=fresh&&Array.isArray(snap.offline?.heldReasons)?count(snap.held?.[key]??0):null;
+  put(id,observed,n===null?null:{heldCount:n,nextAction:n>0?nextAction:'monitor',automaticOverride:false});
+ }
+ const rss=count(snap.process?.rssBytes),uptime=count(snap.process?.uptimeSeconds);
+ const previousRss=count(priorProcess?.rssBytes),previousUptime=count(priorProcess?.uptimeSeconds);
+ put(33,new Date(stamp).toISOString(),rss===null?null:{rssBytes:rss,deltaBytes:previousRss===null?null:rss-previousRss,hostMemoryLimitVerified:false,nextAction:'observe_memory_trend'});
+ put(37,new Date(stamp).toISOString(),uptime===null?null:{uptimeSeconds:uptime,deltaSeconds:previousUptime===null?null:uptime-previousUptime,hostUptimeVerified:false,nextAction:'observe_process_continuity'});
+ return receipts;
+}
+
 function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  // Local role execution on the existing ledger cadence; no new timers or providers.
- let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0;
+ let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0,previousProcess=null,lumenReceipt=null,hanaReceipt=null;
  async function executeLocalRoles(){
   if(!backlogStore?.pool?.query)return;
   // Sample on the existing five-minute tick. Optional catalog work must not
@@ -145,6 +177,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   if(!accessibility?.run)return;
   void Promise.resolve().then(()=>accessibility.run()).then(result=>{
    lastDispatch[29]={at:new Date(clock()).toISOString(),state:result.state==='observed'?'worker_returned':result.state==='blocked'||result.state==='quota_hold'?'dependency_blocked':result.state==='retry'||result.state==='receipt_not_saved'?'read_errors':'scheduler_checked'};
+   const state=lastDispatch[29].state;
+   hanaReceipt={state:state==='scheduler_checked'?'await_local_execution':state,sourceAt:lastDispatch[29].at,studioFeaturesVerified:false,publication:false};
    if(['observed','blocked','retry','receipt_not_saved'].includes(result.state))logger.info?.(JSON.stringify({event:'amaana_hana_execution_receipt',state:result.state}));
   }).catch(()=>logger.warn?.('Accessibility audit unavailable'));
  }
@@ -187,6 +221,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    }
   }catch{result.state='probe_unavailable';}
   finally{if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});}
+  lumenReceipt={state:result.renderVerified?'worker_returned':'dependency_blocked',sourceAt:new Date(clock()).toISOString(),renderVerified:result.renderVerified===true,syntheticOnly:true,visualReviewVerified:false,publication:false};
+  lastDispatch[21]={at:lumenReceipt.sourceAt,state:lumenReceipt.state};
   logger.info?.(JSON.stringify(result));
  }
  function start(){
@@ -215,6 +251,18 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   const snap={offline:off,localization:ja,monetization:mon,native:nat,readback,archive,uploads:off.uploadReconciliation,
    campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
    held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
+  if(backlogStore?.pool?.query){
+   const stamp=clock(),at=new Date(stamp).toISOString(),results=snapshotRoleReceipts(snap,stamp,previousProcess);
+   previousProcess={...snap.process};
+   results[21]=lumenReceipt||{state:'await_local_execution',reason:'render_probe_pending'};
+   results[29]=hanaReceipt||{state:'await_local_execution',reason:'accessibility_receipt_pending'};
+   for(const [id,result] of Object.entries(results)){
+    if(['worker_returned','dependency_blocked','read_errors'].includes(result.state))
+      lastDispatch[id]={at:result.sourceAt||at,state:result.state};
+   }
+   localExecution={...localExecution,at,results:{...localExecution?.results,...results},additionalExternalApiCalls:0,publication:false,repairVerified:false};
+   logger.info?.(JSON.stringify({event:'amaana_collective_snapshot_execution',at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false}));
+  }
   const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
   return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
    checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
@@ -264,4 +312,4 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  }
  return {start,stop,status,delegate,refreshBacklog};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts};
