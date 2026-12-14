@@ -168,7 +168,11 @@ function createJapaneseLocalizationWorker({
     const localEligible=targetChannelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&typeof youtube.updateBilingualGamePlaylistLocalization==='function'&&
       (!providerHeld||isTranslationProviderHold(state.lastError))&&
       (!state.bilingualCheckedAt||now()-Date.parse(state.bilingualCheckedAt)>=60*60*1000);
-    if(providerHeld&&!localEligible)return state;
+    const inventoryEligible=targetChannelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&
+      (!providerHeld||isTranslationProviderHold(state.lastError))&&
+      typeof store.reserveLocalizationInventoryBatch==='function'&&
+      typeof store.recordLocalizationObservations==='function'&&typeof youtube.videoMetadata==='function';
+    if(providerHeld&&!localEligible&&!inventoryEligible)return state;
     const globalQuotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
     if (globalQuotaBlock) {
       state.status = 'quota_wait';
@@ -176,6 +180,23 @@ function createJapaneseLocalizationWorker({
       state.lastError = 'YouTube Data API quota paused until ' + state.retryAfter;
       return writeState(state);
     }
+    // Read one bounded inventory batch per hour even during a translation
+    // provider outage. No metadata writes, extra model calls or quota bypass.
+    if(inventoryEligible&&await stateIsEnabled()){
+      try{
+        const ids=await store.reserveLocalizationInventoryBatch(targetChannelId,runDate);
+        if(ids.length){
+          const rows=await callYouTubeDataApi(store,()=>youtube.videoMetadata(ids),now());
+          if(!Array.isArray(rows)||rows.some(v=>!ids.includes(v.id)||v.snippet?.channelId!==targetChannelId))throw Object.assign(Error('Localization inventory identity mismatch'),{status:403});
+          const saved=await store.recordLocalizationObservations(targetChannelId,rows);
+          logger.info?.(JSON.stringify({event:'amaana_localization_inventory_probe',requested:ids.length,returned:rows.length,saved,additionalApiCalls:1,providerCalls:0,publication:false}));
+        }
+      }catch(error){
+        logger.warn?.(JSON.stringify({event:'amaana_localization_inventory_probe',state:'read_deferred',status:Number(error?.status||error?.code)||0,publication:false}));
+        return state;
+      }
+    }
+    if(providerHeld&&!localEligible)return state;
     if (state.updatesToday >= dailyLimit) {
       state.status = 'quota_wait';
       state.lastError = null;
