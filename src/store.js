@@ -2341,6 +2341,11 @@ async function localizationReconciliationCoverage(channelId){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid reconciliation channel');
   await init();
   const r=await pool.query(`SELECT COUNT(*)::integer AS "catalogPublic",
+    COUNT(*) FILTER(WHERE source->>'captionAvailable'='true')::integer AS "captionAvailabilityReported",
+    COUNT(*) FILTER(WHERE source->>'captionAvailable'='false')::integer AS "captionUnavailableReported",
+    COUNT(*) FILTER(WHERE COALESCE(source->>'captionAvailable','') NOT IN ('true','false'))::integer AS "captionAvailabilityUnknown",
+    COUNT(*) FILTER(WHERE split_part(lower(COALESCE(source->>'defaultAudioLanguage','')),'-',1)='ja')::integer AS "japaneseDeclaredAudio",
+    COUNT(*) FILTER(WHERE split_part(lower(COALESCE(source->>'defaultAudioLanguage','')),'-',1)='en')::integer AS "englishDeclaredAudio",
     COUNT(*) FILTER(WHERE source->'localizationObservation'->>'jaLocalization'='present')::integer AS "jaPresent",
     COUNT(*) FILTER(WHERE source->'localizationObservation'->>'jaLocalization'='not_returned')::integer AS "jaNotReturned",
     COUNT(*) FILTER(WHERE COALESCE(source->'localizationObservation'->>'jaLocalization','unknown')='unknown')::integer AS "jaUnknown",
@@ -2357,7 +2362,17 @@ async function localizationReconciliationCoverage(channelId){
     COUNT(*) FILTER(WHERE auto_result->'thumbnailQuality'->>'language'='ja'
       AND auto_result->'thumbnailQuality'->>'publicationVerified'='true')::integer AS "japanesePublicThumbnailReadbacks"
     FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'`,[channelId]);
-  return {...r.rows[0],scope:'cached_public_catalog',attribution:'unverified'};
+  const audit=await pool.query(`SELECT
+    COUNT(*) FILTER(WHERE a.state='observed')::integer AS "captionAuditsObserved",
+    COUNT(*) FILTER(WHERE a.state='blocked')::integer AS "captionAuditsBlocked",
+    COUNT(*) FILTER(WHERE a.state='observed' AND a.evidence->>'captionState'='tracks_observed')::integer AS "captionTracksObserved",
+    COUNT(*) FILTER(WHERE a.state='observed' AND a.evidence->'languages' ? 'ja')::integer AS "japaneseServingCaptionsObserved",
+    COUNT(*) FILTER(WHERE a.state='observed' AND a.evidence->'languages' ? 'en')::integer AS "englishServingCaptionsObserved",
+    COUNT(*) FILTER(WHERE a.state='observed' AND a.evidence->'translationEligibility'->>'reason'='eligible')::integer AS "eligibleCaptionTranslationAudits",
+    COUNT(*) FILTER(WHERE a.state='observed' AND a.evidence->'translationPreparation'->>'state'='draft_ready' AND a.evidence->'translationPreparation'->>'timingVerified'='true')::integer AS "timingVerifiedCaptionDrafts"
+    FROM amaana_accessibility_audits a JOIN amaana_seo_packages p ON p.video_id=a.video_id
+    WHERE a.channel_id=$1 AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'`,[channelId]);
+  return {...r.rows[0],accessibility:{...audit.rows[0],scope:'cached_audit_receipts',semanticQuality:'unverified',publicationVerified:false,dubbingVerified:false,audioDescriptionVerified:false},scope:'cached_public_catalog',attribution:'unverified'};
 }
 async function seoReadbackCoverage(channelId) {
   await init();
