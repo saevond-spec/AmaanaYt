@@ -29,3 +29,17 @@ test('200 synthetic recent records distinguish substantive copy from narrow clea
  }
  assert.equal(substantive,120);assert.equal(narrow,80);
 });
+
+test('cached model description stays outside normal publication proposal and substantive count',()=>{
+ const input={...source,description:'',tags:['Fortnite Battle Royale']};
+ const analysis={schemaVersion:1,summary:'The Fortnite Battle Royale recording features exploration around buildings and resource collection.'};
+ const r=recentSeoDraft(input,{},analysis);
+ assert.equal(r.substantive,false);
+ assert.equal(r.automaticPublication,false);
+ assert.equal(r.analysisAdvisory.independentVerificationRequired,true);
+ assert.equal(r.analysisAdvisory.automaticPublication,false);
+ assert.equal(r.analysisAdvisory.footageVerified,false);
+ assert.notEqual(r.proposal?.description,r.analysisAdvisory.description);
+ assert.equal(recentSeoDraft({...input,privacyStatus:'private'},{},analysis).analysisAdvisory,undefined);
+ assert.equal(recentSeoDraft(input,{}, {...analysis,summary:'The Fortnite Battle Royale recording possibly features exploration around buildings.'}).analysisAdvisory,undefined);
+});
