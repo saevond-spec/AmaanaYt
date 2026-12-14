@@ -2361,17 +2361,21 @@ async function listSeoNeedsAnalysis(limit = 20) {
   const requestedLimit = Number(limit);
   const safeLimit = Number.isSafeInteger(requestedLimit)
     ? Math.max(1, Math.min(50, requestedLimit)) : 20;
+  // Recover an interrupted analysis-to-regeneration handoff from the same source receipt.
+  const preAnalysisFingerprint = `md5(jsonb_build_array('recent-seo-v3',md5(jsonb_build_array(${localPreflightFingerprint},NULL::jsonb)::text))::text)`;
   const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at::text AS "generatedAt",
-      CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
+      CASE WHEN (a.video_id IS NULL OR (a.analyzed_at>p.generated_at AND a.analysis->>'schemaVersion'='1'))
+        AND r.result->>'state'='draft_ready'
         AND r.result->>'substantive' IS DISTINCT FROM 'true'
         AND COALESCE(r.result->>'version','') IN ('4','5','6','7')
         AND p.applied IS NULL AND p.auto_result IS NULL
-      THEN r.fingerprint ELSE NULL END AS "narrowEvidenceFingerprint"
+      THEN ${preAnalysisFingerprint} ELSE NULL END AS "narrowEvidenceFingerprint"
     FROM amaana_seo_packages p
     LEFT JOIN amaana_video_analysis a ON a.video_id = p.video_id
     LEFT JOIN amaana_video_analysis_failures f ON f.video_id = p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id
-      AND r.channel_id='UC8C-RJ78JgAYHcNzptz2r7w' AND r.fingerprint=${recentReviewFingerprint}
+      AND r.channel_id='UC8C-RJ78JgAYHcNzptz2r7w'
+      AND (r.fingerprint=${recentReviewFingerprint} OR (a.video_id IS NOT NULL AND r.fingerprint=${preAnalysisFingerprint}))
     WHERE p.source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w'
       AND p.source->>'privacyStatus' = 'public'
       AND p.claim_token IS NULL
@@ -2385,7 +2389,10 @@ async function listSeoNeedsAnalysis(limit = 20) {
         AND COALESCE(p.context->>'takeaways','')=''
         AND p.generated_at<NOW()-INTERVAL '6 hours')
        OR (p.status IN ('queued','retry','ready','needs_review')
-        AND a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND (a.video_id IS NULL OR (p.status IN ('ready','needs_review')
+          AND p.package IS NOT NULL AND p.applied IS NULL AND p.auto_result IS NULL
+          AND a.analyzed_at>p.generated_at AND a.analysis->>'schemaVersion'='1'))
+        AND r.result->>'state'='draft_ready'
         AND r.result->>'substantive' IS DISTINCT FROM 'true'
         AND COALESCE(r.result->>'version','') IN ('4','5','6','7')
         AND COALESCE(p.source->>'title','') !~* '(test upload|placeholder|untitled|do not publish)')
