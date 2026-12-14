@@ -24,13 +24,25 @@ function validateTranslatedSrt(source,translated){
  if(original.every((cue,i)=>cue.text===target[i].text))throw Error('No translated caption content observed');
  return {cueCount:target.length,timingVerified:true,semanticQuality:'unverified'};
 }
-function selectCaptionTranslation(videoId,tracks,priorityLanguages){
+function eligibleCaptionSource(track,{allowAutomaticPrimary=false}={}){
+ const s=track?.snippet;
+ if(!track?.id||s?.status!=='serving'||s.isDraft!==false||!['en','ja'].includes(String(s.language||'').toLowerCase().split('-')[0]))return false;
+ // Alternate commentary/descriptive tracks are not the main transcript.
+ if(s.trackKind==='standard')return s.audioTrackType==null||['primary','unknown'].includes(s.audioTrackType);
+ // ASR is a draft source only when explicitly associated with primary audio.
+ return allowAutomaticPrimary===true&&s.trackKind==='ASR'&&s.audioTrackType==='primary';
+}
+function selectCaptionTranslation(videoId,tracks,priorityLanguages,options={}){
  const serving=tracks.filter(t=>t.snippet?.videoId===videoId&&t.snippet.status==='serving'&&t.snippet.isDraft===false);
  // Do not create competing tracks while a language is present as draft or failed.
  const present=new Set(tracks.map(t=>String(t.snippet?.language||'').toLowerCase().split('-')[0]));
  const target=priorityLanguages.find(l=>!present.has(l));
- const source=serving.filter(t=>t.snippet.trackKind==='standard'&&['en','ja'].includes(t.snippet.language.toLowerCase().split('-')[0])).sort((a,b)=>Number(b.snippet.language==='en')-Number(a.snippet.language==='en')||String(a.id).localeCompare(String(b.id)))[0];
+ const source=serving.filter(t=>eligibleCaptionSource(t,options)).sort((a,b)=>
+  Number(b.snippet.trackKind==='standard')-Number(a.snippet.trackKind==='standard')||
+  Number(b.snippet.audioTrackType==='primary')-Number(a.snippet.audioTrackType==='primary')||
+  Number(b.snippet.language.toLowerCase().split('-')[0]==='en')-Number(a.snippet.language.toLowerCase().split('-')[0]==='en')||
+  String(a.id).localeCompare(String(b.id)))[0];
  if(!target||!source)return null;
  return {sourceId:source.id,sourceLanguage:source.snippet.language,targetLanguage:target};
 }
-module.exports={parseSrt,validateTranslatedSrt,selectCaptionTranslation};
+module.exports={parseSrt,validateTranslatedSrt,selectCaptionTranslation,eligibleCaptionSource};
