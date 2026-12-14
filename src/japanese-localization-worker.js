@@ -83,6 +83,15 @@ function selectTranslationModel(env, state) {
   return current;
 }
 
+// A provider-free playlist pass may continue during translation outages,
+// never during YouTube quota, identity, authorization or unknown failures.
+function isTranslationProviderHold(message){
+ return typeof message==='string'&&(
+  /^Japanese translation provider returned HTTP (?:429|503)$/.test(message)||
+  /^Japanese translation provider request failed: The operation was aborted due to timeout$/.test(message)
+ );
+}
+
 function createJapaneseLocalizationWorker({
   store,
   youtube,
@@ -157,7 +166,7 @@ function createJapaneseLocalizationWorker({
     }
     const providerHeld=state.retryAfter&&Date.parse(state.retryAfter)>now();
     const localEligible=targetChannelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&typeof youtube.updateBilingualGamePlaylistLocalization==='function'&&
-      (!providerHeld||state.lastError==='Japanese translation provider returned HTTP 503')&&
+      (!providerHeld||isTranslationProviderHold(state.lastError))&&
       (!state.bilingualCheckedAt||now()-Date.parse(state.bilingualCheckedAt)>=60*60*1000);
     if(providerHeld&&!localEligible)return state;
     const globalQuotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
@@ -513,6 +522,7 @@ module.exports = {
   hasJapaneseLocalization,
   normalizeState,
   selectTranslationModel,
+  isTranslationProviderHold,
   prioritizeLocalizationCandidates,
   createJapaneseLocalizationWorker
 };
