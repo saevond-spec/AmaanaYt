@@ -34,7 +34,12 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
   try{
    await saveSession(req);
    const grant=await exchangeSiteCode({clientId:clientId(),clientSecret:env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET,code:req.query.code,state:req.query.state,pending,now:now(),fetchImpl});
-   if(!grant.connected||grant.siteId!==SITE_ID)return res.status(400).send('Ribbon WordPress site authorization not verified.');
+   if(!grant.connected||grant.siteId!==SITE_ID){
+    const allowed=new Set(['state_invalid','authorization_required','token_exchange_failed','site_id_mismatch','site_url_mismatch','token_type_unverified','posts_scope_unverified','token_missing_or_invalid']);
+    const reason=allowed.has(grant.reason)?grant.reason:'site_verification_failed';
+    console.info(JSON.stringify({event:'amaana_ribbon_wordpress_authorization',state:reason}));
+    return res.status(400).send('Ribbon WordPress authorization not verified: '+reason+'.');
+   }
    await store.saveRibbonWordPressToken({siteId:SITE_ID,accessToken:grant.accessToken,authorizedAt:new Date(now()).toISOString()});
    return res.redirect('/?ribbon_wordpress=connected');
   }catch{return res.status(503).send('Ribbon WordPress authorization could not be saved.');}
