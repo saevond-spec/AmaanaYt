@@ -31,10 +31,35 @@ function cachedAnalysisAdvisory(source,analysis){
   footageVerified:false,independentVerificationRequired:true,automaticPublication:false};
 }
 
+
+// Source chapter titles are already published metadata, not model claims.
+// Summarize only specific, exact labels from a structurally valid chapter list.
+function chapterOpening(source){
+ if(source?.privacyStatus!=='public'||typeof source.description!=='string'||!Number.isFinite(source.durationSeconds)||source.durationSeconds<30)return null;
+ const marks=require('./seo-package').descriptionChapters(source.description,source.durationSeconds);
+ if(marks.length<3||marks.length>100)return null;
+ const labels=[],seen=new Set();
+ for(const m of marks){
+  const label=m.title,key=norm(label);
+  if(typeof label!=='string'||label.length<12||label.length>65||!safe(label)||
+    /[@#<>\[\]\u0000-\u001f\u007f]|\b(?:intro|outro|welcome|thanks|chapter|timestamp|break|intermission|advertisement|disclaimer|disclosure|credits?|links?|giveaway|subscribe|follow|stream starting)\b/iu.test(label)||
+    !/^[\p{L}\p{N}][\p{L}\p{N} '&(),\-–—]+$/u.test(label))continue;
+  const words=new Set(tokens(label).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
+  // Reject labels normalized/truncated by the parser: require verbatim line.
+  if(words.size<2||seen.has(key)||!source.description.split(/\r?\n/).some(line=>line.trim().match(/^\d{1,2}:\d{2}(?::\d{2})?\s*(?:[-–—|:]\s*|\s+)(.{2,100})$/u)?.[1]===label))continue;
+  seen.add(key);labels.push(label);
+  if(labels.length===3)break;
+ }
+ if(labels.length<2)return null;
+ const opening='Chapters include: '+labels.join('; ')+'.';
+ if(norm(source.description).includes(norm(opening))||Buffer.byteLength(opening+'\n\n'+source.description,'utf8')>5000)return null;
+ return opening;
+}
+
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:6,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:7,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -74,7 +99,7 @@ function recentSeoDraft(source={},context={},analysis=null){
  collect(desc,'existing_description');
  if(hasTrustedNotes)collect(context.takeaways,'owner_takeaways');
  candidates.sort((a,b)=>b.overlap-a.overlap||Number(b.origin==='owner_takeaways')-Number(a.origin==='owner_takeaways')||a.line.length-b.line.length);
- const chosen=candidates.find(x=>!norm(desc).startsWith(norm(x.line)));
+ const chosen=candidates.find(x=>!norm(desc).startsWith(norm(x.line)))||(()=>{const line=chapterOpening(source);return line?{line,origin:'existing_chapter_labels'}:null;})();
  // Rearrange only a whole existing title segment matching an explicit owner keyword.
  // Never insert an outcome, event or topic not already present in the source title.
  let proposedTitle=title;
@@ -99,9 +124,9 @@ function recentSeoDraft(source={},context={},analysis=null){
   const advisory=cachedAnalysisAdvisory(source,analysis);
   return advisory?{...draft,analysisAdvisory:advisory}:draft;
  }
- return {version:6,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ return {version:7,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
 }
-module.exports={recentSeoDraft,cachedAnalysisAdvisory};
+module.exports={recentSeoDraft,cachedAnalysisAdvisory,chapterOpening};
