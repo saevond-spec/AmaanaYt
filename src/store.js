@@ -2279,6 +2279,33 @@ async function saveSeoReadback(item,channelId,result) {
         AND (applied->'readback'->>'retryAfter')::timestamptz <= NOW()))`,[item.videoId,channelId,JSON.stringify(item.applied),JSON.stringify(result)]);
   return r.rowCount===1;
 }
+// Reuse already-fetched public video metadata; never insert a catalog row,
+// change publication fields, reset a job, or infer a missing localization.
+async function recordLocalizationObservations(channelId,items){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(items)||items.length>50)return 0;
+ const {normalizeSource}=require('./seo-package');
+ const rows=items.filter(v=>v?.amaanaLocalizationObserved===true&&/^[A-Za-z0-9_-]{11}$/.test(v.id||'')&&v.snippet?.channelId===channelId&&v.status?.privacyStatus==='public'&&typeof v.snippet.title==='string'&&typeof v.snippet.description==='string').map(v=>{
+  const s=normalizeSource(v);
+  return {id:v.id,title:s.title,description:s.description,observation:s.localizationObservation,caption:s.captionAvailable??null};
+ });
+ if(!rows.length||new Set(rows.map(v=>v.id)).size!==rows.length)return 0;
+ await init();
+ const r=await pool.query(`WITH incoming AS (SELECT * FROM jsonb_to_recordset($2::jsonb)
+  AS i(id text,title text,description text,observation jsonb,caption boolean))
+  UPDATE amaana_seo_packages p SET source=p.source ||
+   CASE WHEN (COALESCE(p.source->'localizationObservation'->>'jaLocalization','unknown')='unknown' OR
+      (p.source->'localizationObservation'->>'jaLocalization'='not_returned' AND i.observation->>'jaLocalization'='present'))
+      THEN jsonb_build_object('localizationObservation',i.observation) ELSE '{}'::jsonb END ||
+   CASE WHEN i.caption IS NOT NULL AND p.source->'captionAvailable' IS NULL
+      THEN jsonb_build_object('captionAvailable',i.caption) ELSE '{}'::jsonb END
+  FROM incoming i WHERE p.video_id=i.id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+   AND p.source->>'title'=i.title AND p.source->>'description'=i.description
+   AND (COALESCE(p.source->'localizationObservation'->>'jaLocalization','unknown')='unknown'
+      OR (p.source->'localizationObservation'->>'jaLocalization'='not_returned' AND i.observation->>'jaLocalization'='present')
+      OR (i.caption IS NOT NULL AND p.source->'captionAvailable' IS NULL))`,[channelId,JSON.stringify(rows)]);
+ return r.rowCount;
+}
+
 async function localizationReconciliationCoverage(channelId){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid reconciliation channel');
   await init();
@@ -2641,6 +2668,7 @@ module.exports = {
   saveSeoReadback,
   seoReadbackCoverage,
   localizationReconciliationCoverage,
+  recordLocalizationObservations,
   claimThumbnailIntent,
   finishThumbnailIntent,
   markSeoAutoResult,
