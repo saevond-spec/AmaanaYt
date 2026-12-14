@@ -151,3 +151,8 @@ Official sources:
 - https://home.gamerstavern.online/rules/
 
 Execution order: validate an already owned account or obtain explicit owner authorization; inspect server/site rules; confirm exact identity with a read-only API call; prepare an original relevant post; enforce destination-specific cadence and durable deduplication; only then publish through documented authorized methods and verify the exact public permalink. Do not auto-submit to community threads, create extra accounts, or bypass moderation. No additional destination has been activated.
+
+
+## Additional creator hub
+
+- Linktree: https://linktr.ee/saevond — owner-provided public profile URL; public contents and edit authorization unverified. Dashboard navigation only, not a connected posting account or an activated destination. Do not publish or modify links without authorized access. Not included in the original 100 research leads.
