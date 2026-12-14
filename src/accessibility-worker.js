@@ -29,6 +29,12 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     if(channel?.id!==CHANNEL)throw Object.assign(Error('Channel mismatch'),{status:403});
     const rows=await call(()=>youtube.videoMetadata([claim.videoId]));
     if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==claim.videoId||rows[0].snippet?.channelId!==CHANNEL||rows[0].status?.privacyStatus!=='public')throw Object.assign(Error('Video identity unverified'),{status:409});
+    if(typeof store.recordLocalizationObservations==='function'){
+      try{
+        const saved=await store.recordLocalizationObservations(CHANNEL,rows);
+        logger.info?.(JSON.stringify({event:'amaana_localization_observation_reuse',lane:'accessibility',inspected:rows.length,saved,additionalApiCalls:0}));
+      }catch{logger.warn?.('Localization observation persistence deferred');}
+    }
     const tracks=await call(()=>youtube.listAccessibilityCaptionTracks(claim.videoId));
     evidence=captionEvidence(claim.videoId,tracks);
     evidence.reportedCaptionAvailability=['true','false'].includes(rows[0].contentDetails?.caption)?rows[0].contentDetails.caption==='true':null;
@@ -37,6 +43,8 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     const presentLanguages=new Set(tracks.map(t=>t.snippet.language.toLowerCase().split('-')[0]));
     evidence.translationEligibility={
      standardSourceTracks:sourceTracks.length,
+     otherStandardServingTracks:tracks.filter(t=>t.snippet.status==='serving'&&t.snippet.isDraft===false&&t.snippet.trackKind==='standard'&&!['en','ja'].includes(t.snippet.language.toLowerCase().split('-')[0])).length,
+     otherServingTracks:tracks.filter(t=>t.snippet.status==='serving'&&t.snippet.isDraft===false&&!['standard','ASR'].includes(t.snippet.trackKind)).length,
      automaticSourceTracks:evidence.automaticTracks,
      japaneseTrackPresent:presentLanguages.has('ja'),
      reason:plan?'eligible':!evidence.servingTracks?'no_serving_track':!sourceTracks.length?'no_standard_english_or_japanese_source':priorityLanguages.every(l=>presentLanguages.has(l))?'priority_languages_present':'no_safe_translation_plan'
