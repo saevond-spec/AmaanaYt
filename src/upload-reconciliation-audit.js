@@ -53,7 +53,7 @@ function reviewUploadCandidates(drafts, videos, channelId, catalogComplete) {
    const s=v.source||{};
    return /^[A-Za-z0-9_-]{11}$/.test(v.videoId||'')&&s.channelId===channelId&&
     ['private','public','unlisted'].includes(s.privacyStatus)&&!v.linked&&!claims.has(v.videoId)&&
-    s.title===e.title&&Number.isFinite(Date.parse(s.publishedAt||''))&&
+    Number.isFinite(Date.parse(s.publishedAt||''))&&
     s.durationSeconds!=null&&Number.isFinite(Number(s.durationSeconds))&&Number(s.durationSeconds)>0&&
     Math.abs(Number(s.durationSeconds)-Number(e.duration))<=2&&sourceLocator(s.description)===locator;
   });
@@ -77,6 +77,7 @@ function reviewUploadCandidates(drafts, videos, channelId, catalogComplete) {
     const unique=clue.ids.length===1&&clueClaims.get(cid)===1&&vis.size===1&&catalogComplete===true;
     return {locatorReview:{state:unique?'owner_review_only':clue.ids.length?'ambiguous_or_incomplete':'no_locator_match',
       candidateCount:clue.ids.length,videoId:unique?cid:null,visibility:unique?[...vis][0]:null,
+      exactTitleMatch:unique?clue.candidates.every(v=>v.source.title===uploadEvidence(drafts.find(d=>d.id===r.draftId)).title):null,
       identityVerified:false,automaticBinding:false,automaticRetry:false}};
    })()};
  });
