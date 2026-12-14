@@ -50,3 +50,28 @@ test('configuration diagnostics distinguish missing credentials and malformed ID
   }
  }
 });
+
+
+test('native WordPress compatibility probe requires exact site and positive edit and publish capabilities',async()=>{
+ const cases=[
+ [200,{site_ID:SITE_ID,ID:4,capabilities:{edit_post:true,publish_post:true}},true,'site_post_read_verified'],
+ [200,{site_ID:SITE_ID,ID:4},false,'authorization_rejected'],
+ [200,{site_ID:SITE_ID,ID:4,capabilities:{edit_post:true,publish_post:false}},false,'authorization_rejected'],
+ [200,{site_ID:'other',ID:4,capabilities:{edit_post:true,publish_post:true}},false,'verification_unavailable'],
+ [200,{site_ID:SITE_ID,ID:5,capabilities:{edit_post:true,publish_post:true}},false,'verification_unavailable'],
+ [403,{},false,'authorization_rejected'],
+ [429,{},false,'verification_unavailable']
+ ];
+ for(const [code,body,connected,state] of cases){
+  let reads=0;
+  const routes=createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:SITE_ID,accessToken:'fixture-token'})},fetchImpl:async(url,opts)=>{
+   assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer fixture-token');
+   if(++reads===1){assert.ok(url.includes('/wp/v2/sites/'+SITE_ID+'/posts?'));return new Response('',{status:403});}
+   assert.equal(url,'https://public-api.wordpress.com/rest/v1.1/sites/'+SITE_ID+'/posts/4?context=edit&fields=ID,site_ID,capabilities');
+   return new Response(JSON.stringify(body),{status:code});
+  }});
+  const r=Object.assign(response(),{json(v){this.body=v;return this;}});
+  await routes.status({session:{adminAuthenticated:true}},r);
+  assert.equal(r.body.connected,connected);assert.equal(r.body.state,state);assert.equal(reads,2);assert.ok(!JSON.stringify(r.body).includes('fixture-token'));
+ }
+});

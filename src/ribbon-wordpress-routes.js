@@ -53,7 +53,23 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
    if(saved?.siteId!==SITE_ID||typeof saved.accessToken!=='string'||!saved.accessToken)return res.json({connected:false,state:'authorization_required'});
    const url='https://public-api.wordpress.com/wp/v2/sites/'+SITE_ID+'/posts?context=edit&per_page=1&_fields=id,status';
    const probe=await fetchImpl(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+saved.accessToken,Accept:'application/json'}});
-   if(!probe.ok)return res.json({connected:false,state:probe.status===401||probe.status===403?'authorization_rejected':'verification_unavailable'});
+   if(!probe.ok){
+    if(probe.status!==401&&probe.status!==403)return res.json({connected:false,state:'verification_unavailable'});
+    // WordPress.com's native REST API may support a site-scoped posts token
+    // where the WP v2 compatibility endpoint rejects it. Never accept public
+    // content alone as proof of authorization.
+    const alternate=await fetchImpl('https://public-api.wordpress.com/rest/v1.1/sites/'+SITE_ID+'/posts/4?context=edit&fields=ID,site_ID,capabilities',{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+saved.accessToken,Accept:'application/json'}});
+    const failure=reason=>{
+     console.info(JSON.stringify({event:'amaana_ribbon_wordpress_probe',state:reason,wpV2Status:probe.status,restStatus:alternate.status}));
+     return res.json({connected:false,state:reason==='provider_rejected'||reason==='capabilities_missing'?'authorization_rejected':'verification_unavailable',reason,wpV2Status:probe.status,restStatus:alternate.status});
+    };
+    if(!alternate.ok)return failure(alternate.status===401||alternate.status===403?'provider_rejected':'native_probe_unavailable');
+    const post=await alternate.json();
+    if(String(post?.site_ID)!==SITE_ID||String(post?.ID)!=='4')return failure('native_site_mismatch');
+    if(post.capabilities?.edit_post!==true||post.capabilities?.publish_post!==true)return failure('capabilities_missing');
+    console.info(JSON.stringify({event:'amaana_ribbon_wordpress_probe',state:'native_post_capabilities_verified'}));
+    return res.json({connected:true,state:'site_post_read_verified',siteId:SITE_ID,api:'rest/v1.1',postCapabilitiesVerified:true});
+   }
    const rows=await probe.json();
    if(!Array.isArray(rows))return res.json({connected:false,state:'verification_unavailable'});
    return res.json({connected:true,state:'site_post_read_verified',siteId:SITE_ID});
