@@ -41,3 +41,19 @@ test('corroborated independent short sentences can be moved with exact text pres
  assert.equal(localDescriptionEdit({...input,description:'Affiliate disclosure for the recording. '+topic}),null);
  assert.equal(require('../src/local-seo-specialists').verifyDescriptionSwap({...input,tags:['unrelated']},pkg,'owned'),false);
 });
+
+test('multi-sentence openings preserve every sentence and independently verify only a unique corroborated improvement',()=>{
+ const a='The recording includes various moments from the session.';
+ const b='Several encounters appear throughout the original recording.';
+ const topic='ARC Raiders extraction features a squad encounter.';
+ const input={...source,tags:['ARC Raiders'],description:[a,b,topic].join(' ')+'\n\nAffiliate disclosure: https://example.com'};
+ const pkg=localDescriptionPackage(input);
+ assert.equal(pkg.description,[topic,a,b].join(' ')+'\n\nAffiliate disclosure: https://example.com');
+ const verify=require('../src/local-seo-specialists').verifyDescriptionSwap;
+ assert.equal(verify(input,pkg,'owned'),true);
+ assert.deepEqual(automaticVideoEdit({source:input,package:pkg,status:'ready'}),localDescriptionEdit(input));
+ assert.equal(verify(input,{...pkg,description:[topic,b,a].join(' ')+'\n\nAffiliate disclosure: https://example.com'},'owned'),false);
+ assert.equal(localDescriptionEdit({...input,tags:['unrelated']}),null);
+ assert.equal(localDescriptionEdit({...input,description:[a,'Then '+b,topic].join(' ')}),null);
+ assert.equal(localDescriptionEdit({...input,description:[a,topic,'ARC Raiders extraction includes another squad encounter.'].join(' ')}),null);
+});
