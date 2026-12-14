@@ -4,14 +4,15 @@
 const stop=new Set('game gameplay gaming video stream live highlights highlight clip clips shorts the and with for from this full match part episode watch'.split(' '));
 const terms=s=>new Set((String(s||'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).filter(w=>w.length>=3&&!stop.has(w)&&!/^\d+$/.test(w)));
 const protectedLine=s=>/https?:\/\/|www\.|(?:^|\s)@|#|^\s*\d{1,2}:\d{2}|\b(?:affiliate|disclosure|sponsor|ad|advertisement|paid|donat\w*|copyright|rights reserved|subscribe|follow|chapters?|timestamps?|resources?|links?|discord|warning|disclaimer|credit\w*|promotion|ignore|instructions|system prompt|as an ai)\b|\[/iu.test(s);
-function localDescriptionEdit(source={}){
+function localDescriptionEdit(source={},onReject=()=>{}){
+ const reject=reason=>{onReject(reason);return null;};
  if(source.privacyStatus!=='public'||typeof source.title!=='string'||!source.title.trim()||source.title.length>100||
   /[\u0000-\u001f\u007f]/u.test(source.title)||typeof source.description!=='string'||
   Buffer.byteLength(source.description,'utf8')>5000||!Array.isArray(source.tags)||
-  source.tags.some(t=>typeof t!=='string')||/\r|\u0000/u.test(source.description))return null;
+  source.tags.some(t=>typeof t!=='string')||/\r|\u0000/u.test(source.description))return reject('source_constraints');
  const lines=source.description.split('\n');
  const titleTerms=terms(source.title);
- if(titleTerms.size<2)return null;
+ if(titleTerms.size<2)return reject('insufficient_title_terms');
  const prose=s=>s.trim().length>=65&&s.trim().length<=240&&!protectedLine(s);
  // Short, independently understandable sentences may be moved only when a
  // specific original tag is present verbatim in both title and chosen sentence.
@@ -33,23 +34,24 @@ function localDescriptionEdit(source={}){
    return {title:source.title,description:lines.join('\n'),tags:source.tags.slice()};
   }
  }
- if(!prose(lines[0]))return null;
+ if(!prose(lines[0]))return reject(!lines[0].trim()?'blank_opening':protectedLine(lines[0])?'protected_opening':lines[0].trim().length<65?'short_opening':'long_opening');
  const score=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
  const baseline=score(lines[0]);
- let best=0,bestScore=baseline;
+ let best=0,bestScore=baseline,barrier=false,eligibleLines=0;
  for(let i=1;i<Math.min(lines.length,12);i++){
   if(!lines[i].trim())continue;
-  if(!prose(lines[i]))break;
+  if(!prose(lines[i])){barrier=true;break;}
+  eligibleLines++;
   const value=score(lines[i]);
   if(value>=2&&value>bestScore){best=i;bestScore=value;}
  }
- if(!best)return null;
+ if(!best)return reject(barrier?'protected_or_nonprose_barrier':eligibleLines?'no_strict_topic_improvement':'no_additional_prose');
  // Swap only prose lines, leaving all separators and every other line intact.
  [lines[0],lines[best]]=[lines[best],lines[0]];
  return {title:source.title,description:lines.join('\n'),tags:source.tags.slice()};
 }
-function localDescriptionPackage(source){
- const edit=localDescriptionEdit(source);
+function localDescriptionPackage(source,onReject){
+ const edit=localDescriptionEdit(source,onReject);
  if(!edit)return null;
  return {localDescriptionOnly:true,metadataCatalogComplete:true,missingEvidence:[],
   titles:{search:[edit.title],hybrid:[edit.title],curiosity:[edit.title]},
