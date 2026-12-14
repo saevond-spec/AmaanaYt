@@ -2,7 +2,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { descriptionChapters } = require('./seo-package');
-const { createThumbnailFromImage, thumbnailHeadline } = require('./video');
+const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage } = require('./video');
 const { verifyThumbnailOutput } = require('./thumbnail-output-verification');
 const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
@@ -280,6 +280,15 @@ function safeHeadline(value) {
 function thumbnailChoiceFor(item) {
   if (item.package?.localDescriptionOnly === true) return null;
   const source = item.source || {};
+  // A localized title alone must not change the shared global thumbnail.
+  // Only the owner's actual, Japanese-declared main title is eligible.
+  const mainJapanese = String(source.defaultLanguage||'').toLowerCase().split('-')[0]==='ja';
+  if (mainJapanese) {
+    const text = japaneseThumbnailHeadline(source.title);
+    if (!text) return null;
+    return {headline:text,language:'ja',selection:{option:null,score:null,grade:null,
+      method:'japanese_main_title_exact',reasons:['Exact source title; no translated claims or inferred events.']}};
+  }
   const result = rateThumbnailBriefs(item.package?.thumbnails || [], {
     source, context: item.context, analysis: item.analysis
   });
@@ -380,16 +389,27 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
   if (typeof youtube.setThumbnail !== 'function') {
     return { state: 'skipped', reason: 'YouTube thumbnail upload is unavailable' };
   }
+  if(choice.language==='ja' &&
+    (String(video?.snippet?.defaultLanguage||'').toLowerCase().split('-')[0]!=='ja'||
+      japaneseThumbnailHeadline(video?.snippet?.title)!==headline||
+      video?.snippet?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||video?.status?.privacyStatus!=='public'||
+      typeof store?.claimThumbnailIntent!=='function'||typeof store?.finishThumbnailIntent!=='function')){
+    return {state:'skipped',reason:'Japanese thumbnail requires matching owned public Japanese main title and durable write receipt'};
+  }
   const image = await youtubeThumbnailImage(video, fetchImpl);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'amaana-seo-thumbnail-'));
   const inputPath = path.join(directory, 'source' + image.extension);
   const outputPath = path.join(directory, 'thumbnail.jpg');
   try {
     await fs.writeFile(inputPath, image.buffer);
-    await renderThumbnail(inputPath, outputPath, { headline,
+    const japaneseQuality=choice.language==='ja'
+      ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
+    if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
       sourceWidth: image.width, sourceHeight: image.height });
     const output = await fs.readFile(outputPath);
-    const quality = verifyThumbnailOutput(output);
+    const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
+    if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
+      throw Error('Japanese thumbnail render validation failed');
     let intent=null;
     if(typeof store?.claimThumbnailIntent==='function'){
       intent=await store.claimThumbnailIntent(video.snippet?.channelId,videoId,quality);
