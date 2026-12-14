@@ -19,3 +19,13 @@ test('valid owner callback consumes session grant and persists scoped token with
  const b=response();await routes.callback(req,b);assert.equal(b.code,302);assert.equal(b.body,'/?ribbon_wordpress=connected');assert.equal(req.session.ribbonWordPressGrant,undefined);assert.equal(saved.length,1);assert.equal(saved[0].siteId,SITE_ID);assert.equal(saved[0].accessToken,'fixture-token');
  const c=response();await routes.callback(req,c);assert.equal(c.code,400);assert.equal(calls,1);
 });
+
+
+test('WordPress status requires owner and verifies only pinned site edit-context reads',async()=>{
+ let reads=0;const routes=createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:SITE_ID,accessToken:'fixture-token'})},fetchImpl:async(url,opts)=>{reads++;assert.equal(url,'https://public-api.wordpress.com/wp/v2/sites/'+SITE_ID+'/posts?context=edit&per_page=1&_fields=id,status');assert.equal(opts.method,'GET');assert.equal(opts.headers.Authorization,'Bearer fixture-token');return new Response(JSON.stringify([{id:4,status:'publish'}]));}});
+ const reply=()=>Object.assign(response(),{json(value){this.body=value;return this;}});
+ const denied=reply();await routes.status({session:{}},denied);assert.equal(denied.code,401);assert.equal(reads,0);
+ const ok=reply();await routes.status({session:{adminAuthenticated:true}},ok);assert.deepEqual(ok.body,{connected:true,state:'site_post_read_verified',siteId:SITE_ID});assert.equal(reads,1);assert.ok(!JSON.stringify(ok.body).includes('fixture-token'));
+ const invalid=reply();await createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:'another',accessToken:'fixture-token'})},fetchImpl:async()=>{throw Error('unexpected read');}}).status({session:{adminAuthenticated:true}},invalid);assert.equal(invalid.body.state,'authorization_required');
+ const rejected=reply();await createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:SITE_ID,accessToken:'fixture-token'})},fetchImpl:async()=>new Response('',{status:403})}).status({session:{adminAuthenticated:true}},rejected);assert.equal(rejected.body.state,'authorization_rejected');
+});
