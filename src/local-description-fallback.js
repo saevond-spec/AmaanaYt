@@ -34,6 +34,17 @@ function localDescriptionEdit(source={},onReject=()=>{}){
    return {title:source.title,description:lines.join('\n'),tags:source.tags.slice()};
   }
  }
+ // Bounded stable move-to-front for a longer opening paragraph. Preserve
+ // every complete sentence, all later lines and the relative order of the rest.
+ if(sentences.length>=3&&sentences.length<=8&&sentences.join(' ')===first&&
+   new Set(sentences).size===sentences.length&&sentences.every(independent)&&!protectedLine(first)){
+  const overlap=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
+  const scores=sentences.map(overlap),best=Math.max(...scores),i=scores.indexOf(best);
+  if(i>0&&best>=2&&best>scores[0]&&scores.filter(x=>x===best).length===1&&corroborated(sentences[i])){
+   lines[0]=[sentences[i],...sentences.filter((_,j)=>j!==i)].join(' ');
+   return {title:source.title,description:lines.join('\n'),tags:source.tags.slice()};
+  }
+ }
  if(!prose(lines[0]))return reject(!lines[0].trim()?'blank_opening':protectedLine(lines[0])?'protected_opening':lines[0].trim().length<65?'short_opening':'long_opening');
  const score=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
  const baseline=score(lines[0]);
