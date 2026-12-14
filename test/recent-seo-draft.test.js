@@ -57,3 +57,23 @@ test('specific existing chapter labels can improve openings without changing tim
  assert.equal(chapterOpening({...input,privacyStatus:'private'}),null);
  assert.equal(chapterOpening({...input,description:'0:00 - Introduction\n0:25 - Subscribe to the channel\n1:10 - Collecting vehicle upgrades'}),null);
 });
+
+test('exact versioned alias corroboration is review-only and requires separate topic evidence',()=>{
+ const {cachedAnalysisAdvisory}=require('../src/recent-seo-draft');
+ const input={privacyStatus:'public',title:'GTA V racing',description:'',tags:['GTA 5']};
+ const analysis={schemaVersion:1,summary:'Grand Theft Auto Five is unrelated wording. Grand Theft Auto V racing features vehicles navigating narrow streets and tunnels.'};
+ const advisory=cachedAnalysisAdvisory(input,analysis);
+ assert.ok(advisory);
+ assert.equal(advisory.automaticPublication,false);
+ assert.equal(advisory.independentVerificationRequired,true);
+ assert.equal(advisory.footageVerified,false);
+ assert.equal(cachedAnalysisAdvisory({...input,tags:['GTA VI']},analysis),null);
+ assert.equal(cachedAnalysisAdvisory(input,{...analysis,summary:'Grand Theft Auto VI racing features vehicles navigating narrow streets and tunnels.'}),null);
+ assert.equal(cachedAnalysisAdvisory(input,{...analysis,summary:'Grand Theft Auto V features vehicles navigating narrow streets and tunnels.'}),null);
+ assert.equal(cachedAnalysisAdvisory(input,{...analysis,summary:'Grand Theft Auto V racing possibly features vehicles navigating narrow streets and tunnels.'}),null);
+ const r=recentSeoDraft(input,{},analysis);
+ assert.equal(r.substantive,false);
+ assert.equal(r.analysisAdvisoryVersion,2);
+ assert.equal(r.automaticPublication,false);
+ assert.notEqual(r.proposal?.description,r.analysisAdvisory?.description);
+});
