@@ -280,6 +280,15 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
           const previouslyKnown=ids.some(id=>Object.hasOwn(s.videos,id)&&Number.isFinite(s.videos[id].inventorySeenAt));
           const rows=ids.length?await callApi(()=>typeof youtube.monetizationVideoMetadata==='function'?youtube.monetizationVideoMetadata(ids):youtube.videoMetadata(ids)):[];
           const byId=new Map(rows.filter(v=>valid(v.id)&&v.snippet?.channelId===target).map(v=>[v.id,v]));
+          // Bloom consumes the same bounded, authorized inventory response.
+          // Missing statistics or persistence errors never stop monetization.
+          if(typeof store?.recordGrowthSamples==='function'){
+            try{
+              const requested=new Set(ids);
+              const samples=require('./channel-growth-tracking').videoSamples(target,rows.filter(v=>requested.has(v?.id)));
+              if(samples.length)await store.recordGrowthSamples(target,samples);
+            }catch{/* growth is optional; preserve the existing inventory path */}
+          }
           const next=page.nextPageToken||null;
           if(next&&(typeof next!=='string'||next===s.cursor||s.tokens.includes(next)))throw Error('Repeated inventory cursor');
           for(const id of ids){
