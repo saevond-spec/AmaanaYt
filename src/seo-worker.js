@@ -750,6 +750,22 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             logger.info?.('SEO generation discarded because the claim changed: ' + job.videoId);
             continue;
           }
+          // Ordinary generation also acquires footage evidence. Reconcile its
+          // durable review before publication, without changing the publisher's
+          // own authorization or evidence checks.
+          if (analysis?.schemaVersion===1 && job.source.privacyStatus==='public' &&
+              job.source.channelId===channel.id && typeof store.reconcileNarrowAnalysis==='function') {
+            try {
+              const receipt=await store.reconcileNarrowAnalysis(job,channel.id);
+              logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
+                state:receipt.state,detail:receipt.detail||null,
+                substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
+                publication:false,additionalModelCalls:0}));
+            } catch {
+              logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
+                state:'local_review_deferred',publication:false}));
+            }
+          }
           if (job.source.privacyStatus === 'public') {
             metadataPeers = metadataPeers.filter((peer) => String(peer.videoId) !== String(job.videoId));
             metadataPeers.unshift({ videoId: job.videoId,
