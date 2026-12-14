@@ -148,8 +148,33 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    if(['observed','blocked','retry','receipt_not_saved'].includes(result.state))logger.info?.(JSON.stringify({event:'amaana_hana_execution_receipt',state:result.state}));
   }).catch(()=>logger.warn?.('Accessibility audit unavailable'));
  }
+ // Probe installed capabilities once per process; do not download a font,
+ // modify configuration, publish a thumbnail or invoke external providers.
+ let japaneseFontProbeStarted=false;
+ async function probeJapaneseThumbnailCapability(){
+  if(japaneseFontProbeStarted)return;
+  japaneseFontProbeStarted=true;
+  const result={event:'amaana_lumen_japanese_capability',fontPresent:false,drawtextAvailable:false,renderVerified:false,publication:false,additionalExternalApiCalls:0};
+  try{
+   const fs=require('node:fs/promises');
+   const candidates=['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf'];
+   for(const file of candidates){
+    try{const info=await fs.stat(file);if(info.isFile()&&info.size>0){result.fontPresent=true;break;}}catch{}
+   }
+   if(result.fontPresent){
+    const ffmpeg=require('ffmpeg-static');
+    if(ffmpeg){
+     const {stdout}=await require('node:util').promisify(require('node:child_process').execFile)(ffmpeg,['-hide_banner','-filters'],{timeout:5000,maxBuffer:262144});
+     result.drawtextAvailable=/\bdrawtext\b/.test(stdout);
+    }
+   }
+   result.state=!result.fontPresent?'font_not_found_in_known_paths':result.drawtextAvailable?'capability_present_render_unverified':'drawtext_unavailable';
+  }catch{result.state='probe_unavailable';}
+  logger.info?.(JSON.stringify(result));
+ }
  function start(){
   if(timers.length)return;
+  void probeJapaneseThumbnailCapability();
   // Replace the two existing periodic timers, preserving their original
   // cadence. Never force a worker, never retry a publication.
   for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
