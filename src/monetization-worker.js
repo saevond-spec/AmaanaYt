@@ -46,7 +46,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
       await callYouTubeDataApi(store, () => youtube.assertTargetChannel(channel.id));
       // Bloom reuses the existing owned-channel response; never add an API
       // request, bypass quota, or interrupt the monetization scan on DB error.
-      if(typeof store.recordGrowthSamples==='function'){
+      if(typeof store?.recordGrowthSamples==='function'){
         const sample=require('./channel-growth-tracking').channelSample(channel);
         if(sample)try{
           const saved=await store.recordGrowthSamples(channel.id,[sample]);
