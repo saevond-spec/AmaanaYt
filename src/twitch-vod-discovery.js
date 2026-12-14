@@ -16,14 +16,25 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
     if(title&&title!==original&&title.length<=140)changes.title=title;
     const normalizedDescription=description.split('\n').map(line=>line.trimEnd()).join('\n').trim();
     if(normalizedDescription!==description&&normalizedDescription.length<=2000)changes.description=normalizedDescription;
+    // A blank English description can safely identify the archive by its
+    // existing specific game title and observed creation date. This is a
+    // review-only metadata summary, not proof of what appears in footage.
+    const game=require('./game-playlist-policy').gameForTitle(title);
+    const created=Date.parse(v.created_at);
+    if(description.trim()===''&&typeof v.description==='string'&&v.language==='en'&&
+      game&&title.length<=140&&title.length>=4&&Number.isFinite(created)&&
+      !/https?:\/\/|www\.|[@#<>\[\]\u0000-\u001f\u007f]|ignore.*instructions|system prompt|\b(?:giveaway|sponsor|affiliate)\b/iu.test(title)){
+      changes.description='Twitch past broadcast: '+title+'\nBroadcast date (UTC): '+new Date(created).toISOString().slice(0,10)+'.';
+    }
     // Add only links to actual associated clips; never infer unseen gameplay from titles.
     const links=(evidence?.clips||[]).map(c=>'https://clips.twitch.tv/'+c.id).filter(url=>!description.includes(url));
     if(links.length){
-      const appended=[normalizedDescription,'Clips from this broadcast:',...links].filter(Boolean).join('\n');
+      const appended=[changes.description??normalizedDescription,'Clips from this broadcast:',...links].filter(Boolean).join('\n');
       if(appended.length<=2000)changes.description=appended;
     }
     return {state:Object.keys(changes).length?'draft_ready':'content_evidence_needed',
-      proposedChanges:changes,metadataApplied:false,gameplayVerified:false,marketVerified:false};
+      proposedChanges:changes,metadataApplied:false,gameplayVerified:false,marketVerified:false,
+      sourceTitleContextOnly:description.trim()===''&&typeof changes.description==='string'&&changes.description.startsWith('Twitch past broadcast: ')};
   }
   async function status(){
     const state=await store.getTwitchVodDiscoveryState();
@@ -88,13 +99,14 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         evidenceNeeded:items.filter(v=>v.state==='content_evidence_needed').length,measuredVelocity:items.filter(v=>v.recentViewsPerHour!==null).length,
         clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
         observedMatchingEdits:items.filter(v=>v.editReceipt).length,
+        sourceTitleContextDrafts:items.filter(v=>v.sourceTitleContextOnly).length,
         clipLinkedDrafts:items.filter(v=>v.proposedChanges.description&&v.clipEvidence?.clips?.length).length,
         items};
       saveInFlight=true;
       await store.saveTwitchVodDiscoveryState(state);
       saveInFlight=false;
       failure=null;
-      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,observedMatchingEdits:state.observedMatchingEdits,automaticWrites:false}));
+      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,sourceTitleContextDrafts:state.sourceTitleContextDrafts,observedMatchingEdits:state.observedMatchingEdits,automaticWrites:false}));
       return state;
     }catch(error){
       failure=error.ownerMismatch?'owner_mismatch':[401,403].includes(Number(error.status))?'authorization_blocked':Number(error.status)===429?'rate_limited':'scan_failed';
