@@ -97,8 +97,45 @@ function isIsoDate(value) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+// Aggregate only; no request URLs, IPs, headers, identities or bodies.
+const collectiveHttp={completed:0,serverErrors:0,clientErrors:0,totalMs:0,maxMs:0};
+let collectiveSessionPolicy=null,collectiveRibbonReceipt=null,collectivePublicAudit=null;
 app.set('trust proxy', 1);
 app.use(helmet());
+app.use((_req,res,next)=>{
+  const began=process.hrtime.bigint();
+  res.once('finish',()=>{
+    const elapsed=Number(process.hrtime.bigint()-began)/1e6;
+    if(!Number.isFinite(elapsed)||collectiveHttp.completed>=1000000000)return;
+    collectiveHttp.completed++;collectiveHttp.totalMs+=elapsed;
+    collectiveHttp.maxMs=Math.max(collectiveHttp.maxMs,elapsed);
+    if(res.statusCode>=500)collectiveHttp.serverErrors++;
+    else if(res.statusCode>=400)collectiveHttp.clientErrors++;
+  });
+  next();
+});
+async function auditCollectivePublicRoot(){
+  const pending=[publicDir];let checked=0,riskyNames=0,symlinks=0;
+  try{
+    while(pending.length){
+      const dir=pending.pop();
+      for(const entry of await fs.promises.readdir(dir,{withFileTypes:true})){
+        if(++checked>5000)return {state:'bounded_limit',checked:5000,repositoryVisibilityVerified:false};
+        if(/^(?:\.env(?:\.|$)|\.git$|\.npmrc$|credentials(?:\.|$)|secrets?(?:\.|$)|.*\.(?:pem|key|p12|sqlite|sql|bak)$)/i.test(entry.name))riskyNames++;
+        if(entry.isSymbolicLink()){symlinks++;continue;}
+        if(entry.isDirectory())pending.push(path.join(dir,entry.name));
+      }
+    }
+    return {state:'observed',checked,riskyNames,symlinks,repositoryVisibilityVerified:false};
+  }catch{return {state:'read_errors',repositoryVisibilityVerified:false};}
+}
+function collectiveRuntimeEvidence(){
+  const h=collectiveHttp;
+  return {http:{completed:h.completed,serverErrors:h.serverErrors,clientErrors:h.clientErrors,
+    meanMs:h.completed?Math.round(h.totalMs/h.completed*10)/10:null,maxMs:h.completed?Math.round(h.maxMs*10)/10:null},
+    session:collectiveSessionPolicy,ribbon:collectiveRibbonReceipt,publicAudit:collectivePublicAudit,
+    vision:video.gameplayVisionStatus(),helmetInstalled:true,trustProxy:app.get('trust proxy')===1};
+}
 app.use((req, res, next) => {
   req.requestId = crypto.randomUUID();
   res.set('X-Request-Id', req.requestId);
@@ -598,6 +635,7 @@ const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, m
 const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck,
   existingTriggers: { 4:()=>nativeClips.probe(), 10:probeTwitchMetadata, 16:()=>twitchHighlightDiscovery.start(), 20:()=>store.ping() },
   backlogStore:store,
+  runtimeEvidence:collectiveRuntimeEvidence,
   accessibility:require('./accessibility-worker').createAccessibilityWorker({store,youtube}),
   localReadback:()=>store.seoReadbackCoverage('UC8C-RJ78JgAYHcNzptz2r7w'),
   archiveStatus:()=>twitchHighlightDiscovery.status().lastRunResult
@@ -1760,14 +1798,20 @@ app.use((error, req, res, _next) => {
 store.init()
   .then(async () => {
     const sessionStore = await createSessionStore({ pool: store.pool, redisUrl: process.env.REDIS_URL });
-    sessionMiddleware = session({
+    const sessionOptions={
       store: sessionStore,
       secret: process.env.SESSION_SECRET,
       resave: false,
       saveUninitialized: false,
       rolling: true,
       cookie: { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', maxAge: 30 * 60 * 1000 }
-    });
+    };
+    sessionMiddleware=session(sessionOptions);
+    collectiveSessionPolicy={httpOnly:sessionOptions.cookie.httpOnly===true,secure:sessionOptions.cookie.secure===true,
+      sameSiteLax:sessionOptions.cookie.sameSite==='lax',maxAgeMs:sessionOptions.cookie.maxAge,
+      rolling:sessionOptions.rolling===true,saveUninitialized:sessionOptions.saveUninitialized===true,
+      secretConfigured:typeof sessionOptions.secret==='string'&&sessionOptions.secret.length>0};
+    void auditCollectivePublicRoot().then(result=>{collectivePublicAudit=result;});
     fs.promises.readdir(uploadDir).then(async (names) => {
       for (const name of names.filter((item) => /^tiktok-[a-f0-9-]{36}\.mp4$/.test(item))) {
         const file = path.join(uploadDir, name);
@@ -1786,6 +1830,8 @@ store.init()
           ribbonRunning=true;
           try{
             const result=await require('./ribbon-independent-runner').independentRibbonCycle({store});
+            collectiveRibbonReceipt={at:new Date().toISOString(),state:typeof result.state==='string'&&/^[a-z_]{1,60}$/.test(result.state)?result.state:'unknown',
+              publicationVerified:result.publicationVerified===true,receiptPersisted:result.receiptPersisted===true};
             console.info(JSON.stringify({event:'amaana_ribbon_independent_cycle',...result}));
           }catch{console.warn('Ribbon independent cycle unavailable');}
           finally{ribbonRunning=false;}
