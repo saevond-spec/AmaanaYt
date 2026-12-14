@@ -622,7 +622,19 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             if (analysis) {
               analyzed += 1;
               if (candidate.ownerContentReview) reportTargetReview(candidate.videoId, analysis);
-              else if (await store.stageSeoEvidenceRefresh(candidate)) staged += 1;
+              else {
+                const refreshed=await store.stageSeoEvidenceRefresh(candidate);
+                if(refreshed)staged+=1;
+                if(typeof store.reconcileNarrowAnalysis==='function'){
+                  try{
+                    const receipt=await store.reconcileNarrowAnalysis(candidate,channel.id);
+                    logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',
+                      staged:refreshed===true,state:receipt.state,detail:receipt.detail||null,
+                      substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
+                      publication:false,additionalModelCalls:0}));
+                  }catch{logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',state:'local_review_deferred',staged:refreshed===true,publication:false}));}
+                }
+              }
             }
           } catch (error) {
             if (!error.sharedProviderRateLimit) throw error;
