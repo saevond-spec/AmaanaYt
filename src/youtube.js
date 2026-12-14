@@ -406,7 +406,7 @@ async function listAccessibilityCaptionTracks(videoId){
   if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||''))throw Error('Invalid caption video identity');
   const youtube=await service();
   const result=await youtube.captions.list({part:['id','snippet'],videoId,
-    fields:'items(id,snippet(videoId,language,trackKind,isDraft,status))'});
+    fields:'items(id,snippet(videoId,language,trackKind,isDraft,status,audioTrackType,isCC))'});
   if(!Array.isArray(result.data?.items))throw Error('Caption inventory unavailable');
   return result.data.items;
 }
