@@ -15,3 +15,15 @@ test('does not target existing drafts or unsupported source tracks',()=>{
  assert.equal(selectCaptionTranslation('abcdefghijk',[track('c','en','ASR')],['en','ja']),null);
  assert.equal(selectCaptionTranslation('different',[en],['en','ja']),null);
 });
+
+test('automatic primary captions may be reviewed without treating forced or alternate audio as full transcripts',()=>{
+ const videoId='abcdefghijk',make=(id,trackKind,audioTrackType)=>({id,snippet:{videoId,language:'en',status:'serving',isDraft:false,trackKind,audioTrackType}});
+ const primaryAsr=make('asr','ASR','primary'),regular=make('regular','standard','primary');
+ const options={allowAutomaticPrimary:true};
+ assert.equal(selectCaptionTranslation(videoId,[primaryAsr],['en','ja']),null);
+ assert.deepEqual(selectCaptionTranslation(videoId,[primaryAsr],['en','ja'],options),{sourceId:'asr',sourceLanguage:'en',targetLanguage:'ja'});
+ assert.equal(selectCaptionTranslation(videoId,[primaryAsr,regular],['en','ja'],options).sourceId,'regular');
+ for(const t of [make('forced','forced','primary'),make('commentary','standard','commentary'),make('description','standard','descriptive'),make('unknown','ASR','unknown')]){
+  assert.equal(selectCaptionTranslation(videoId,[t],['en','ja'],options),null);
+ }
+});
