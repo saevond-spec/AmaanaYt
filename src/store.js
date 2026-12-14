@@ -264,6 +264,27 @@ const saveTwitchStreamMetadataState=state=>saveEncryptedState('twitch_stream_met
 // One bounded, channel-specific role ledger; per-video work stays in the
 // original queues. Transaction lock prevents overlapping rollout snapshots
 // from replacing newer evidence or creating duplicate role responsibilities.
+// Durable, aggregate-only evidence of completed offline worker checks.
+// Never use this receipt as permission to dispatch or as a current stream state.
+async function getOfflineContinuityReceipt(channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid continuity channel');
+ await init();
+ return (await pool.query('SELECT value FROM amaana_state WHERE key=$1',['offline_continuity_v1:'+channelId])).rows[0]?.value||null;
+}
+async function saveOfflineContinuityReceipt(channelId,receipt){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Number.isFinite(Date.parse(receipt?.checkedAt))||
+    !Number.isFinite(Date.parse(receipt?.finishedAt))||Date.parse(receipt.finishedAt)<Date.parse(receipt.checkedAt)||
+    !/^[a-z_]{1,50}$/.test(receipt.mode||''))throw Error('Invalid continuity receipt');
+ await init();
+ const record={checkedAt:receipt.checkedAt,finishedAt:receipt.finishedAt,mode:receipt.mode,
+  localSaved:Number.isSafeInteger(receipt.localSaved)&&receipt.localSaved>=0?receipt.localSaved:0,
+  publicReviewSaved:Number.isSafeInteger(receipt.publicReviewSaved)&&receipt.publicReviewSaved>=0?receipt.publicReviewSaved:0};
+ const r=await pool.query(`INSERT INTO amaana_state(key,value,updated_at) VALUES($1,$2::jsonb,NOW())
+  ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+  WHERE amaana_state.value->>'checkedAt' < EXCLUDED.value->>'checkedAt'`,['offline_continuity_v1:'+channelId,JSON.stringify(record)]);
+ return r.rowCount===1;
+}
+
 async function saveCollectiveRoleBacklog(report){
   const {reconcileRoleBacklog,CHANNEL}=require('./collective-role-backlog');
   const key='collective_role_backlog_v1:'+CHANNEL;
@@ -2620,6 +2641,8 @@ module.exports = {
   getTwitchStreamMetadataState,
   saveTwitchStreamMetadataState,
   saveCollectiveRoleBacklog,
+  getOfflineContinuityReceipt,
+  saveOfflineContinuityReceipt,
   claimAccessibilityAudit,
   finishAccessibilityAudit,
   reserveCaptionPreparation,
