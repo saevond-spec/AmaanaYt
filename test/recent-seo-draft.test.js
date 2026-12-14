@@ -43,3 +43,17 @@ test('cached model description stays outside normal publication proposal and sub
  assert.equal(recentSeoDraft({...input,privacyStatus:'private'},{},analysis).analysisAdvisory,undefined);
  assert.equal(recentSeoDraft(input,{}, {...analysis,summary:'The Fortnite Battle Royale recording possibly features exploration around buildings.'}).analysisAdvisory,undefined);
 });
+
+test('specific existing chapter labels can improve openings without changing timestamps or claiming footage review',()=>{
+ const input={...source,durationSeconds:180,description:'0:00 - Introduction\n0:25 - Exploring the downtown district\n1:10 - Collecting vehicle upgrades'};
+ const draft=recentSeoDraft(input,{});
+ assert.equal(draft.substantive,true);
+ assert.equal(draft.evidence.descriptionOrigin,'existing_chapter_labels');
+ assert.equal(draft.evidence.footageVerified,false);
+ assert.equal(draft.automaticPublication,false);
+ assert.equal(draft.proposal.description,'Chapters include: Exploring the downtown district; Collecting vehicle upgrades.\n\n'+input.description);
+ const {chapterOpening}=require('../src/recent-seo-draft');
+ assert.equal(chapterOpening({...input,durationSeconds:75}),null);
+ assert.equal(chapterOpening({...input,privacyStatus:'private'}),null);
+ assert.equal(chapterOpening({...input,description:'0:00 - Introduction\n0:25 - Subscribe to the channel\n1:10 - Collecting vehicle upgrades'}),null);
+});
