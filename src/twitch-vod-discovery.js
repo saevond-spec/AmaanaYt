@@ -95,6 +95,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
       }
       items.sort((a,b)=>a.viewsPerDay-b.viewsPerDay||b.ageHours-a.ageHours||a.id.localeCompare(b.id));
       const state={version:1,ownerId,status:'scanned',sampleAt:t,nextAt:t+hour,
+        automaticWrites:false,writeRoute:'video_producer_required',
         scanLimit:200,coverageComplete:false,discovered:items.length,draftsReady:items.filter(v=>v.state==='draft_ready').length,
         evidenceNeeded:items.filter(v=>v.state==='content_evidence_needed').length,measuredVelocity:items.filter(v=>v.recentViewsPerHour!==null).length,
         clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
