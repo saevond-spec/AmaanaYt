@@ -67,3 +67,16 @@ test('legacy reconstructed descriptions can yield separate source locator clues,
  assert.equal(reviewUploadCandidates([legacy,{...legacy,id:'second'}],[v],'c',true).locatorReviewCandidates,0);
  assert.equal(reviewUploadCandidates([legacy],[v,{...v,videoId:'abcdefghij2'}],'c',true).locatorReviewCandidates,0);
 });
+
+test('renamed legacy uploads retain only locator review clues, with complete catalog and exact duration',()=>{
+ const legacy={id:'legacy-renamed',sourceType:'twitch_vod',discoverySource:'twitch_community_clip',title:'Original title',duration:30,vodId:'1234',startSeconds:25};
+ const v={...video,source:{...video.source,title:'Edited title',description:'https://www.twitch.tv/videos/1234?t=25s'}};
+ const r=reviewUploadCandidates([legacy],[v],'c',true);
+ assert.equal(r.locatorReviewCandidates,1);
+ assert.equal(r.rows[0].locatorReview.exactTitleMatch,false);
+ assert.equal(r.rows[0].locatorReview.identityVerified,false);
+ assert.equal(r.rows[0].candidateVideoId,null);
+ assert.equal(r.automaticBinding,false);assert.equal(r.automaticRetry,false);
+ assert.equal(reviewUploadCandidates([legacy],[v],'c',false).locatorReviewCandidates,0);
+ assert.equal(reviewUploadCandidates([legacy],[v,{...v,videoId:'abcdefghij2'}],'c',true).locatorReviewCandidates,0);
+});
