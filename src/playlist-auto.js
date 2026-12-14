@@ -285,7 +285,9 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
     let attempted = 0;
     let assigned = 0;
-    const outcomes={};
+    const outcomes={},retryReasons={};
+    let added=0,alreadyPresent=0,verifiedRemovals=0;
+    const knownReasons=new Set(['game_assignment_in_progress','canonical_creation_unverified','destination_membership_unverified','destination_changed','removal_unverified','canonical_membership_not_unique','video_identity_unverified','no_confident_game_identity','no_confident_general_game_playlist','game_policy_channel_mismatch']);
     for (const candidate of candidates) {
       const result = await assign({
         ...(candidate.source || {}),
@@ -294,13 +296,22 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         package: candidate.package || null
       });
       if(singleGameMode){const key=['added','already_added','daily_limit','no_match','manual_review','retry','authorization_required','ineligible','disabled'].includes(result.state)?result.state:'other';outcomes[key]=(outcomes[key]||0)+1;}
+      if(singleGameMode){
+        if(result.state==='retry'){
+          const reason=result.quotaBlockedUntil?'quota_hold':knownReasons.has(result.reason)?result.reason:'provider_or_unclassified';
+          retryReasons[reason]=(retryReasons[reason]||0)+1;
+        }
+        if(result.state==='added'&&result.gameMembershipVerified===true)added++;
+        if(result.state==='already_added'&&result.gameMembershipVerified===true)alreadyPresent++;
+        if(Number.isSafeInteger(result.removed)&&result.removed>0)verifiedRemovals+=result.removed;
+      }
       if (result.state === 'daily_limit') continue;
       attempted += 1;
       if (['added', 'already_added'].includes(result.state)) assigned += 1;
       await store.markSeoPlaylistResult(candidate.videoId,singleGameMode?{...result,gamePolicyVersion:3}:result);
       if (result.state === 'authorization_required' || result.quotaBlockedUntil) break;
     }
-    if(singleGameMode)logger.info?.(JSON.stringify({event:'amaana_grove_assignment_outcomes',attempted,assigned,selected:candidates.length,outcomes}));
+    if(singleGameMode)logger.info?.(JSON.stringify({event:'amaana_grove_assignment_outcomes',attempted,assigned,selected:candidates.length,outcomes,added,alreadyPresent,verifiedRemovals,retryReasons}));
     return { attempted, assigned };
   }
 
