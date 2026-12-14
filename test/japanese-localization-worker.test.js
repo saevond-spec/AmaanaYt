@@ -355,3 +355,17 @@ test('provider-only timeout and 429 allow bounded local work without clearing ho
   assert.equal(result.lastError,lastError);
  }
 });
+
+test('localization inventory reuses a bounded read during provider hold and performs no writes',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',retryAfter=new Date(FIXED_NOW+86400000).toISOString();
+ const store=memoryStore({enabled:true,status:'error',retryAfter,lastError:'Japanese translation provider returned HTTP 429'});
+ const ids=['aaaaaaaaaaa','bbbbbbbbbbb'];
+ let reserved=0,reads=0,saved=0;
+ store.reserveLocalizationInventoryBatch=async(channel,date)=>{assert.equal(channel,target);assert.match(date,/^\d{4}-\d{2}-\d{2}$/);return reserved++?[]:ids;};
+ const rows=ids.map(id=>({id,snippet:{channelId:target,title:'Original',description:'Original'},status:{privacyStatus:'public'},amaanaLocalizationObserved:true}));
+ store.recordLocalizationObservations=async(channel,items)=>{assert.equal(channel,target);assert.deepEqual(items,rows);saved+=items.length;return items.length;};
+ const youtube={async videoMetadata(requested){assert.deepEqual(requested,ids);reads++;return rows;}};
+ const worker=createJapaneseLocalizationWorker({store,youtube,targetChannelId:target,now:()=>FIXED_NOW,logger:{},translate:async()=>{throw Error('provider must not be called');}});
+ const result=await worker.run();assert.equal(result.retryAfter,retryAfter);assert.equal(reads,1);assert.equal(saved,2);assert.equal(result.totalUpdated,0);
+ await worker.run();assert.equal(reads,1);
+});
