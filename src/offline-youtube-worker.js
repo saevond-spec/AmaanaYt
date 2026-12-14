@@ -18,6 +18,20 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
  const fullDrain=channelWide&&env.AMAANA_FULL_PUBLIC_DRAIN==='true';
  const team=createCooperativeWorkers({store,env,now});
  let running=false,timer=null,lastStart=null,last={enabled,mode:enabled?'not_checked':'disabled'};
+ let continuityLoaded=false,previousReceipt=null;
+ async function loadContinuity(){
+  if(continuityLoaded)return;
+  continuityLoaded=true;
+  if(typeof store.getOfflineContinuityReceipt!=='function')return;
+  try{
+   const prior=await store.getOfflineContinuityReceipt(TARGET);
+   const finished=Date.parse(prior?.finishedAt||''),gap=now()-finished;
+   if(Number.isFinite(gap)&&gap>=0){
+    previousReceipt={previousFinishedAt:prior.finishedAt,observedGapMs:gap,continuousExecutionVerified:false};
+    logger.info(JSON.stringify({event:'amaana_offline_continuity',...previousReceipt,publication:false}));
+   }
+  }catch{logger.warn?.('Offline continuity receipt unavailable');}
+ }
  const status=()=>({...last,running});
  const safeCount=n=>Number.isSafeInteger(n)&&n>=0?n:null;
  async function run(){
@@ -197,8 +211,17 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(channelTags.enabled){channelTags.schedule();report.dispatch.push('channel_tags_scheduler_checked');}
    report.mode='offline_queue_checked';
   }
-  try{await check();}catch{report.mode='check_failed';}
-  finally{running=false;last=report;logger.info(JSON.stringify({event:'amaana_offline_youtube_queue',...report}));}
+  try{await loadContinuity();await check();}catch{report.mode='check_failed';}
+  finally{
+   try{
+    if(typeof store.saveOfflineContinuityReceipt==='function'){
+     const receipt={checkedAt:report.checkedAt,finishedAt:new Date(now()).toISOString(),mode:report.mode,
+      localSaved:report.localSaved,publicReviewSaved:report.publicCopyCoverage?.savedThisCycle||0};
+     report.continuityReceiptSaved=await store.saveOfflineContinuityReceipt(TARGET,receipt)===true;
+    }
+   }catch{report.continuityReceiptSaved=false;}
+   finally{running=false;last=report;logger.info(JSON.stringify({event:'amaana_offline_youtube_queue',...report}));}
+  }
   return status();
  }
  function start(){if(!enabled||timer)return;timer=setInterval(()=>{void run();},INTERVAL);timer.unref?.();const initial=setTimeout(()=>{void run();},15000);initial.unref?.();}
