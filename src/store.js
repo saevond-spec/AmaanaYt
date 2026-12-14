@@ -2341,16 +2341,31 @@ async function listSeoNeedsAnalysis(limit = 20) {
     FROM amaana_seo_packages p
     LEFT JOIN amaana_video_analysis a ON a.video_id = p.video_id
     LEFT JOIN amaana_video_analysis_failures f ON f.video_id = p.video_id
-    WHERE p.status IN ('ready', 'needs_review')
+    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id
+      AND r.channel_id='UC8C-RJ78JgAYHcNzptz2r7w' AND r.fingerprint=${recentReviewFingerprint}
+    WHERE p.source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w'
       AND p.source->>'privacyStatus' = 'public'
-      AND (a.video_id IS NULL OR a.analyzed_at > p.generated_at)
+      AND p.claim_token IS NULL
       AND (f.video_id IS NULL OR f.retry_after <= NOW())
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(p.package->'missingEvidence') = 'array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
-      ) AS warnings(warning) WHERE warning ILIKE '%Script or key takeaways needed%')
-      AND COALESCE(p.context->>'takeaways', '') = ''
-      AND p.generated_at < NOW() - INTERVAL '6 hours'
-    ORDER BY CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
+      AND (
+       (p.status IN ('ready','needs_review')
+        AND (a.video_id IS NULL OR a.analyzed_at > p.generated_at)
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+          CASE WHEN jsonb_typeof(p.package->'missingEvidence')='array' THEN p.package->'missingEvidence' ELSE '[]'::jsonb END
+        ) AS warnings(warning) WHERE warning ILIKE '%Script or key takeaways needed%')
+        AND COALESCE(p.context->>'takeaways','')=''
+        AND p.generated_at<NOW()-INTERVAL '6 hours')
+       OR (p.status IN ('queued','retry','ready','needs_review')
+        AND a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND r.result->>'substantive' IS DISTINCT FROM 'true'
+        AND COALESCE(r.result->>'version','') IN ('4','5')
+        AND COALESCE(p.source->>'title','') !~* '(test upload|placeholder|untitled|do not publish)')
+      )
+    ORDER BY CASE WHEN a.video_id IS NOT NULL THEN 0
+      WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
+        AND p.source->>'title' ~* '(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)' THEN 1
+      WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN 2 ELSE 3 END,
+      CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
       CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$'
         THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
       p.generated_at ASC LIMIT $1`, [safeLimit]);
