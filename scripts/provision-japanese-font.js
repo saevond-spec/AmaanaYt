@@ -4,8 +4,7 @@
 // https://github.com/notofonts/noto-cjk/tree/Sans2.004/Sans
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const root='https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/';
-const fontUrl=root+'SubsetOTF/JP/NotoSansJP-Bold.otf';
-const licenseUrl=root+'LICENSE';
+const roots=[root,'https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/','https://raw.githubusercontent.com/googlefonts/noto-cjk/Sans2.004/Sans/'];
 const expected='1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f';
 const dir=path.join(__dirname,'..','node_modules','.cache','amaana-lumen');
 const fontPath=path.join(dir,'NotoSansJP-Bold.otf'),licensePath=path.join(dir,'OFL.txt');
@@ -28,8 +27,24 @@ async function main(){
   try{existing=validFont(await fs.readFile(fontPath))&&validLicense(await fs.readFile(licensePath));}catch{}
   if(!existing){
    await fs.rm(fontPath,{force:true});
-   const font=await bounded(fontUrl,4800000),license=await bounded(licenseUrl,32000);
-   if(!validFont(font)||!validLicense(license))throw Error('asset_validation_failed');
+   let font=null,license=null;
+   for(let i=0;i<roots.length;i++){
+    let stage='font_fetch';
+    try{
+     const f=await bounded(roots[i]+'SubsetOTF/JP/NotoSansJP-Bold.otf',4800000);
+     stage='font_checksum';
+     if(!validFont(f))throw Error('asset_validation_failed');
+     stage='license_fetch';
+     const l=await bounded(roots[i]+'LICENSE',32000);
+     stage='license_validation';
+     if(!validLicense(l))throw Error('asset_validation_failed');
+     font=f;license=l;break;
+    }catch(error){
+     const reason=String(error.message||'').match(/^(asset_unavailable|asset_too_large|asset_validation_failed|fetch failed|The operation was aborted due to timeout)$/)?.[0]||'asset_read_error';
+     console.warn(JSON.stringify({event:'amaana_lumen_font_source',sourceIndex:i,stage,reason}));
+    }
+   }
+   if(!font||!license)throw Error('all_font_sources_unavailable');
    await fs.writeFile(licensePath,license,{mode:0o644});
    const temp=fontPath+'.tmp';
    try{await fs.writeFile(temp,font,{mode:0o644});await fs.rename(temp,fontPath);}finally{await fs.rm(temp,{force:true});}
