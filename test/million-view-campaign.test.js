@@ -25,3 +25,17 @@ test('ambiguous uploads take precedence over expansion; ready outputs retain gat
  assert.equal(x.additionalApiCalls,0);
  assert.equal(x.automaticPublication,false);
 });
+
+test('fresh owned channel counter reconciles baseline without attribution or extra calls',()=>{
+ const now=Date.parse('2026-12-14T13:30:00Z');
+ const x=summarizeCampaign({channelCounter:{views:'151100',observedAt:'2026-12-14T10:47:40Z'}},now);
+ assert.equal(x.currentLifetimeViews,151100);
+ assert.equal(x.measuredCampaignGrowth,27);
+ assert.equal(x.remainingToTarget,848900);
+ assert.equal(x.progressPct,15.11);
+ assert.equal(x.growthAttributionVerified,false);
+ assert.equal(x.additionalApiCalls,0);
+ for(const sample of [{views:'151100',observedAt:'2026-12-11T10:00:00Z'},{views:'151100',observedAt:'2026-12-15T00:00:00Z'},{views:'bad',observedAt:'2026-12-14T10:00:00Z'}]){
+  assert.equal(summarizeCampaign({channelCounter:sample},now).currentLifetimeViews,null);
+ }
+});
