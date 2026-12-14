@@ -47,7 +47,7 @@ function reconcileRoleBacklog(previous,report){
   const count=role.state==='remaining'||role.state==='none_reported'?Number.isSafeInteger(role.value)&&role.value>=0?role.value:null:null;
   const holdAt=role.state==='hold_recorded'?timestamp(role.value):null;
   const observedAt=timestamp(role.observedAt)||checkedAt;
-  const localRegistered=localEnabled&&LOCAL_EXECUTION_IDS.has(role.id);
+  const localRegistered=localEnabled&&LOCAL_EXECUTION_IDS.has(role.id)&&([5,14,34,36].includes(role.id)||Object.hasOwn(local.results,role.id));
   const localResult=localRegistered?local.results[role.id]:null;
   const localState=localResult&&['worker_returned','read_errors','dependency_blocked'].includes(localResult.state)?localResult.state:'await_local_execution';
   return {id:role.id,name:role.name,phase:task.phase,dependency:task.dependency,
