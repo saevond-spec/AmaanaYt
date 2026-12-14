@@ -2281,6 +2281,37 @@ async function saveSeoReadback(item,channelId,result) {
 }
 // Reuse already-fetched public video metadata; never insert a catalog row,
 // change publication fields, reset a job, or infer a missing localization.
+// A persisted, owner-scoped read-only inventory allowance. Reserve before
+// the API call, including failures; advance past inaccessible IDs.
+async function reserveLocalizationInventoryBatch(channelId,quotaDate){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^\d{4}-\d{2}-\d{2}$/.test(quotaDate))return [];
+ await init();
+ const key='localization_inventory_budget:'+channelId,client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[key]);
+  const prior=(await client.query('SELECT value FROM amaana_state WHERE key=$1 FOR UPDATE',[key])).rows[0]?.value||{};
+  const used=prior.date===quotaDate?Number(prior.used)||0:0;
+  if(used>=24||Date.parse(prior.nextAt)>Date.now()){
+   await client.query('COMMIT');return [];
+  }
+  const cursor=prior.date===quotaDate&&typeof prior.cursor==='string'?prior.cursor:'';
+  const rows=(await client.query(`SELECT video_id FROM amaana_seo_packages
+   WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
+     AND COALESCE(source->'localizationObservation'->>'jaLocalization','unknown')='unknown'
+     AND video_id ~ '^[A-Za-z0-9_-]{11}$' AND video_id>$2
+   ORDER BY video_id LIMIT 50`,[channelId,cursor])).rows;
+  const ids=rows.map(r=>r.video_id);
+  if(ids.length){
+   await client.query(`INSERT INTO amaana_state(key,value,updated_at) VALUES($1,$2::jsonb,NOW())
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`,
+    [key,JSON.stringify({date:quotaDate,used:used+1,cursor:ids.at(-1),nextAt:new Date(Date.now()+3600000).toISOString()})]);
+  }
+  await client.query('COMMIT');return ids;
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
+
 async function recordLocalizationObservations(channelId,items){
  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(items)||items.length>50)return 0;
  const {normalizeSource}=require('./seo-package');
@@ -2669,6 +2700,7 @@ module.exports = {
   seoReadbackCoverage,
   localizationReconciliationCoverage,
   recordLocalizationObservations,
+  reserveLocalizationInventoryBatch,
   claimThumbnailIntent,
   finishThumbnailIntent,
   markSeoAutoResult,
