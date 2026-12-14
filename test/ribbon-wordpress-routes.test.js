@@ -75,3 +75,17 @@ test('native WordPress compatibility probe requires exact site and positive edit
   assert.equal(r.body.connected,connected);assert.equal(r.body.state,state);assert.equal(reads,2);assert.ok(!JSON.stringify(r.body).includes('fixture-token'));
  }
 });
+
+
+test('internal startup probe uses stored site token read-only and needs no HTTP session',async()=>{
+ let reads=0;
+ const routes=createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:SITE_ID,accessToken:'fixture-token'})},fetchImpl:async(url,opts)=>{
+  reads++;assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer fixture-token');assert.ok(url.startsWith('https://public-api.wordpress.com/wp/v2/sites/'+SITE_ID+'/posts?'));
+  return new Response(JSON.stringify([{id:4,status:'publish'}]));
+ }});
+ const result=await routes.verifyStoredAuthorization();
+ assert.deepEqual(result,{connected:true,state:'site_post_read_verified',siteId:SITE_ID});assert.equal(reads,1);assert.ok(!JSON.stringify(result).includes('fixture-token'));
+ const missing=createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>null},fetchImpl:async()=>{throw Error('must not fetch');}});
+ assert.deepEqual(await missing.verifyStoredAuthorization(),{connected:false,state:'authorization_required'});
+ const unauthorized=response();await routes.status({session:{}},unauthorized);assert.equal(unauthorized.code,401);assert.equal(reads,1);
+});
