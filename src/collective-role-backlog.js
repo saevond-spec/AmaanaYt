@@ -2,6 +2,9 @@
 const {taskForRole}=require('./bottleneck-role-tasks');
 const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const ROLE_COUNT=42;
+// Local evidence lanes are not permission grants. Keep their external repair
+// dependencies and the original worker phase intact.
+const LOCAL_EXECUTION_IDS=new Set([5,14,34,36]);
 const states=new Set(['blocked','unsupported','remaining','hold_recorded','risk','unverified','observed','none_reported','no_current_hold']);
 const receiptStates=new Set(['scheduler_checked','worker_returned','dispatch_failed','dependency_blocked','read_errors','running']);
 const timestamp=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT/.test(v)&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
@@ -30,6 +33,8 @@ function reconcileRoleBacklog(previous,report){
  if(previous&&previous.channelId!==CHANNEL)throw Error('Collective backlog channel mismatch');
  if(previous&&timestamp(previous.checkedAt)&&Date.parse(previous.checkedAt)>Date.parse(checkedAt))return previous;
  const existing=new Map((previous?.entries||[]).map(e=>[e.id,e]));
+ const local=report.localExecution;
+ const localEnabled=!!(local&&timestamp(local.at)&&local.additionalExternalApiCalls===0&&local.publication===false&&local.repairVerified===false&&local.results&&typeof local.results==='object');
  const entries=report.roles.map(role=>{
   const old=existing.get(role.id);
   const task=taskForRole(role);
@@ -42,17 +47,24 @@ function reconcileRoleBacklog(previous,report){
   const count=role.state==='remaining'||role.state==='none_reported'?Number.isSafeInteger(role.value)&&role.value>=0?role.value:null:null;
   const holdAt=role.state==='hold_recorded'?timestamp(role.value):null;
   const observedAt=timestamp(role.observedAt)||checkedAt;
+  const localRegistered=localEnabled&&LOCAL_EXECUTION_IDS.has(role.id);
+  const localResult=localRegistered?local.results[role.id]:null;
+  const localState=localResult&&['worker_returned','read_errors'].includes(localResult.state)?localResult.state:'await_local_execution';
   return {id:role.id,name:role.name,phase:task.phase,dependency:task.dependency,
    state,evidenceState:role.state,firstSeenAt:old?.firstSeenAt||checkedAt,
    pendingSince:pending?(old?.pendingSince||checkedAt):null,checkedAt,observedAt,
    remaining:count===null&&role.state==='unverified'?old?.remaining??null:count,
    retryAfter:holdAt||(role.state==='unverified'?old?.retryAfter||null:null),
-   lastDispatch,repairVerified:false};
+   lastDispatch,...(localRegistered?{localExecution:{scope:'local_evidence_only',state:localState,lastReceiptAt:localState==='await_local_execution'?null:lastDispatch?.at||null}}:{}),repairVerified:false};
  });
- return {version:1,channelId:CHANNEL,checkedAt,roleCount:ROLE_COUNT,entries,
+ const existingWorkerRoleCount=entries.filter(e=>e.phase==='existing_worker_only').length;
+ const localExecutionRoleCount=entries.filter(e=>e.localExecution).length;
+ const localExecutionObservedCount=entries.filter(e=>e.localExecution?.state==='worker_returned').length;
+ return {version:2,channelId:CHANNEL,checkedAt,roleCount:ROLE_COUNT,entries,
   counts:entries.reduce((out,e)=>(out[e.state]=(out[e.state]||0)+1,out),{}),
   pendingRoleCount:entries.filter(e=>e.state!=='monitoring').length,
-  executableRoleCount:entries.filter(e=>e.phase==='existing_worker_only').length,
+  existingWorkerRoleCount,localExecutionRoleCount,localExecutionObservedCount,
+  executableRoleCount:entries.filter(e=>e.phase==='existing_worker_only'||e.localExecution).length,
   completedRepairCount:0};
 }
 module.exports={CHANNEL,ROLE_COUNT,reconcileRoleBacklog};
