@@ -2479,16 +2479,20 @@ async function listSeoNeedsAnalysis(limit = 20) {
           ELSE 2 END ELSE 0 END,
       -- Dated research is a tie-breaker, never a publication claim. Expire
       -- the manual Steam snapshot after 72 hours and retain existing topic,
+      -- Source: https://store.steampowered.com/stats//stats/?l=english
+      -- Dec 14 2026 5:06am as displayed; GTA V Enhanced is a proxy, not
+      -- an edition-specific title assertion; never apply it to GTA VI.
       -- duration, ownership, retry and cost boundaries.
       CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
         AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN
         CASE WHEN NOW() >= TIMESTAMPTZ '2026-12-14 00:00:00+00'
           AND NOW() < TIMESTAMPTZ '2026-12-17 00:00:00+00' THEN
           CASE
-            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])apex legends([^a-z0-9]|$)' THEN 108212
-            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])(gta[[:space:]]*(v|5)|grand theft auto (v|5)|gta online)([^a-z0-9]|$)' THEN 69538
-            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])call of duty([^a-z0-9]|$)' THEN 52855
-            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])naraka[[:space:]:-]+bladepoint([^a-z0-9]|$)' THEN 34010
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])apex legends([^a-z0-9]|$)' THEN 183360
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])(gta[[:space:]]*(v|5)|grand theft auto (v|5)|gta online)([^a-z0-9]|$)' THEN 90382
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])call of duty([^a-z0-9]|$)' THEN 68248
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])naraka[[:space:]:-]+bladepoint([^a-z0-9]|$)' THEN 51074
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])arc[[:space:]]+raiders([^a-z0-9]|$)' THEN 24772
             ELSE 0 END
           ELSE 0 END ELSE 0 END DESC,
       CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
