@@ -1770,7 +1770,26 @@ async function recentPublicReviewProgress(channelId,allPublic=false) {
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recentReviewFingerprint}
     LEFT JOIN amaana_recent_public_review prior ON prior.video_id=p.video_id AND prior.channel_id=$1`,[channelId]);
-  return r.rows[0];
+  const progress=r.rows[0];
+  if(allPublic===true&&channelId==='UC8C-RJ78JgAYHcNzptz2r7w'){
+    const diagnostic=await pool.query(`SELECT p.source,a.analysis,
+      COALESCE(r.result->'analysisAdvisory'->>'independentVerificationRequired'='true',false) AS "hasAdvisory"
+      FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
+      JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1 AND r.fingerprint=${recentReviewFingerprint}
+      WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+      AND a.analysis->>'schemaVersion'='1' AND r.result->>'state'='draft_ready'
+      AND r.result->>'substantive' IS DISTINCT FROM 'true'
+      ORDER BY p.video_id LIMIT 100`,[channelId]);
+    const {cachedAnalysisAdvisory}=require('./recent-seo-draft');
+    const reasons={};let eligible=0,missingReceipt=0;
+    for(const row of diagnostic.rows){
+      const advisory=cachedAnalysisAdvisory(row.source,row.analysis,reason=>{reasons[reason]=(reasons[reason]||0)+1;});
+      if(advisory){eligible++;if(!row.hasAdvisory)missingReceipt++;}
+    }
+    progress.cachedAdvisoryDiagnostics={reviewed:diagnostic.rows.length,eligibleReviewOnly:eligible,missingReceipt,reasons,
+      truncated:progress.narrowWithCachedAnalysis>diagnostic.rows.length,additionalModelCalls:0,publication:false};
+  }
+  return progress;
 }
 
 async function offlineHeldReasons(channelId,version) {
