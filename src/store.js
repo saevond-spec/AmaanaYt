@@ -248,6 +248,8 @@ const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
 const saveTwitchTokens = (tokens) => saveEncryptedState('twitch_tokens', tokens);
 const getTwitchTokens = () => getEncryptedState('twitch_tokens');
+const saveRibbonWordPressToken = (token) => saveEncryptedState('ribbon_wordpress_site_259753126',token);
+const getRibbonWordPressToken = () => getEncryptedState('ribbon_wordpress_site_259753126');
 const saveTikTokTokens = (tokens) => saveEncryptedState('tiktok_tokens', tokens);
 const getTikTokTokens = () => getEncryptedState('tiktok_tokens');
 const saveTwitchHighlightDiscoveryState = (state) =>
@@ -2356,6 +2358,8 @@ module.exports = {
   getTwitchTokens,
   saveTikTokTokens,
   getTikTokTokens,
+  saveRibbonWordPressToken,
+  getRibbonWordPressToken,
   saveTwitchHighlightDiscoveryState,
   getTwitchHighlightDiscoveryState,
   getTwitchVodDiscoveryState,

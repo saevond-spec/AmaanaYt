@@ -1,0 +1,36 @@
+'use strict';
+const {authorizationRequest,exchangeSiteCode,validState,SITE_ID}=require('./ribbon-wordpress-oauth');
+function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchImpl=globalThis.fetch}={}){
+ const unavailable=res=>res.status(503).send('Ribbon WordPress application registration required.');
+ const denied=res=>res.status(401).send('Owner dashboard sign-in required.');
+ const ready=()=>env.AMAANA_RIBBON_WORDPRESS_AUTH_ENABLED==='true'&&/^\d{1,20}$/.test(env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID||'')&&Boolean(env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET);
+ const saveSession=req=>new Promise((resolve,reject)=>req.session.save(e=>e?reject(e):resolve()));
+ async function start(req,res){
+  res.set('Cache-Control','no-store');
+  if(req.session?.adminAuthenticated!==true)return denied(res);
+  if(!ready())return unavailable(res);
+  try{
+   const grant=authorizationRequest({clientId:env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID,now:now()});
+   req.session.ribbonWordPressGrant=grant.pending;
+   await saveSession(req);
+   return res.redirect(grant.url);
+  }catch{return res.status(503).send('Ribbon WordPress authorization unavailable.');}
+ }
+ async function callback(req,res){
+  res.set('Cache-Control','no-store');
+  if(req.session?.adminAuthenticated!==true)return denied(res);
+  if(!ready())return unavailable(res);
+  const pending=req.session.ribbonWordPressGrant;
+  if(!validState(pending,req.query.state,now()))return res.status(400).send('Ribbon WordPress authorization expired or invalid.');
+  delete req.session.ribbonWordPressGrant;
+  try{
+   await saveSession(req);
+   const grant=await exchangeSiteCode({clientId:env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID,clientSecret:env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET,code:req.query.code,state:req.query.state,pending,now:now(),fetchImpl});
+   if(!grant.connected||grant.siteId!==SITE_ID)return res.status(400).send('Ribbon WordPress site authorization not verified.');
+   await store.saveRibbonWordPressToken({siteId:SITE_ID,accessToken:grant.accessToken,authorizedAt:new Date(now()).toISOString()});
+   return res.redirect('/?ribbon_wordpress=connected');
+  }catch{return res.status(503).send('Ribbon WordPress authorization could not be saved.');}
+ }
+ return {start,callback};
+}
+module.exports={createRibbonWordPressRoutes};
