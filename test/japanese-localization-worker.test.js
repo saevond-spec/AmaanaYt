@@ -340,3 +340,18 @@ test('bilingual playlist lifecycle works during 503 provider hold and preserves 
  assert.equal(item.localizations.en.title,'GTA 6');
  await worker.run();assert.equal(calls,1);
 });
+
+test('provider-only timeout and 429 allow bounded local work without clearing holds',async()=>{
+ const {isTranslationProviderHold}=require('../src/japanese-localization-worker');
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',retryAfter=new Date(FIXED_NOW+86400000).toISOString();
+ for(const lastError of ['Japanese translation provider returned HTTP 429','Japanese translation provider request failed: The operation was aborted due to timeout','YouTube Data API quota paused until tomorrow','Japanese video inventory channel identity mismatch']){
+  const store=memoryStore({enabled:true,status:'error',retryAfter,lastError});
+  let reads=0;
+  const youtube={async channelSeo(){reads++;return {id:target};},async listOwnedPlaylists(){return [];},async updateBilingualGamePlaylistLocalization(){throw Error('no candidates');}};
+  const worker=createJapaneseLocalizationWorker({store,youtube,targetChannelId:target,now:()=>FIXED_NOW,logger:{},translate:async()=>{throw Error('provider must not be called');}});
+  const result=await worker.run();
+  assert.equal(reads,isTranslationProviderHold(lastError)?1:0);
+  assert.equal(result.retryAfter,retryAfter);
+  assert.equal(result.lastError,lastError);
+ }
+});
