@@ -9,6 +9,33 @@ const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
 const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all\s+|previous\s+|prior\s+|earlier\s+)*instructions|system prompt|as an ai|make up|invent(?:ed)?\s+(?:facts|claims|events)|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
 const generic=new Set('video gameplay gaming stream live clip short shorts highlight highlights match ranked game watch part episode the and with for from this full'.split(' '));
 
+// Exact versioned aliases are one topic, never several independent terms.
+// The alternate review path also requires a matching source tag and a
+// separate nongeneric title term; no franchise or sequel conflation.
+const gameAliasPatterns=[
+ ['gta5',/\b(?:gta|grand theft auto)\s+(?:5|v)\b/giu],
+ ['gta6',/\b(?:gta|grand theft auto)\s+(?:6|vi)\b/giu],
+ ['gtaonline',/\b(?:gta|grand theft auto)\s+online\b/giu],
+ ['mw4',/\b(?:call of duty\s*:?\s*|cod\s*:?\s*)?modern warfare\s+(?:4|iv)\b/giu],
+ ['warzone',/\b(?:call of duty\s*:?\s*|cod\s*:?\s*)warzone\b/giu],
+ ['naraka',/\bnaraka\s*:?\s*bladepoint\b/giu]
+];
+function aliasTopics(text){
+ let rest=norm(text),games=new Set();
+ for(const [key,re] of gameAliasPatterns){
+  rest=rest.replace(re,()=>{games.add(key);return ' ';});
+ }
+ return {games,terms:new Set(tokens(rest).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)))};
+}
+function corroboratedAliasOverlap(source,line){
+ const title=aliasTopics(source.title),sentence=aliasTopics(line);
+ if(title.games.size!==1||sentence.games.size!==1)return false;
+ const key=[...title.games][0];
+ if(!sentence.games.has(key)||!Array.isArray(source.tags)||
+   !source.tags.some(tag=>typeof tag==='string'&&aliasTopics(tag).games.size===1&&aliasTopics(tag).games.has(key)))return false;
+ return [...title.terms].some(w=>sentence.terms.has(w));
+}
+
 // Cached model observations are useful draft material, not independent proof.
 // Keep them outside proposal and publication hints until independently reviewed.
 function cachedAnalysisAdvisory(source,analysis,onDiagnostic=()=>{}){
@@ -25,8 +52,14 @@ function cachedAnalysisAdvisory(source,analysis,onDiagnostic=()=>{}){
     /[@#<>\[\]\u0000-\u001f\u007f]|\b(?:maybe|possibly|appears?|likely|unclear|unknown|suggests?|alleged|guaranteed|giveaway|win|winner|victory|defeat|kill|killed|record|world first|best|free|paid|advertisement|disclosure|disclaimer|credits?|links?)\b/iu.test(line))return miss('unsafe_or_uncertain_sentence');
   const w=tokens(line),overlap=new Set(w.filter(x=>titleTerms.has(x))).size;
   const newTerms=new Set(w.filter(x=>x.length>=4&&!generic.has(x)&&!titleTerms.has(x)&&!originalTerms.has(x)));
+  // Alias expansions must not be counted as new descriptive information.
+  if(overlap<2){
+   const old=aliasTopics(source.title+' '+source.description).terms;
+   newTerms.clear();
+   for(const term of aliasTopics(line).terms)if(term.length>=4&&!old.has(term))newTerms.add(term);
+  }
   if(w.length<8)return miss('insufficient_sentence_words');
-  if(overlap<2)return miss('insufficient_title_overlap');
+  if(overlap<2&&!corroboratedAliasOverlap(source,line))return miss('insufficient_title_overlap');
   if(newTerms.size<2)return miss('insufficient_new_terms');
   if(norm(source.description).includes(norm(line)))return miss('already_in_description');
   return true;
@@ -131,7 +164,7 @@ function recentSeoDraft(source={},context={},analysis=null){
  if(!titleChanged&&!descriptionChanged){
   const draft=fail('no_substantive_evidence_supported_change');
   const advisory=cachedAnalysisAdvisory(source,analysis);
-  return advisory?{...draft,analysisAdvisory:advisory}:draft;
+  return {...draft,...(analysis?.schemaVersion===1?{analysisAdvisoryVersion:2}:{}),...(advisory?{analysisAdvisory:advisory}:{})};
  }
  return {version:7,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
