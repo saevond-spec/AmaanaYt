@@ -701,6 +701,23 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             ? env.SEO_AI_FINAL_MODEL || 'gemini-3.8-flash' : null;
           const localEvidence = localMetadataPreflight(job.source, context);
           const analysis = await videoAnalysis(job, state, { skipFootage: localEvidence.skipFootage });
+          // Persist the review before generation: a later provider timeout must
+          // not discard already acquired evidence or require another model call.
+          if (analysis?.schemaVersion===1 && job.source.privacyStatus==='public' &&
+              job.source.channelId===channel.id && typeof store.reconcileNarrowAnalysis==='function') {
+            try {
+              const receipt=await store.reconcileNarrowAnalysis(job,channel.id);
+              logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
+                state:receipt.state,detail:receipt.detail||null,
+                substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
+                      reviewState:receipt.reviewState||null,reviewReason:receipt.reviewReason||null,
+                      analysisSummaryPresent:receipt.analysisSummaryPresent===true,
+                publication:false,additionalModelCalls:0}));
+            } catch {
+              logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
+                state:'local_review_deferred',publication:false}));
+            }
+          }
           let marketEvidence = Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()
             ? null : await market?.research(job.source)
             .catch((error) => { logger.warn?.(`SEO market lookup ${job.videoId} failed: ${error.message}`); }) || null;
@@ -752,24 +769,6 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             logger.info?.('SEO generation discarded because the claim changed: ' + job.videoId);
             continue;
           }
-          // Ordinary generation also acquires footage evidence. Reconcile its
-          // durable review before publication, without changing the publisher's
-          // own authorization or evidence checks.
-          if (analysis?.schemaVersion===1 && job.source.privacyStatus==='public' &&
-              job.source.channelId===channel.id && typeof store.reconcileNarrowAnalysis==='function') {
-            try {
-              const receipt=await store.reconcileNarrowAnalysis(job,channel.id);
-              logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
-                state:receipt.state,detail:receipt.detail||null,
-                substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
-                      reviewState:receipt.reviewState||null,reviewReason:receipt.reviewReason||null,
-                      analysisSummaryPresent:receipt.analysisSummaryPresent===true,
-                publication:false,additionalModelCalls:0}));
-            } catch {
-              logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
-                state:'local_review_deferred',publication:false}));
-            }
-          }
           if (job.source.privacyStatus === 'public') {
             metadataPeers = metadataPeers.filter((peer) => String(peer.videoId) !== String(job.videoId));
             metadataPeers.unshift({ videoId: job.videoId,
@@ -804,7 +803,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           logger.error(`SEO package ${job.videoId} failed:`, error.message,
             error.status ? `route=${error.route || 'unknown'} contentType=${error.contentType || 'unknown'}` : '');
           const balanceBlocked = error.status === 402;
-          const transientProviderError = [408, 429, 500, 502, 503, 504].includes(error.status);
+          const generationTimedOut=error.name==='TimeoutError'||error.name==='AbortError'||error.code==='ETIMEDOUT';
+          const transientProviderError = generationTimedOut || [408, 429, 500, 502, 503, 504].includes(error.status);
           const sharedProviderBlock = error.sharedProviderRateLimit === true;
           const permissionPause = providerPermissionPause(error);
           await store.finishSeoVideo(job.videoId, job.claimToken, null, {
@@ -819,7 +819,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
                 : 15 * 60 * 1000);
             state.providerBlockedUntil = new Date(Date.now() + pauseMs).toISOString();
             state.providerError = permissionPause ? 'AI provider authorization requires attention (HTTP ' + Number(error.status) + ')' : balanceBlocked ? 'AI provider balance is insufficient (HTTP 402)' :
-              `AI provider temporarily unavailable (HTTP ${error.status}); queued videos will retry`;
+              `AI provider temporarily unavailable (${generationTimedOut?'request timeout':'HTTP '+error.status}); queued videos will retry`;
             await store.saveSeoSyncState(state);
             break;
           }
