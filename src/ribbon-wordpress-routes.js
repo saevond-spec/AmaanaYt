@@ -2,7 +2,7 @@
 const {authorizationRequest,exchangeSiteCode,validState,SITE_ID}=require('./ribbon-wordpress-oauth');
 function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchImpl=globalThis.fetch}={}){
  const unavailable=res=>res.status(503).send('Ribbon WordPress application registration required.');
- const denied=res=>res.status(401).send('Owner dashboard sign-in required.');
+ const denied=res=>res.status(401).send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ribbon owner sign-in</title><main><h1>Owner sign-in required</h1><p>Open the dashboard in this tab, unlock it with your private admin key, then use the Ribbon Gaming section.</p><p><a href="/">Open owner dashboard</a></p></main></html>');
  const ready=()=>env.AMAANA_RIBBON_WORDPRESS_AUTH_ENABLED==='true'&&/^\d{1,20}$/.test(env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID||'')&&Boolean(env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET);
  const saveSession=req=>new Promise((resolve,reject)=>req.session.save(e=>e?reject(e):resolve()));
  async function start(req,res){
