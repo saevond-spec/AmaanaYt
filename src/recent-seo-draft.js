@@ -11,7 +11,7 @@ const generic=new Set('video gameplay gaming stream live clip short shorts highl
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:3,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:4,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -29,7 +29,20 @@ function recentSeoDraft(source={},context={},analysis=null){
  const collect=(text,origin)=>{
   for(const raw of String(text||'').split(/\r?\n|(?<=[.!?])\s+/u)){
    const line=raw.trim();
-   if(line.length<65||line.length>240||!safe(line)||/^\d{1,2}:\d{2}|\u0000/u.test(line))continue;
+   if(line.length<30||line.length>240||!safe(line)||/^\d{1,2}:\d{2}|\u0000/u.test(line))continue;
+   // Short openings require a complete sentence corroborated by a source tag
+   // that also appears in the original title. Never invent footage events.
+   if(line.length<65){
+    if(origin!=='existing_description'||!/^[\p{L}][^.!?]*[.]$/u.test(line)||
+       tokens(line).length<5||/[@#<>\[\]]|\b(?:ad|paid|promotion|disclosure|disclaimer|credits?|links?|resources?|follow|warning|giveaway|win|winner|free|guaranteed|buy|join|click)\b/iu.test(line))continue;
+    const corroborated=(Array.isArray(source.tags)?source.tags:[]).some(t=>{
+     const phrase=tokens(t);
+     return phrase.length>=2&&new Set(phrase.filter(w=>topicTerms.has(w))).size>=2&&
+      (' '+tokens(line).join(' ')+' ').includes(' '+phrase.join(' ')+' ')&&
+      (' '+tokens(title).join(' ')+' ').includes(' '+phrase.join(' ')+' ');
+    });
+    if(!corroborated)continue;
+   }
    const overlap=new Set(tokens(line).filter(w=>topicTerms.has(w))).size;
    if(overlap<2)continue;
    candidates.push({line,origin,overlap});
@@ -59,7 +72,7 @@ function recentSeoDraft(source={},context={},analysis=null){
  }
  const titleChanged=proposedTitle!==title,descriptionChanged=proposedDescription!==desc;
  if(!titleChanged&&!descriptionChanged)return fail('no_substantive_evidence_supported_change');
- return {version:3,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ return {version:4,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
