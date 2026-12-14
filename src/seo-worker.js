@@ -200,13 +200,17 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           : Math.min(120, 15 * 2 ** state.consecutiveAnalysis503s) * 60 * 1000;
         state.videoAnalysisBlockedUntil = new Date(Date.now() + pauseMs).toISOString();
         await store.saveSeoSyncState(state);
-      } else if ([400, 401, 403, 404].includes(Number(error.status)) &&
+      } else if (([400, 401, 403, 404].includes(Number(error.status)) ||
+          error.name === 'TimeoutError' || error.name === 'AbortError' || error.code === 'ETIMEDOUT') &&
           typeof store.markVideoAnalysisFailure === 'function') {
-        const retryAfter = new Date(Date.now() + VIDEO_ANALYSIS_FAILURE_RETRY_MS).toISOString();
+        // Do not repeatedly spend an analysis slot on a stalled video.
+        // Preserve the normal provider permission and global quota handling.
+        const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError' || error.code === 'ETIMEDOUT';
+        const retryAfter = new Date(Date.now() + (timedOut ? 6 * 60 * 60 * 1000 : VIDEO_ANALYSIS_FAILURE_RETRY_MS)).toISOString();
         await store.markVideoAnalysisFailure(id, {
-          status: Number(error.status),
-          providerCode: error.providerCode || '',
-          message: error.providerMessage || error.message,
+          status: timedOut ? 408 : Number(error.status),
+          providerCode: timedOut ? 'ANALYSIS_TIMEOUT' : error.providerCode || '',
+          message: timedOut ? 'Video analysis request timed out' : error.providerMessage || error.message,
           retryAfter
         }).catch((saveError) => logger.error?.('Failed to persist video-analysis failure for ' + id +
           ': ' + saveError.message));
