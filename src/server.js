@@ -805,6 +805,45 @@ app.get('/api/collective/status', admin, async (_req, res, next) => {
   try { res.set('Cache-Control', 'no-store'); res.json(await bottleneckCollective.status()); } catch (error) { next(error); }
 });
 app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.status()));
+
+ // Private owner-only HD preview. The upload is supplied by the owner;
+ // the YouTube API confirms channel ownership, not a byte-for-byte source match.
+const ownedHdUpload=multer({dest:uploadDir,limits:{fileSize:128*1024*1024,files:1,fields:3,fieldSize:1024,parts:4},
+ fileFilter:(_req,file,cb)=>cb(null,file.mimetype.startsWith('video/'))});
+let ownedHdBusy=false;
+app.get('/youtube-hd-preview',admin,(_req,res)=>{
+ res.set('Cache-Control','private, no-store');
+ res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT HD preview</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Private YouTube HD preview</h1><p>Supply an original HD media file you control. This does not download from YouTube or publish a video. Landscape footage is fitted to a vertical canvas, not represented as native portrait detail.</p><form action="/api/youtube-hd-preview" method="post" enctype="multipart/form-data"><p><label>Owned YouTube video ID <input name="videoId" required minlength="11" maxlength="11"></label></p><p><label>Original video (128 MiB maximum) <input type="file" name="video" accept="video/*" required></label></p><p><label>Start in seconds <input type="number" name="start" min="0" step="0.1" value="0" required></label></p><p><label>Duration in seconds <input type="number" name="length" min="10" max="60" value="10" required></label></p><button type="submit">Render private preview</button></form><p><a href="/">Dashboard</a></p></main></body></html>');
+});
+app.post('/api/youtube-hd-preview',admin,(req,res,next)=>{
+ if(req.get('origin')!=='https://amaana-yt.onrender.com')return res.status(403).json({error:'Same-origin owner request required'});
+ if(ownedHdBusy)return res.status(409).json({error:'HD preview already active'});
+ ownedHdBusy=true;
+ ownedHdUpload.single('video')(req,res,async error=>{
+  let work;
+  const cleanup=async()=>{try{if(req.file?.path)await fs.promises.rm(req.file.path,{force:true});
+    if(work)await fs.promises.rm(work,{recursive:true,force:true});}finally{ownedHdBusy=false;}};
+  try{
+   if(error||!req.file){await cleanup();return res.status(400).json({error:'A supported original video up to 128 MiB is required'});}
+   const id=String(req.body.videoId||''),start=Number(req.body.start),length=Number(req.body.length);
+   if(!/^[A-Za-z0-9_-]{11}$/.test(id)||!Number.isFinite(start)||start<0||!Number.isFinite(length)||length<10||length>60){await cleanup();return res.status(400).json({error:'Invalid owned video ID or clip window'});}
+   const live=await callYouTubeDataApi(store,()=>youtube.getVideo(id));
+   if(live?.id!==id||live.snippet?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||live.status?.privacyStatus!=='public'||live.snippet?.liveBroadcastContent!=='none'){
+    await cleanup();return res.status(403).json({error:'Owned completed public video could not be verified'});}
+   work=await fs.promises.mkdtemp(path.join(uploadDir,'.owned-hd-preview-'));
+   const output=path.join(work,'preview.mp4');
+   const receipt=await video.renderOwnedHdShort(req.file.path,output,{start,length});
+   console.info(JSON.stringify({event:'amaana_owned_hd_preview',...receipt,sourceBytesIdentityVerified:false}));
+   if(res.destroyed){await cleanup();return;}
+   res.set('Cache-Control','private, no-store');res.set('X-Amaana-Source-Identity','owner-supplied-unverified-bytes');
+   res.set('X-Amaana-HD-Layout',receipt.layout);res.type('mp4').sendFile(output,{dotfiles:'allow'},async err=>{
+    await cleanup().catch(()=>{});
+    if(err&&!res.headersSent)next(err);
+   });
+  }catch(e){await cleanup().catch(()=>{});if(!res.headersSent)res.status(422).json({error:'Preview unavailable: verify HD original, ownership, quota and clip duration'});}
+ });
+});
+
 app.get('/edit-review', admin, async (_req,res,next)=>{
   try{
     const states=await ownerEditReview.status();
