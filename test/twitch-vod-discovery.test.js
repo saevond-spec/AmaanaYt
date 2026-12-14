@@ -69,3 +69,16 @@ test('legacy recent-only clip evidence is refreshed for an older VOD',async()=>{
  await w.run();assert.equal(calls,1);assert.equal(state.clipLinkedDrafts,1);assert.equal(state.items[0].clipEvidence.windowVersion,2);
  t+=3600000;await w.run();assert.equal(calls,1);
 });
+
+test('blank VOD descriptions use only specific source title and UTC archive date',async()=>{
+ const t=Date.parse('2026-12-14T12:00:00Z');let state;
+ const base={user_id:'7',type:'archive',viewable:'public',language:'en',created_at:'2026-12-13T20:00:00Z',view_count:3,description:''};
+ const videos=[{...base,id:'1',title:'GTA VI exploration'},{...base,id:'2',title:'Gameplay'},{...base,id:'3',title:'GTA V and GTA VI'},{...base,id:'4',title:'Apex Legends',description:'Creator description'},{...base,id:'5',title:'Fortnite',language:'ja'},{...base,id:'6',title:'Fortnite #test'}];
+ const worker=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}},twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos})},now:()=>t,logger:{}});
+ await worker.run();
+ assert.equal(state.sourceTitleContextDrafts,1);
+ const item=state.items.find(v=>v.id==='1');
+ assert.equal(item.proposedChanges.description,'Twitch past broadcast: GTA VI exploration\nBroadcast date (UTC): 2026-12-13.');
+ assert.equal(item.gameplayVerified,false);assert.equal(item.metadataApplied,false);assert.equal(state.automaticWrites,false);
+ assert.equal(state.items.filter(v=>v.sourceTitleContextOnly).length,1);
+});
