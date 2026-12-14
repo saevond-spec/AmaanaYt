@@ -86,12 +86,22 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  // Local role execution on the existing ledger cadence; no new timers or providers.
- let localExecution=null,lastLocalExecution=null,previousCpu=null;
+ let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0;
  async function executeLocalRoles(){
-  if(!backlogStore?.pool?.query||(lastLocalExecution!==null&&clock()-lastLocalExecution<1800000))return;
-  lastLocalExecution=clock();
-  const at=new Date(lastLocalExecution).toISOString(),results={};
+  if(!backlogStore?.pool?.query)return;
+  // Sample on the existing five-minute tick. Optional catalog work must not
+  // compete with startup or the existing publication/verification queues.
+  const pool=backlogStore.pool,stamp=clock();
+  const known=[pool.totalCount,pool.idleCount,pool.waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)&&pool.idleCount<=pool.totalCount;
+  const busy=!known||pool.waitingCount>0||(pool.totalCount>0&&pool.idleCount===0);
+  if(lastPoolSample!==null&&stamp-lastPoolSample<300000)return;
+  const startup=lastPoolSample===null;lastPoolSample=stamp;
+  pressureSamples=busy?pressureSamples+1:0;
+  const allowCatalog=!startup&&!busy&&(lastLocalExecution===null||stamp-lastLocalExecution>=1800000);
+  logger.info?.(JSON.stringify({event:'amaana_flow_admission',phase:startup?'startup':'steady_sample',connections:known?pool.totalCount:null,idle:known?pool.idleCount:null,waiting:known?pool.waitingCount:null,consecutiveBusySamples:pressureSamples,catalogAdmitted:allowCatalog,additionalExternalApiCalls:0}));
+  const at=new Date(stamp).toISOString(),results={...(localExecution?.results||{})};
   const note=(id,state,data)=>{results[id]={state,...data};lastDispatch[id]={at,state,finishedAt:new Date(clock()).toISOString()};};
+  if(allowCatalog){lastLocalExecution=stamp;
   try{
    const {rows}=await backlogStore.pool.query(`SELECT p.video_id AS "videoId",
     CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments
@@ -104,10 +114,11 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
    note(14,'worker_returned',{candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
   }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
+  }
   try{
    const {totalCount,idleCount,waitingCount}=backlogStore.pool;
    if(![totalCount,idleCount,waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)||idleCount>totalCount)throw Error('Pool counters unavailable');
-   note(36,'worker_returned',{connections:totalCount,idle:idleCount,waiting:waitingCount});
+   note(36,'worker_returned',{connections:totalCount,idle:idleCount,waiting:waitingCount,consecutiveBusySamples:pressureSamples,phase:startup?'startup':'steady_sample',catalogAdmitted:allowCatalog});
   }catch{note(36,'read_errors',{});}
   try{
    const cpu=process.cpuUsage(),now=clock(),elapsed=previousCpu?now-previousCpu.at:0;
@@ -115,7 +126,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    previousCpu={...cpu,at:now};
    note(34,'worker_returned',{processCpuPercent:Number.isFinite(percent)&&percent>=0?percent:null,rssBytes:process.memoryUsage().rss,hostCpuVerified:false});
   }catch{note(34,'read_errors',{});}
-  localExecution={at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false};
+  localExecution={at,results,catalogAdmitted:allowCatalog,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
   logger.info?.(JSON.stringify({event:'amaana_collective_local_execution',...localExecution}));
  }
  function dispatch(id,worker){
