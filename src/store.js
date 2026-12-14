@@ -1408,6 +1408,27 @@ async function getVideoAnalysisFailure(videoId) {
 // Preserve the old package while retrying. A real metadata/context edit still invalidates it.
 async function stageSeoEvidenceRefresh(candidate) {
   await init();
+  // The narrow-draft candidate carried the fingerprint of its public source
+  // before analysis. Preserve existing packages and never requeue published or
+  // uncertain writes. Revalidate the exact source, context and fresh analysis.
+  if(/^[a-f0-9]{32}$/.test(candidate?.narrowEvidenceFingerprint||'')){
+    const narrow=await pool.query(`UPDATE amaana_seo_packages p
+      SET status='retry',next_attempt_at=NOW(),updated_at=NOW()
+      WHERE p.video_id=$1 AND p.source=$2::jsonb AND p.context=$3::jsonb
+      AND p.generated_at=$4::timestamptz AND p.package IS NOT NULL
+      AND p.source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w'
+      AND p.source->>'privacyStatus'='public' AND p.status IN ('ready','needs_review')
+      AND p.claim_token IS NULL AND p.applied IS NULL AND p.auto_result IS NULL
+      AND $5=md5(jsonb_build_array('recent-seo-v3',md5(jsonb_build_array(${localPreflightFingerprint},NULL::jsonb)::text))::text)
+      AND EXISTS(SELECT 1 FROM amaana_video_analysis a
+        JOIN amaana_recent_public_review r ON r.video_id=a.video_id AND r.channel_id='UC8C-RJ78JgAYHcNzptz2r7w'
+        WHERE a.video_id=p.video_id AND a.analyzed_at>p.generated_at
+          AND a.analysis->>'schemaVersion'='1'
+          AND (r.fingerprint=$5 OR r.fingerprint=${recentReviewFingerprint})
+          AND r.result->>'state'='draft_ready')
+      `,[candidate.videoId,JSON.stringify(candidate.source),JSON.stringify(candidate.context||{}),candidate.generatedAt,candidate.narrowEvidenceFingerprint]);
+    return narrow.rowCount===1;
+  }
   const result = await pool.query(`UPDATE amaana_seo_packages p
     SET status = 'retry', next_attempt_at = NOW(), updated_at = NOW()
     WHERE p.video_id = $1 AND p.status IN ('ready','needs_review')
@@ -2340,7 +2361,12 @@ async function listSeoNeedsAnalysis(limit = 20) {
   const requestedLimit = Number(limit);
   const safeLimit = Number.isSafeInteger(requestedLimit)
     ? Math.max(1, Math.min(50, requestedLimit)) : 20;
-  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at::text AS "generatedAt"
+  const result = await pool.query(`SELECT p.video_id AS "videoId", p.source, p.context, p.generated_at::text AS "generatedAt",
+      CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND r.result->>'substantive' IS DISTINCT FROM 'true'
+        AND COALESCE(r.result->>'version','') IN ('4','5','6','7')
+        AND p.applied IS NULL AND p.auto_result IS NULL
+      THEN r.fingerprint ELSE NULL END AS "narrowEvidenceFingerprint"
     FROM amaana_seo_packages p
     LEFT JOIN amaana_video_analysis a ON a.video_id = p.video_id
     LEFT JOIN amaana_video_analysis_failures f ON f.video_id = p.video_id
