@@ -12,7 +12,11 @@ function optimizeTitle(source={},context={},analysis=null){
  // Only independent, complete topic segments. Avoid chronology, questions,
  // quotations, numbered episodes and claims whose order might alter meaning.
  if(/[?!"“”‘’:]|(?:^|\s)(?:part|episode|day|round|chapter|before|after|vs\.?|versus|then)\s|#\d/iu.test(title))return null;
- const parts=title.split(/\s+\|\s+/u);
+ // Require a single consistent separator, preserving every original segment.
+ const separators=title.match(/ (?:\||–|—|-) /gu)||[];
+ if(!separators.length||new Set(separators).size!==1)return null;
+ const separator=separators[0];
+ const parts=title.split(separator);
  if(parts.length<2||parts.length>4||parts.some(p=>!p.trim()||!words(p).length))return null;
  const tags=new Set((Array.isArray(source.tags)?source.tags:[]).filter(t=>typeof t==='string').map(phrase));
  const owner=phrase(context.primaryKeyword);
@@ -30,7 +34,7 @@ function optimizeTitle(source={},context={},analysis=null){
  const best=Math.max(...evidence.map(e=>e.score));
  const winners=evidence.map((e,i)=>e.score===best?i:-1).filter(i=>i>=0);
  if(best<2||winners.length!==1||winners[0]===0)return null;
- const i=winners[0],candidate=[parts[i],...parts.filter((_,j)=>j!==i)].join(' | ');
+ const i=winners[0],candidate=[parts[i],...parts.filter((_,j)=>j!==i)].join(separator);
  if(candidate.length>59||candidate===title||candidate.length!==title.length)return null;
  const baseline=evidence[0].score,candidateScore=evidence[i].score;
  if(candidateScore<=baseline)return null;
