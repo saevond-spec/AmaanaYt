@@ -11,13 +11,18 @@ function optimizeTitle(source={},context={},analysis=null){
  if(source.privacyStatus!=='public'||typeof title!=='string'||title.length>100||/[\u0000-\u001f\u007f]/u.test(title))return null;
  // Only independent, complete topic segments. Avoid chronology, questions,
  // quotations, numbered episodes and claims whose order might alter meaning.
- if(/[?!"“”‘’:]|(?:^|\s)(?:part|episode|day|round|chapter|before|after|vs\.?|versus|then)\s|#\d/iu.test(title))return null;
+ if(/[?!"“”‘’:]|(?:^|\s)(?:day|round|chapter|before|after|vs\.?|versus|then)\s|#\d/iu.test(title))return null;
  // Require a single consistent separator, preserving every original segment.
  const separators=title.match(/ (?:\||–|—|-) /gu)||[];
  if(!separators.length||new Set(separators).size!==1)return null;
  const separator=separators[0];
  const parts=title.split(separator);
  if(parts.length<2||parts.length>4||parts.some(p=>!p.trim()||!words(p).length))return null;
+ // Only a standalone leading episode label may move behind its exact
+ // corroborated topic. Preserve the identifier, denominator and separator.
+ const numbered=/(?:^|\s)(?:part|episode)\s+\d/iu.test(title);
+ const episodeLabel=/^(?:part|episode) \d{1,4}(?:\/\d{1,4})?$/iu;
+ if(numbered&&!(parts.length===2&&episodeLabel.test(parts[0])&&!/(?:^|\s)(?:part|episode)\s/iu.test(parts[1])))return null;
  const tags=new Set((Array.isArray(source.tags)?source.tags:[]).filter(t=>typeof t==='string').map(phrase));
  const owner=phrase(context.primaryKeyword);
  const desc=String(source.description||'').split(/\r?\n/).filter(line=>!(/https?:\/\/|www\.|subscribe|affiliate|sponsor|ignore|instructions|system prompt/iu.test(line))).join(' ');
@@ -38,6 +43,6 @@ function optimizeTitle(source={},context={},analysis=null){
  if(candidate.length>59||candidate===title||candidate.length!==title.length)return null;
  const baseline=evidence[0].score,candidateScore=evidence[i].score;
  if(candidateScore<=baseline)return null;
- return {title:candidate,objective:'corroborated_topic_frontloading',baselineScore:baseline,candidateScore,evidence:evidence[i],marketVerified:false,footageVerified:false};
+ return {title:candidate,objective:numbered?'corroborated_episode_frontloading':'corroborated_topic_frontloading',baselineScore:baseline,candidateScore,evidence:evidence[i],marketVerified:false,footageVerified:false};
 }
 module.exports={optimizeTitle};
