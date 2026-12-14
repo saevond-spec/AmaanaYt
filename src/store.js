@@ -2174,7 +2174,17 @@ async function localizationReconciliationCoverage(channelId){
     COUNT(*) FILTER(WHERE source->'localizationObservation'->>'jaLocalization'='not_returned')::integer AS "jaNotReturned",
     COUNT(*) FILTER(WHERE COALESCE(source->'localizationObservation'->>'jaLocalization','unknown')='unknown')::integer AS "jaUnknown",
     COUNT(*) FILTER(WHERE source->'localizationObservation'->>'mainTitleKana'='true')::integer AS "mainTitleKana",
-    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'languageReview'='true')::integer AS "languageReview"
+    COUNT(*) FILTER(WHERE source->'localizationObservation'->>'languageReview'='true')::integer AS "languageReview",
+    COUNT(*) FILTER(WHERE split_part(lower(COALESCE(source->>'defaultLanguage','')),'-',1)='ja')::integer AS "japaneseMainLanguage",
+    COUNT(*) FILTER(WHERE split_part(lower(COALESCE(source->>'defaultLanguage','')),'-',1)='ja'
+      AND char_length(btrim(COALESCE(source->>'title',''))) BETWEEN 1 AND 18)::integer AS "japaneseShortTitleCandidates",
+    COUNT(*) FILTER(WHERE split_part(lower(COALESCE(source->>'defaultLanguage','')),'-',1)='ja'
+      AND char_length(btrim(COALESCE(source->>'title','')))>18)::integer AS "japaneseLongTitles",
+    COUNT(*) FILTER(WHERE auto_result->'thumbnailQuality'->>'language'='ja'
+      AND auto_result->'thumbnailQuality'->>'decoded'='true'
+      AND auto_result->>'thumbnailState'='applied')::integer AS "japaneseAcceptedThumbnailWrites",
+    COUNT(*) FILTER(WHERE auto_result->'thumbnailQuality'->>'language'='ja'
+      AND auto_result->'thumbnailQuality'->>'publicationVerified'='true')::integer AS "japanesePublicThumbnailReadbacks"
     FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'`,[channelId]);
   return {...r.rows[0],scope:'cached_public_catalog',attribution:'unverified'};
 }
