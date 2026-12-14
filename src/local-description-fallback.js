@@ -11,8 +11,20 @@ function localDescriptionEdit(source={}){
   source.tags.some(t=>typeof t!=='string')||/\r|\u0000/u.test(source.description))return null;
  const lines=source.description.split('\n');
  const titleTerms=terms(source.title);
- if(titleTerms.size<2||lines.length<2)return null;
+ if(titleTerms.size<2)return null;
  const prose=s=>s.trim().length>=65&&s.trim().length<=240&&!protectedLine(s);
+ // Alternative: move a complete, verbatim sentence within the opening line.
+ // Exactly two sentences, ordinary single-space separator, no protected text.
+ const first=lines[0];
+ const sentences=first.split(/(?<=[.!?]) (?=[\p{L}])/u);
+ if(sentences.length===2&&sentences.join(' ')===first&&sentences.every(prose)&&
+  sentences.every(s=>/^[\p{L}][^.!?]*[.!?]$/u.test(s))){
+  const overlap=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
+  if(overlap(sentences[1])>=2&&overlap(sentences[1])>overlap(sentences[0])){
+   lines[0]=sentences[1]+' '+sentences[0];
+   return {title:source.title,description:lines.join('\n'),tags:source.tags.slice()};
+  }
+ }
  if(!prose(lines[0]))return null;
  const score=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
  const baseline=score(lines[0]);
