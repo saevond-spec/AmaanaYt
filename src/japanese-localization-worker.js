@@ -285,6 +285,9 @@ function createJapaneseLocalizationWorker({
             if(kind==='video')return (await youtube.videoMetadata([item.id])).find(v=>v.id===item.id);
             return (await youtube.listOwnedPlaylists()).find(v=>v.id===item.id);
           },now()).catch(()=>null);
+          if(kind==='video'&&targetChannelId&&actual&&typeof store.recordLocalizationObservations==='function'){
+            try{await store.recordLocalizationObservations(targetChannelId,[actual]);}catch{logger.warn?.('Localization observation persistence deferred');}
+          }
           const ja=actual?.localizations?.ja;
           const original=kind==='video'?item.snippet:item;
           const saved=kind==='video'?actual?.snippet:actual;
@@ -360,6 +363,12 @@ function createJapaneseLocalizationWorker({
         }
         if(targetChannelId&&page?.channelId!==targetChannelId)throw Object.assign(new Error('Japanese video inventory channel identity mismatch'),{status:403});
         const videos = Array.isArray(page?.items) ? page.items : [];
+        if(targetChannelId&&typeof store.recordLocalizationObservations==='function'){
+          try{
+            const saved=await store.recordLocalizationObservations(targetChannelId,videos);
+            logger.info?.(JSON.stringify({event:'amaana_localization_observation_reuse',lane:'japanese_page',inspected:videos.length,saved,additionalApiCalls:0}));
+          }catch{logger.warn?.('Localization observation persistence deferred');}
+        }
         const missing = prioritizeLocalizationCandidates(videos.filter((item) => item?.id && item.snippet?.channelId === page.channelId &&
           !hasJapaneseLocalization(item)));
         let pageComplete = true;
