@@ -44,6 +44,15 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
       }
       const channel = await callYouTubeDataApi(store, () => youtube.ownedChannel());
       await callYouTubeDataApi(store, () => youtube.assertTargetChannel(channel.id));
+      // Bloom reuses the existing owned-channel response; never add an API
+      // request, bypass quota, or interrupt the monetization scan on DB error.
+      if(typeof store.recordGrowthSamples==='function'){
+        const sample=require('./channel-growth-tracking').channelSample(channel);
+        if(sample)try{
+          const saved=await store.recordGrowthSamples(channel.id,[sample]);
+          if(saved>0)logger.info?.(JSON.stringify({event:'amaana_bloom_channel_sample_saved',source:'monetization_existing_read',views:sample.views,subscribers:sample.subscribers,publicVideos:sample.publicVideos}));
+        }catch{logger.warn?.('Bloom shared channel sample persistence unavailable');}
+      }
       const broadcasts = await callYouTubeDataApi(store, () => youtube.listOwnedBroadcasts());
       for (const broadcast of broadcasts) {
         if (broadcast.snippet?.channelId !== channel.id ||
