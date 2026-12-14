@@ -631,6 +631,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
                     logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',
                       staged:refreshed===true,state:receipt.state,detail:receipt.detail||null,
                       substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
+                      reviewState:receipt.reviewState||null,reviewReason:receipt.reviewReason||null,
+                      analysisSummaryPresent:receipt.analysisSummaryPresent===true,
                       publication:false,additionalModelCalls:0}));
                   }catch{logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',state:'local_review_deferred',staged:refreshed===true,publication:false}));}
                 }
@@ -760,6 +762,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
               logger.info?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
                 state:receipt.state,detail:receipt.detail||null,
                 substantive:receipt.substantive===true,analysisAdvisory:receipt.analysisAdvisory===true,
+                      reviewState:receipt.reviewState||null,reviewReason:receipt.reviewReason||null,
+                      analysisSummaryPresent:receipt.analysisSummaryPresent===true,
                 publication:false,additionalModelCalls:0}));
             } catch {
               logger.warn?.(JSON.stringify({event:'amaana_analysis_muse_handoff',lane:'generation',
