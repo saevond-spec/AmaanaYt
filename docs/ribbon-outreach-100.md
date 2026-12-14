@@ -125,3 +125,29 @@ Before activation: verify exact community or owned account, current rules, expli
 - https://forums.feedspot.com/playstation_forums/
 
 Directory listings are leads only, not permission. Direct evidence for the first group is linked at each entry; recheck before action. No audience figures asserted. Directory-discovered URLs and availability require independent checks.
+
+
+## Integration feasibility — 2026-12-13
+
+Priority is based on confirmed publishing mechanisms, not unmeasured audience size.
+
+| Destination | Evidence | Current decision |
+| --- | --- | --- |
+| PostBadge | Official FAQ explicitly allows gaming YouTube videos and says account and publishing are free. | Manual sharing candidate; no public automation API or automation permission established. |
+| WordPress.com | Free site with core publishing tools; official REST API supports authenticated post creation and API use is free. | Owned editorial blog candidate; require exact site/account authorization and responsible-use compliance. Publish original commentary rather than repetitive link-only entries. |
+| Mastodon | Official API supports authenticated status creation, and an idempotency key is retained for up to one hour. | Owned account candidate; verify the selected server's rules and crossposting visibility. Durable local deduplication still required. |
+| Facebook Pages | Official Page Feed API supports authorized Page posts. | Existing owned Page only; permissions, app approval, free access and account identity unverified. |
+| Gamers' Tavern | Official rules require original content and disclosure of AI-generated elements when applicable. | Community research only; no automated promotion approval established. |
+
+Official sources:
+- https://postbadge.com/faq
+- https://wordpress.com/features/
+- https://developer.wordpress.com/docs/api/getting-started/
+- https://developer.wordpress.com/docs/api/guidelines-for-responsible-use-of-automattics-apis/
+- https://docs.joinmastodon.org/methods/statuses/
+- https://docs.joinmastodon.org/api/oauth-scopes/
+- https://help.joinmastodon.org/article/12-community-standards
+- https://developers.facebook.com/docs/graph-api/reference/page/feed/
+- https://home.gamerstavern.online/rules/
+
+Execution order: validate an already owned account or obtain explicit owner authorization; inspect server/site rules; confirm exact identity with a read-only API call; prepare an original relevant post; enforce destination-specific cadence and durable deduplication; only then publish through documented authorized methods and verify the exact public permalink. Do not auto-submit to community threads, create extra accounts, or bypass moderation. No additional destination has been activated.
