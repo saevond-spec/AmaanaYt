@@ -387,8 +387,8 @@ async function monetizationVideoMetadata(ids) {
   if(!Array.isArray(ids)||ids.length>50||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(id)))throw Error('Invalid monetization metadata batch');
   if(!ids.length)return [];
   const youtube=await service();
-  const response=await youtube.videos.list({part:['snippet','status','liveStreamingDetails'],id:ids,
-    fields:'items(id,snippet(channelId,title,liveBroadcastContent),status(privacyStatus),liveStreamingDetails(actualStartTime,actualEndTime,scheduledStartTime))'});
+  const response=await youtube.videos.list({part:['snippet','status','liveStreamingDetails','statistics'],id:ids,
+    fields:'items(id,snippet(channelId,title,liveBroadcastContent),status(privacyStatus),liveStreamingDetails(actualStartTime,actualEndTime,scheduledStartTime),statistics(viewCount))'});
   return response.data.items||[];
 }
 async function readAccessibilityCaptionText(captionId,targetLanguage=null){
