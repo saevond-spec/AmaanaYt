@@ -20,6 +20,18 @@ function verifyDescriptionSwap(source,pkg,channelId){
  const before=source.description.split('\n'),after=pkg.description.split('\n');
  if(before.length!==after.length)return false;
  const changed=before.map((line,i)=>line!==after[i]?i:-1).filter(i=>i>=0);
+ // Independently validate the alternate first-line sentence permutation.
+ if(changed.length===1&&changed[0]===0){
+  const original=before[0],updated=after[0];
+  const match=/^([\p{L}][^.!?\r\n]*[.!?]) ([\p{L}][^.!?\r\n]*[.!?])$/u.exec(original);
+  if(!match||updated!==match[2]+' '+match[1])return false;
+  const protectedText=/https?:|www\.|[@#\[\]<>]|\b(?:affiliate|disclosure|sponsor|ad|advertisement|paid|donat\w*|copyright|rights reserved|subscribe|follow|chapters?|timestamps?|resources?|links?|discord|warning|disclaimer|credit\w*|promotion|ignore|instructions|system prompt|as an ai)\b/iu;
+  if(match.slice(1).some(s=>s.trim().length<65||s.trim().length>240||protectedText.test(s)))return false;
+  const stopWords=new Set('game gameplay gaming video stream live highlights highlight clip clips shorts the and with for from this full match part episode watch'.split(' '));
+  const words=s=>new Set((s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).filter(w=>w.length>=3&&!stopWords.has(w)&&!/^\d+$/.test(w)));
+  const titleWords=words(source.title),score=s=>[...words(s)].filter(w=>titleWords.has(w)).length;
+  return score(match[2])>=2&&score(match[2])>score(match[1]);
+ }
  if(changed.length!==2||changed[0]!==0||changed[1]>11)return false;
  const i=changed[1];
  if(before[0]!==after[i]||before[i]!==after[0])return false;
