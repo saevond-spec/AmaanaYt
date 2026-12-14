@@ -1703,6 +1703,32 @@ async function saveRecentPublicReview(entries,channelId,allPublic=false) {
     RETURNING video_id AS "videoId"`,[channelId,JSON.stringify(payload)]);
   return r.rows.map(row=>row.videoId);
 }
+
+ // Reconcile a successful analysis with its owned public review immediately.
+ // This is a local receipt, not a public write or an additional model request.
+async function reconcileNarrowAnalysis(candidate,channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(candidate?.videoId||''))return {state:'ineligible'};
+ await init();
+ const r=await pool.query(`SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,p.status,
+      (p.applied IS NOT NULL OR p.auto_result IS NOT NULL) AS "protectedWrite",(p.claim_token IS NOT NULL) AS claimed,
+      COALESCE(r.result->>'substantive'='true',false) AS "existingSubstantive",
+      COALESCE(r.fingerprint=${recentReviewFingerprint},false) AS "sameFingerprint",
+      ${recentReviewFingerprint} AS "evidenceFingerprint"
+    FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
+    LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$2
+    WHERE p.video_id=$1 AND p.source->>'channelId'=$2 AND p.source->>'privacyStatus'='public'
+      AND a.analysis->>'schemaVersion'='1'`,[candidate.videoId,channelId]);
+ const item=r.rows[0];if(!item)return {state:'source_or_analysis_unavailable'};
+ const detail=item.protectedWrite?'protected_existing_write':item.status==='queued'||item.status==='retry'?'already_queued':item.claimed?'active_claim':'review_only';
+ if(item.existingSubstantive)return {state:'existing_substantive_preserved',detail};
+ if(item.sameFingerprint)return {state:'already_reviewed',detail};
+ const result=require('./recent-seo-draft').recentSeoDraft(item.source,item.context,item.analysis);
+ if(result.automaticPublication!==false)return {state:'invalid_review',detail};
+ const saved=await saveRecentPublicReview([{item,result}],channelId,true);
+ return {state:saved.includes(item.videoId)?'review_saved':'source_changed_or_already_reviewed',detail,
+   substantive:result.substantive===true,analysisAdvisory:Boolean(result.analysisAdvisory),publication:false};
+}
+
 async function recentPublicReviewProgress(channelId,allPublic=false) {
   await init();
   const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort})
@@ -2540,6 +2566,7 @@ module.exports = {
   saveOfflineRecoveryBatch,
   listRecentPublicReview,
   saveRecentPublicReview,
+  reconcileNarrowAnalysis,
   recentPublicReviewProgress,
   offlineHeldReasons,
   offlineChannelCoverage,
