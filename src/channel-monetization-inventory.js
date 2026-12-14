@@ -81,12 +81,17 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       if(fresh&&['on','ineligible'].includes(v.monetization))continue;
       rows.push({videoId:id,title:typeof v.title==='string'?v.title.slice(0,100):null,
         state:fresh&&v.monetization==='off'?'verified_eligible_off':'verification_required',
+        contentGroup:v.archived||['broadcast','completed_broadcast'].includes(v.contentKind)?'broadcast':v.contentKind==='nonbroadcast'?'nonbroadcast':'unknown',
         studioUrl:'https://studio.youtube.com/video/'+id+'/edit'});
     }
     rows.sort((a,b)=>(a.state==='verified_eligible_off'?0:1)-(b.state==='verified_eligible_off'?0:1)||a.videoId.localeCompare(b.videoId));
     const start=Math.max(0,Number.isSafeInteger(offset)?offset:0);
     const size=Math.max(1,Math.min(50,Number.isSafeInteger(limit)?limit:25));
+    const groups={verifiedEligibleOff:0,broadcast:0,nonbroadcast:0,unknown:0};
+    for(const row of rows){if(row.state==='verified_eligible_off')groups.verifiedEligibleOff++;
+      else groups[row.contentGroup]++;}
     return {targetChannelId:target,total:rows.length,offset:start,limit:size,
+      actionGroups:groups,bulkReviewRecommended:true,eligibilityMustBeVerified:true,
       nextOffset:start+size<rows.length?start+size:null,items:rows.slice(start,start+size),
       inventoryComplete:!!s.lastComplete&&s.mode!=='full',studioConnection:'required',
       shortsRevenueStatus:'unverified',automaticStudioWrites:false,
