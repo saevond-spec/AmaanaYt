@@ -300,9 +300,12 @@ function thumbnailChoiceFor(item) {
     }
   }
 
-  if (!/[A-Za-z0-9]/.test(String(source.title || ''))) return null;
+  // The current overlay is ASCII-only. Never silently strip Japanese
+  // characters to manufacture a fallback from a localized title.
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(String(source.title || ''))) return null;
+  if (!/[A-Za-z]/.test(String(source.title || ''))) return null;
   const fromTitle = thumbnailHeadline(source.title);
-  if (!safeHeadline(fromTitle) || fromTitle === 'SAEVOND HIGHLIGHT') return null;
+  if (!safeHeadline(fromTitle) || !/[A-Z]/.test(fromTitle) || fromTitle === 'SAEVOND HIGHLIGHT') return null;
   return {
     headline: fromTitle,
     selection: {
