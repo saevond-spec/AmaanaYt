@@ -33,6 +33,14 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     evidence=captionEvidence(claim.videoId,tracks);
     evidence.reportedCaptionAvailability=['true','false'].includes(rows[0].contentDetails?.caption)?rows[0].contentDetails.caption==='true':null;
     const plan=selectCaptionTranslation(claim.videoId,tracks,priorityLanguages);
+    const sourceTracks=tracks.filter(t=>t.snippet.status==='serving'&&t.snippet.isDraft===false&&t.snippet.trackKind==='standard'&&['en','ja'].includes(t.snippet.language.toLowerCase().split('-')[0]));
+    const presentLanguages=new Set(tracks.map(t=>t.snippet.language.toLowerCase().split('-')[0]));
+    evidence.translationEligibility={
+     standardSourceTracks:sourceTracks.length,
+     automaticSourceTracks:evidence.automaticTracks,
+     japaneseTrackPresent:presentLanguages.has('ja'),
+     reason:plan?'eligible':!evidence.servingTracks?'no_serving_track':!sourceTracks.length?'no_standard_english_or_japanese_source':priorityLanguages.every(l=>presentLanguages.has(l))?'priority_languages_present':'no_safe_translation_plan'
+    };
     if(plan&&typeof store.reserveCaptionPreparation==='function'&&typeof youtube.readAccessibilityCaptionText==='function'){
      evidence.translationPreparation={state:'held'};
      try{
@@ -53,7 +61,7 @@ function createAccessibilityWorker({store,youtube,logger=console,now=Date.now}){
     return {state:held?'blocked':'retry'};
    }
    const saved=await store.finishAccessibilityAudit(claim,{state:'observed',...evidence});
-   const result={state:saved?'observed':'receipt_not_saved',servingTracks:evidence.servingTracks,languages:evidence.languages.length,captionDraft:saved?evidence.translationPreparation?.state:'receipt_not_saved'};
+   const result={state:saved?'observed':'receipt_not_saved',servingTracks:evidence.servingTracks,languages:evidence.languages.length,captionDraft:saved?evidence.translationPreparation?.state:'receipt_not_saved',...(saved?{translationEligibility:evidence.translationEligibility}:{})};
    logger.info?.(JSON.stringify({event:'amaana_accessibility_audit',...result}));
    return result;
   }finally{running=false;}
