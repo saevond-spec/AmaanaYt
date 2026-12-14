@@ -26,7 +26,14 @@ async function exchangeSiteCode({clientId,clientSecret,code,state,pending,now=Da
   if(!response.ok)return fail('token_exchange_failed');
   const data=await response.json();
   const scopes=String(data.scope||'').split(/\s+/).filter(Boolean);
-  if(String(data.blog_id)!==SITE_ID||String(data.blog_url||'').replace(/\/$/,'')!==SITE_ORIGIN||String(data.token_type||'').toLowerCase()!=='bearer'||scopes.length!==1||scopes[0]!=='posts'||typeof data.access_token!=='string'||!data.access_token||data.access_token.length>8192)return fail('site_scope_unverified');
+  if(String(data.blog_id)!==SITE_ID)return fail('site_id_mismatch');
+  // WordPress may report its canonical site URL using HTTP. This is metadata only.
+  // Never send credentials to this URL; all requests use the pinned HTTPS API.
+  const siteUrl=String(data.blog_url||'').replace(/\/$/,'');
+  if(siteUrl!==SITE_ORIGIN&&siteUrl!==SITE_ORIGIN.replace(/^https:/,'http:'))return fail('site_url_mismatch');
+  if(String(data.token_type||'').toLowerCase()!=='bearer')return fail('token_type_unverified');
+  if(scopes.length!==1||scopes[0]!=='posts')return fail('posts_scope_unverified');
+  if(typeof data.access_token!=='string'||!data.access_token||data.access_token.length>8192)return fail('token_missing_or_invalid');
   // Caller must store the token in a dedicated encrypted vault and never log this result.
   return {connected:true,siteId:SITE_ID,accessToken:data.access_token};
  }catch{return fail('token_exchange_failed');}

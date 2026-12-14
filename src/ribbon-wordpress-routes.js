@@ -3,14 +3,22 @@ const {authorizationRequest,exchangeSiteCode,validState,SITE_ID}=require('./ribb
 function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchImpl=globalThis.fetch}={}){
  const unavailable=res=>res.status(503).send('Ribbon WordPress application registration required.');
  const denied=res=>res.status(401).send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ribbon owner sign-in</title><main><h1>Owner sign-in required</h1><p>Open the dashboard in this tab, unlock it with your private admin key, then use the Ribbon Gaming section.</p><p><a href="/">Open owner dashboard</a></p></main></html>');
- const ready=()=>env.AMAANA_RIBBON_WORDPRESS_AUTH_ENABLED==='true'&&/^\d{1,20}$/.test(env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID||'')&&Boolean(env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET);
+ const clientId=()=>String(env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID||'').trim();
+ const configuration=()=>{
+  if(env.AMAANA_RIBBON_WORDPRESS_AUTH_ENABLED!=='true')return 'authorization_flag_disabled';
+  if(!clientId())return 'client_id_missing';
+  if(!/^\d{1,20}$/.test(clientId()))return 'client_id_not_numeric';
+  if(!String(env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET||'').trim())return 'client_secret_missing';
+  return 'ready';
+ };
+ const ready=()=>configuration()==='ready';
  const saveSession=req=>new Promise((resolve,reject)=>req.session.save(e=>e?reject(e):resolve()));
  async function start(req,res){
   res.set('Cache-Control','no-store');
   if(req.session?.adminAuthenticated!==true)return denied(res);
   if(!ready())return unavailable(res);
   try{
-   const grant=authorizationRequest({clientId:env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID,now:now()});
+   const grant=authorizationRequest({clientId:clientId(),now:now()});
    req.session.ribbonWordPressGrant=grant.pending;
    await saveSession(req);
    return res.redirect(grant.url);
@@ -25,8 +33,13 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
   delete req.session.ribbonWordPressGrant;
   try{
    await saveSession(req);
-   const grant=await exchangeSiteCode({clientId:env.AMAANA_RIBBON_WORDPRESS_CLIENT_ID,clientSecret:env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET,code:req.query.code,state:req.query.state,pending,now:now(),fetchImpl});
-   if(!grant.connected||grant.siteId!==SITE_ID)return res.status(400).send('Ribbon WordPress site authorization not verified.');
+   const grant=await exchangeSiteCode({clientId:clientId(),clientSecret:env.AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET,code:req.query.code,state:req.query.state,pending,now:now(),fetchImpl});
+   if(!grant.connected||grant.siteId!==SITE_ID){
+    const allowed=new Set(['state_invalid','authorization_required','token_exchange_failed','site_id_mismatch','site_url_mismatch','token_type_unverified','posts_scope_unverified','token_missing_or_invalid']);
+    const reason=allowed.has(grant.reason)?grant.reason:'site_verification_failed';
+    console.info(JSON.stringify({event:'amaana_ribbon_wordpress_authorization',state:reason}));
+    return res.status(400).send('Ribbon WordPress authorization not verified: '+reason+'.');
+   }
    await store.saveRibbonWordPressToken({siteId:SITE_ID,accessToken:grant.accessToken,authorizedAt:new Date(now()).toISOString()});
    return res.redirect('/?ribbon_wordpress=connected');
   }catch{return res.status(503).send('Ribbon WordPress authorization could not be saved.');}
@@ -34,7 +47,7 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
  async function status(req,res){
   res.set('Cache-Control','no-store');
   if(req.session?.adminAuthenticated!==true)return denied(res);
-  if(!ready())return res.json({connected:false,state:'configuration_required'});
+  if(!ready())return res.json({connected:false,state:'configuration_required',reason:configuration()});
   try{
    const saved=await store.getRibbonWordPressToken();
    if(saved?.siteId!==SITE_ID||typeof saved.accessToken!=='string'||!saved.accessToken)return res.json({connected:false,state:'authorization_required'});
@@ -46,6 +59,6 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
    return res.json({connected:true,state:'site_post_read_verified',siteId:SITE_ID});
   }catch{return res.json({connected:false,state:'verification_unavailable'});}
  }
- return {start,callback,status};
+ return {start,callback,status,configuration};
 }
 module.exports={createRibbonWordPressRoutes};

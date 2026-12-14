@@ -29,3 +29,24 @@ test('WordPress status requires owner and verifies only pinned site edit-context
  const invalid=reply();await createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:'another',accessToken:'fixture-token'})},fetchImpl:async()=>{throw Error('unexpected read');}}).status({session:{adminAuthenticated:true}},invalid);assert.equal(invalid.body.state,'authorization_required');
  const rejected=reply();await createRibbonWordPressRoutes({env,store:{getRibbonWordPressToken:async()=>({siteId:SITE_ID,accessToken:'fixture-token'})},fetchImpl:async()=>new Response('',{status:403})}).status({session:{adminAuthenticated:true}},rejected);assert.equal(rejected.body.state,'authorization_rejected');
 });
+
+
+test('configuration diagnostics distinguish missing credentials and malformed IDs without disclosing values',async()=>{
+ const cases=[
+ [{},'authorization_flag_disabled'],
+ [{AMAANA_RIBBON_WORDPRESS_CLIENT_ID:''},'client_id_missing'],
+ [{AMAANA_RIBBON_WORDPRESS_CLIENT_ID:'not-a-number'},'client_id_not_numeric'],
+ [{AMAANA_RIBBON_WORDPRESS_CLIENT_SECRET:'  '},'client_secret_missing'],
+ [{AMAANA_RIBBON_WORDPRESS_CLIENT_ID:' 123 '},'ready']
+ ];
+ for(const [patch,expected] of cases){
+  const config=Object.keys(patch).length?{...env,...patch}:{};
+  const routes=createRibbonWordPressRoutes({env:config});
+  assert.equal(routes.configuration(),expected);
+  if(expected!=='ready'){
+   const r=Object.assign(response(),{json(v){this.body=v;return this;}});
+   await routes.status({session:{adminAuthenticated:true}},r);
+   assert.deepEqual(r.body,{connected:false,state:'configuration_required',reason:expected});
+  }
+ }
+});
