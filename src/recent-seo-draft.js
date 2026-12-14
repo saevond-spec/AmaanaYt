@@ -11,22 +11,31 @@ const generic=new Set('video gameplay gaming stream live clip short shorts highl
 
 // Cached model observations are useful draft material, not independent proof.
 // Keep them outside proposal and publication hints until independently reviewed.
-function cachedAnalysisAdvisory(source,analysis){
- if(source?.privacyStatus!=='public'||analysis?.schemaVersion!==1||typeof analysis.summary!=='string'||typeof source.title!=='string'||typeof source.description!=='string')return null;
+function cachedAnalysisAdvisory(source,analysis,onDiagnostic=()=>{}){
+ const reject=reason=>{onDiagnostic(reason);return null;};
+ if(source?.privacyStatus!=='public'||analysis?.schemaVersion!==1||typeof analysis.summary!=='string'||typeof source.title!=='string'||typeof source.description!=='string')return reject('invalid_source_or_summary');
  const titleTerms=new Set(tokens(source.title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
- if(titleTerms.size<2)return null;
+ if(titleTerms.size<2)return reject('insufficient_title_terms');
  const originalTerms=new Set(tokens(source.description));
+ const failures=new Set();
+ const miss=reason=>{failures.add(reason);return false;};
  const candidates=analysis.summary.split(/\r?\n|(?<=[.!?])\s+/u).map(s=>s.trim()).filter(line=>{
-  if(line.length<45||line.length>240||!safe(line)||!/^[\p{L}][^.!?]*[.]$/u.test(line)||
-    /[@#<>\[\]\u0000-\u001f\u007f]|\b(?:maybe|possibly|appears?|likely|unclear|unknown|suggests?|alleged|guaranteed|giveaway|win|winner|victory|defeat|kill|killed|record|world first|best|free|paid|advertisement|disclosure|disclaimer|credits?|links?)\b/iu.test(line))return false;
+  if(line.length<45||line.length>240)return miss('sentence_length');
+  if(!safe(line)||!/^[\p{L}][^.!?]*[.]$/u.test(line)||
+    /[@#<>\[\]\u0000-\u001f\u007f]|\b(?:maybe|possibly|appears?|likely|unclear|unknown|suggests?|alleged|guaranteed|giveaway|win|winner|victory|defeat|kill|killed|record|world first|best|free|paid|advertisement|disclosure|disclaimer|credits?|links?)\b/iu.test(line))return miss('unsafe_or_uncertain_sentence');
   const w=tokens(line),overlap=new Set(w.filter(x=>titleTerms.has(x))).size;
   const newTerms=new Set(w.filter(x=>x.length>=4&&!generic.has(x)&&!titleTerms.has(x)&&!originalTerms.has(x)));
-  return w.length>=8&&overlap>=2&&newTerms.size>=2&&!norm(source.description).includes(norm(line));
+  if(w.length<8)return miss('insufficient_sentence_words');
+  if(overlap<2)return miss('insufficient_title_overlap');
+  if(newTerms.size<2)return miss('insufficient_new_terms');
+  if(norm(source.description).includes(norm(line)))return miss('already_in_description');
+  return true;
  });
  const line=candidates[0];
- if(!line)return null;
+ if(!line){for(const reason of failures)onDiagnostic(reason);return null;}
  const description=line+(source.description?'\n\n'+source.description:'');
- if(Buffer.byteLength(description,'utf8')>5000)return null;
+ if(Buffer.byteLength(description,'utf8')>5000)return reject('description_budget');
+ onDiagnostic('eligible_review_only');
  return {scope:'cached_model_review_only',description,sourceDescriptionPreserved:true,
   footageVerified:false,independentVerificationRequired:true,automaticPublication:false};
 }
