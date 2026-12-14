@@ -458,7 +458,42 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
   }
 }
 
+function japaneseThumbnailHeadline(value){
+  const text=String(value||'').normalize('NFC').trim();
+  // Narrow filter grammar: no quotes, colons, expansions or control characters.
+  if(!/^[A-Za-z0-9 \p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]{1,18}$/u.test(text)||
+     !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(text))return null;
+  return text;
+}
+
+// Source-image renderer only. Publication still belongs to the existing
+// publisher; this function cannot upload anything or use external services.
+async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}={}){
+  const text=japaneseThumbnailHeadline(headline);
+  if(!text||!inputPath||!outputPath)throw Error('Unsupported Japanese thumbnail headline');
+  const pinned=require('../scripts/provision-japanese-font');
+  if(!/^\/[A-Za-z0-9_./-]+$/.test(pinned.fontPath)||
+     !pinned.validFont(await fs.promises.readFile(pinned.fontPath))||
+     !pinned.validLicense(await fs.promises.readFile(pinned.licensePath)))throw Error('Verified Japanese font unavailable');
+  const source=await inspectImageDimensions(inputPath);
+  if(source.width<640||source.height<360||source.width>4096||source.height>4096)throw Error('Japanese thumbnail source geometry outside bounds');
+  const width=Math.min(1280,Math.floor(Math.min(source.width,source.height*16/9)/16)*16),height=width*9/16;
+  const band=Math.round(height*0.25);
+  const fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(width*0.86/[...text].length)));
+  const filter='scale='+width+':'+height+':force_original_aspect_ratio=increase,crop='+width+':'+height+
+    ',drawbox=x=0:y=ih-'+band+':w=iw:h='+band+':color=black@0.80:t=fill'+
+    ',drawtext=fontfile='+pinned.fontPath+":text='"+text+"':expansion=none:fontsize="+fontsize+
+    ':fontcolor=white:borderw=2:bordercolor=black:x=(w-tw)/2:y=h-'+band+'+('+band+'-th)/2';
+  await runFfmpeg(['-nostdin','-v','error','-xerror','-filter_threads','1','-threads','1','-y','-i',inputPath,
+    '-vf',filter,'-frames:v','1','-threads','1','-q:v','3',outputPath],30000);
+  await runFfmpeg(['-nostdin','-v','error','-xerror','-err_detect','explode','-threads','1','-i',outputPath,
+    '-map','0:v:0','-frames:v','1','-f','null','-'],10000);
+  const quality=require('./thumbnail-output-verification').verifyThumbnailOutput(await fs.promises.readFile(outputPath));
+  if(quality.width!==width||quality.height!==height)throw Error('Japanese thumbnail geometry mismatch');
+  return {...quality,language:'ja',decoded:true,publicationVerified:false};
+}
+
 module.exports = { convertLandscapeToShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailOverlay };
+  thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage };
