@@ -173,17 +173,17 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     const {stdout}=await exec(ffmpeg,['-hide_banner','-filters'],{timeout:5000,maxBuffer:262144});
     result.drawtextAvailable=/\bdrawtext\b/.test(stdout);
    }
-   result.state=!result.fontPresent?'font_not_found_in_known_paths':!result.drawtextAvailable?'drawtext_unavailable':!result.pinnedFontVerified?'system_font_render_unverified':'pinned_font_render_pending';
-   if(result.pinnedFontVerified&&result.drawtextAvailable){
-    if(!/^\/[A-Za-z0-9_./-]+$/.test(pinned.fontPath))throw Error('unsafe_font_path');
+   result.rasterizerVerified=false;
+   try{result.rasterizerVerified=(await fs.readFile(path.join(path.dirname(pinned.fontPath),'renderer','verified'),'utf8')).trim()==='0.1.80';}catch{}
+   result.state=!result.pinnedFontVerified?'pinned_font_unavailable':!result.rasterizerVerified?'rasterizer_unavailable':'synthetic_render_pending';
+   if(result.pinnedFontVerified&&result.rasterizerVerified&&ffmpeg){
     tmp=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'amaana-lumen-jp-'));
-    const out=path.join(tmp,'synthetic.jpg');
-    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-f','lavfi','-i','color=c=0x202020:s=1280x720:d=0.04','-vf',"drawtext=fontfile="+pinned.fontPath+":text='GTA 6 ゲーム実況':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2",'-frames:v','1','-threads','1','-q:v','3','-y',out],{timeout:15000,maxBuffer:262144});
-    const quality=require('./thumbnail-output-verification').verifyThumbnailOutput(await fs.readFile(out));
-    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-err_detect','explode','-threads','1','-i',out,'-frames:v','1','-f','null','-'],{timeout:5000,maxBuffer:262144});
-    result.renderVerified=quality.width===1280&&quality.height===720;
-    result.width=quality.width;result.height=quality.height;result.bytes=quality.bytes;
-    result.state=result.renderVerified?'synthetic_render_decoded':'synthetic_render_geometry_mismatch';
+    const source=path.join(tmp,'source.jpg'),out=path.join(tmp,'synthetic.jpg');
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-f','lavfi','-i','color=c=0x202020:s=1280x720:d=0.04','-frames:v','1','-threads','1','-q:v','3','-y',source],{timeout:15000,maxBuffer:262144});
+    const quality=await require('./video').createJapaneseThumbnailFromImage(source,out,{headline:'GTA 6 ゲーム実況'});
+    result.renderVerified=quality.width===1280&&quality.height===720&&quality.decoded===true&&quality.lightPixels>=100;
+    result.width=quality.width;result.height=quality.height;result.bytes=quality.bytes;result.lightPixels=quality.lightPixels;result.renderer=quality.renderer;
+    result.state=result.renderVerified?'synthetic_render_decoded':'synthetic_render_verification_failed';
    }
   }catch{result.state='probe_unavailable';}
   finally{if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});}
