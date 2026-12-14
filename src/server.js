@@ -1823,6 +1823,11 @@ store.init()
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
+      if(ribbonWordPressRoutes.configuration()==='ready'){
+        void ribbonWordPressRoutes.verifyStoredAuthorization().then(result=>{
+          console.info(JSON.stringify({event:'amaana_ribbon_wordpress_independent_probe',...result}));
+        }).catch(()=>console.warn('Ribbon WordPress read-only verification unavailable'));
+      }
       if(process.env.AMAANA_RIBBON_INDEPENDENT_PUBLISH==='true'&&process.env.AMAANA_RIBBON_BLUESKY_ENABLED==='true'&&process.env.AMAANA_RIBBON_PUBLIC_FEED_ONLY==='true'){
         let ribbonRunning=false;
         const ribbonCycle=async()=>{
