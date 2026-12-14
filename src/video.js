@@ -446,6 +446,13 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
         '[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
       '-map', '[out]', '-frames:v', '1', '-q:v', '2', outputPath
     ], 2 * 60 * 1000);
+    // Decode the generated JPEG with strict error handling before the
+    // publisher can reserve a write or send the output to YouTube.
+    await runFfmpeg([
+      '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
+      '-threads', '1', '-i', outputPath, '-map', '0:v:0',
+      '-frames:v', '1', '-f', 'null', '-'
+    ], 30000);
   } finally {
     await fs.promises.rm(overlayPath, { force: true }).catch(() => {});
   }
