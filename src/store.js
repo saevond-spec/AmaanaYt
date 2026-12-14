@@ -1726,7 +1726,11 @@ async function reconcileNarrowAnalysis(candidate,channelId){
  if(result.automaticPublication!==false)return {state:'invalid_review',detail};
  const saved=await saveRecentPublicReview([{item,result}],channelId,true);
  return {state:saved.includes(item.videoId)?'review_saved':'source_changed_or_already_reviewed',detail,
-   substantive:result.substantive===true,analysisAdvisory:Boolean(result.analysisAdvisory),publication:false};
+   substantive:result.substantive===true,analysisAdvisory:Boolean(result.analysisAdvisory),
+   reviewState:['draft_ready','no_change','held','needs_evidence'].includes(result.state)?result.state:'other',
+   reviewReason:['ineligible_source','source_constraints','insufficient_topic_evidence','no_substantive_evidence_supported_change'].includes(result.substantiveReason)?result.substantiveReason:null,
+   analysisSummaryPresent:typeof item.analysis.summary==='string'&&item.analysis.summary.trim().length>=30,
+   publication:false};
 }
 
 async function recentPublicReviewProgress(channelId,allPublic=false) {
