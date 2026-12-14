@@ -23,6 +23,23 @@ function verifyDescriptionSwap(source,pkg,channelId){
  // Independently validate the alternate first-line sentence permutation.
  if(changed.length===1&&changed[0]===0){
   const original=before[0],updated=after[0];
+  // Independently validate stable frontloading of one unique complete sentence.
+  const segments=original.match(/[\p{L}][^.!?\r\n]*\./gu)||[];
+  if(segments.length>=3){
+   if(segments.length>8||segments.join(' ')!==original||new Set(segments).size!==segments.length)return false;
+   const blocked=/https?:|www\.|[@#\[\]<>]|\b(?:affiliate|disclosure|sponsor|ad|advertisement|paid|donat\w*|copyright|rights reserved|subscribe|follow|chapters?|timestamps?|resources?|links?|discord|warning|disclaimer|credit\w*|promotion|ignore|instructions|system prompt|as an ai)\b/iu;
+   const dependent=/^(?:then|next|after|before|however|therefore|finally|also|this|that|these|those|it|they|he|she|we|and|but|so|because|as a result)\b/iu;
+   if(blocked.test(original)||segments.some(s=>s.length<30||s.length>240||s.trim()!==s||dependent.test(s)))return false;
+   const stop=new Set('game gameplay gaming video stream live highlights highlight clip clips shorts the and with for from this full match part episode watch'.split(' '));
+   const tokens=s=>(s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+   const words=s=>new Set(tokens(s).filter(w=>w.length>=3&&!stop.has(w)&&!/^\d+$/.test(w)));
+   const phrase=s=>' '+tokens(s).join(' ')+' ';
+   const title=words(source.title),scores=segments.map(s=>[...words(s)].filter(w=>title.has(w)).length);
+   const max=Math.max(...scores),i=scores.indexOf(max);
+   if(i<=0||max<2||max<=scores[0]||scores.filter(v=>v===max).length!==1)return false;
+   if(!source.tags.some(t=>typeof t==='string'&&words(t).size>=2&&phrase(source.title).includes(phrase(t))&&phrase(segments[i]).includes(phrase(t))))return false;
+   return updated===[segments[i],...segments.filter((_,j)=>j!==i)].join(' ');
+  }
   const match=/^([\p{L}][^.!?\r\n]*[.!?]) ([\p{L}][^.!?\r\n]*[.!?])$/u.exec(original);
   if(!match||updated!==match[2]+' '+match[1])return false;
   const protectedText=/https?:|www\.|[@#\[\]<>]|\b(?:affiliate|disclosure|sponsor|ad|advertisement|paid|donat\w*|copyright|rights reserved|subscribe|follow|chapters?|timestamps?|resources?|links?|discord|warning|disclaimer|credit\w*|promotion|ignore|instructions|system prompt|as an ai)\b/iu;
