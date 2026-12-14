@@ -369,3 +369,19 @@ test('localization inventory reuses a bounded read during provider hold and perf
  const result=await worker.run();assert.equal(result.retryAfter,retryAfter);assert.equal(reads,1);assert.equal(saved,2);assert.equal(result.totalUpdated,0);
  await worker.run();assert.equal(reads,1);
 });
+
+test('Japan market priority is date bounded, public only and distinguishes GTA versions',()=>{
+ const {japaneseMarketPriority,prioritizeLocalizationCandidates}=require('../src/japanese-localization-worker');
+ const now=Date.parse('2026-12-14T12:00:00Z');
+ const make=(title,privacyStatus='public')=>({snippet:{title},status:{privacyStatus}});
+ const gta6=make('GTA VI exploration'),gta5=make('Grand Theft Auto V racing'),apex=make('エーペックスレジェンズ'),privateGta=make('GTA 6','private'),unknown=make('Unknown game');
+ assert.equal(japaneseMarketPriority(gta6,now),100);
+ assert.equal(japaneseMarketPriority(gta5,now),6);
+ assert.equal(japaneseMarketPriority(apex,now),100);
+ assert.equal(japaneseMarketPriority(privateGta,now),0);
+ assert.equal(japaneseMarketPriority(make('GTA VI vs GTA V'),now),0);
+ assert.equal(japaneseMarketPriority(gta6,Date.parse('2027-01-11T00:00:00Z')),0);
+ assert.equal(japaneseMarketPriority(gta6,Date.parse('2026-12-10T23:59:59Z')),0);
+ assert.deepEqual(prioritizeLocalizationCandidates([unknown,gta5,privateGta,gta6,apex],{marketEnabled:true,now}),[gta6,apex,gta5,unknown,privateGta]);
+ assert.deepEqual(prioritizeLocalizationCandidates([unknown,gta5,gta6]),[unknown,gta5,gta6]);
+});
