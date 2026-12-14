@@ -2401,6 +2401,15 @@ async function listSeoNeedsAnalysis(limit = 20) {
       WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
         AND p.source->>'title' ~* '(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)' THEN 1
       WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN 2 ELSE 3 END,
+      -- Prefer short, known-duration uncached narrow videos over multi-hour
+      -- recordings within the same topic priority; existing cached handoffs stay first.
+      CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN
+        CASE WHEN p.source->>'durationSeconds' ~ '^[0-9]+([.][0-9]+)?$'
+          THEN CASE WHEN (p.source->>'durationSeconds')::numeric BETWEEN 1 AND 180 THEN 0
+                    WHEN (p.source->>'durationSeconds')::numeric BETWEEN 181 AND 1200 THEN 1
+                    WHEN (p.source->>'durationSeconds')::numeric > 1200 THEN 3 ELSE 2 END
+          ELSE 2 END ELSE 0 END,
       CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
       CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$'
         THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
