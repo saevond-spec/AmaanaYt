@@ -31,6 +31,21 @@ function createRibbonWordPressRoutes({store,env=process.env,now=Date.now,fetchIm
    return res.redirect('/?ribbon_wordpress=connected');
   }catch{return res.status(503).send('Ribbon WordPress authorization could not be saved.');}
  }
- return {start,callback};
+ async function status(req,res){
+  res.set('Cache-Control','no-store');
+  if(req.session?.adminAuthenticated!==true)return denied(res);
+  if(!ready())return res.json({connected:false,state:'configuration_required'});
+  try{
+   const saved=await store.getRibbonWordPressToken();
+   if(saved?.siteId!==SITE_ID||typeof saved.accessToken!=='string'||!saved.accessToken)return res.json({connected:false,state:'authorization_required'});
+   const url='https://public-api.wordpress.com/wp/v2/sites/'+SITE_ID+'/posts?context=edit&per_page=1&_fields=id,status';
+   const probe=await fetchImpl(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+saved.accessToken,Accept:'application/json'}});
+   if(!probe.ok)return res.json({connected:false,state:probe.status===401||probe.status===403?'authorization_rejected':'verification_unavailable'});
+   const rows=await probe.json();
+   if(!Array.isArray(rows))return res.json({connected:false,state:'verification_unavailable'});
+   return res.json({connected:true,state:'site_post_read_verified',siteId:SITE_ID});
+  }catch{return res.json({connected:false,state:'verification_unavailable'});}
+ }
+ return {start,callback,status};
 }
 module.exports={createRibbonWordPressRoutes};

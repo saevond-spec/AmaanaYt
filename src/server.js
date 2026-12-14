@@ -1392,6 +1392,7 @@ app.get('/oauth/twitch/callback', async (req, res, next) => {
 const ribbonWordPressRoutes=require('./ribbon-wordpress-routes').createRibbonWordPressRoutes({store});
 app.get('/auth/ribbon/wordpress', ribbonWordPressRoutes.start);
 app.get('/oauth/ribbon/wordpress/callback', ribbonWordPressRoutes.callback);
+app.get('/api/ribbon/wordpress/status', ribbonWordPressRoutes.status);
 
 app.get('/auth/tiktok', admin, (req, res, next) => {
   try {
