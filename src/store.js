@@ -2410,6 +2410,23 @@ async function listSeoNeedsAnalysis(limit = 20) {
                     WHEN (p.source->>'durationSeconds')::numeric BETWEEN 181 AND 1200 THEN 1
                     WHEN (p.source->>'durationSeconds')::numeric > 1200 THEN 3 ELSE 2 END
           ELSE 2 END ELSE 0 END,
+      -- Dated research is a tie-breaker, never a publication claim. Expire
+      -- the manual Steam snapshot after 72 hours and retain existing topic,
+      -- duration, ownership, retry and cost boundaries.
+      CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN
+        CASE WHEN NOW() >= TIMESTAMPTZ '2026-12-14 00:00:00+00'
+          AND NOW() < TIMESTAMPTZ '2026-12-17 00:00:00+00' THEN
+          CASE
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])apex legends([^a-z0-9]|$)' THEN 108212
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])(gta[[:space:]]*(v|5)|grand theft auto (v|5)|gta online)([^a-z0-9]|$)' THEN 69538
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])call of duty([^a-z0-9]|$)' THEN 52855
+            WHEN lower(p.source->>'title') ~ '(^|[^a-z0-9])naraka[[:space:]:-]+bladepoint([^a-z0-9]|$)' THEN 34010
+            ELSE 0 END
+          ELSE 0 END ELSE 0 END DESC,
+      CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
+        AND r.result->>'substantive' IS DISTINCT FROM 'true'
+        THEN ${trendPrioritySql()} ELSE 0 END DESC,
       CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$' THEN 0 ELSE 1 END,
       CASE WHEN p.source->>'viewCount' ~ '^[0-9]+$'
         THEN (p.source->>'viewCount')::numeric END ASC NULLS LAST,
