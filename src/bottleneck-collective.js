@@ -154,22 +154,39 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  async function probeJapaneseThumbnailCapability(){
   if(japaneseFontProbeStarted)return;
   japaneseFontProbeStarted=true;
-  const result={event:'amaana_lumen_japanese_capability',fontPresent:false,drawtextAvailable:false,renderVerified:false,publication:false,additionalExternalApiCalls:0};
+  const result={event:'amaana_lumen_japanese_capability',fontPresent:false,pinnedFontVerified:false,drawtextAvailable:false,renderVerified:false,visualReviewVerified:false,publication:false,additionalExternalApiCalls:0};
+  let tmp=null;
+  const fs=require('node:fs/promises'),path=require('node:path');
   try{
-   const fs=require('node:fs/promises');
+   const pinned=require('../scripts/provision-japanese-font');
+   try{
+    result.pinnedFontVerified=pinned.validFont(await fs.readFile(pinned.fontPath))&&pinned.validLicense(await fs.readFile(pinned.licensePath));
+   }catch{}
+   result.fontPresent=result.pinnedFontVerified;
    const candidates=['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf'];
-   for(const file of candidates){
+   if(!result.fontPresent)for(const file of candidates){
     try{const info=await fs.stat(file);if(info.isFile()&&info.size>0){result.fontPresent=true;break;}}catch{}
    }
-   if(result.fontPresent){
-    const ffmpeg=require('ffmpeg-static');
-    if(ffmpeg){
-     const {stdout}=await require('node:util').promisify(require('node:child_process').execFile)(ffmpeg,['-hide_banner','-filters'],{timeout:5000,maxBuffer:262144});
-     result.drawtextAvailable=/\bdrawtext\b/.test(stdout);
-    }
+   const ffmpeg=require('ffmpeg-static');
+   const exec=require('node:util').promisify(require('node:child_process').execFile);
+   if(ffmpeg){
+    const {stdout}=await exec(ffmpeg,['-hide_banner','-filters'],{timeout:5000,maxBuffer:262144});
+    result.drawtextAvailable=/\bdrawtext\b/.test(stdout);
    }
-   result.state=!result.fontPresent?'font_not_found_in_known_paths':result.drawtextAvailable?'capability_present_render_unverified':'drawtext_unavailable';
+   result.state=!result.fontPresent?'font_not_found_in_known_paths':!result.drawtextAvailable?'drawtext_unavailable':!result.pinnedFontVerified?'system_font_render_unverified':'pinned_font_render_pending';
+   if(result.pinnedFontVerified&&result.drawtextAvailable){
+    if(!/^\/[A-Za-z0-9_./-]+$/.test(pinned.fontPath))throw Error('unsafe_font_path');
+    tmp=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'amaana-lumen-jp-'));
+    const out=path.join(tmp,'synthetic.jpg');
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-f','lavfi','-i','color=c=0x202020:s=1280x720:d=0.04','-vf',"drawtext=fontfile="+pinned.fontPath+":text='GTA 6 ゲーム実況':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2",'-frames:v','1','-threads','1','-q:v','3','-y',out],{timeout:15000,maxBuffer:262144});
+    const quality=require('./thumbnail-output-verification').verifyThumbnailOutput(await fs.readFile(out));
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-err_detect','explode','-threads','1','-i',out,'-frames:v','1','-f','null','-'],{timeout:5000,maxBuffer:262144});
+    result.renderVerified=quality.width===1280&&quality.height===720;
+    result.width=quality.width;result.height=quality.height;result.bytes=quality.bytes;
+    result.state=result.renderVerified?'synthetic_render_decoded':'synthetic_render_geometry_mismatch';
+   }
   }catch{result.state='probe_unavailable';}
+  finally{if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});}
   logger.info?.(JSON.stringify(result));
  }
  function start(){
