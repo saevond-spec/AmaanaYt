@@ -1884,7 +1884,11 @@ async function millionViewCampaignCoverage(channelId) {
         THEN (payload->>'youtubeViews')::numeric ELSE NULL END AS fresh_views
       FROM owned o CROSS JOIN bounds b
     )
-    SELECT COUNT(*)::integer AS "publicShorts",
+    SELECT (SELECT jsonb_build_object('views',g.views::text,'observedAt',g.sampled_at)
+      FROM amaana_growth_samples g WHERE g.channel_id=$1 AND g.subject_id=$1
+      AND g.sampled_at BETWEEN NOW()-INTERVAL '48 hours' AND NOW()
+      ORDER BY g.sampled_at DESC LIMIT 1) AS "channelCounter",
+      COUNT(*)::integer AS "publicShorts",
       COUNT(*) FILTER(WHERE left(source->>'publishedAt',19) BETWEEN b.since28 AND b.current_time)::integer AS "catalogPublicShorts28d",
       COUNT(*) FILTER(WHERE left(source->>'publishedAt',19) BETWEEN b.since7 AND b.current_time)::integer AS "catalogPublicShorts7d",
       COUNT(fresh_views)::integer AS "freshViewSamples",
