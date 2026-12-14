@@ -27,3 +27,17 @@ test('normal publisher revalidates the source-only package and existing owner re
  assert.throws(()=>automaticVideoEdit({...item,package:{...pkg,metadataCatalogComplete:false}}),/catalog is incomplete/i);
  assert.throws(()=>automaticVideoEdit({...item,package:{...pkg,metadataConflicts:[{kind:'title'}]}}),/owner review/i);
 });
+
+test('corroborated independent short sentences can be moved with exact text preservation',()=>{
+ const first='The recording covers several different moments.';
+ const topic='ARC Raiders extraction features a squad encounter.';
+ const input={...source,tags:['ARC Raiders'],description:first+' '+topic+'\n\nAffiliate disclosure: https://example.com'};
+ const pkg=localDescriptionPackage(input);
+ assert.equal(pkg.description,topic+' '+first+'\n\nAffiliate disclosure: https://example.com');
+ assert.equal(require('../src/local-seo-specialists').verifyDescriptionSwap(input,pkg,'owned'),true);
+ assert.deepEqual(automaticVideoEdit({source:input,package:pkg,status:'ready'}),localDescriptionEdit(input));
+ assert.equal(localDescriptionEdit({...input,tags:['unrelated']}),null);
+ assert.equal(localDescriptionEdit({...input,description:first+' Then '+topic}),null);
+ assert.equal(localDescriptionEdit({...input,description:'Affiliate disclosure for the recording. '+topic}),null);
+ assert.equal(require('../src/local-seo-specialists').verifyDescriptionSwap({...input,tags:['unrelated']},pkg,'owned'),false);
+});
