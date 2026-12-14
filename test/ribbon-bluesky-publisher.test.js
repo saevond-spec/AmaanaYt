@@ -19,7 +19,14 @@ function fixture({wrongIdentity=false,missingPublic=false,ambiguous=false}={}){
    else{status=400;data={error:'RecordNotFound'};}
   }else if(method==='com.atproto.repo.createRecord'){
    const body=JSON.parse(opts.body);assert.equal(body.rkey,'3jzfcijpj2z2a');
-   record=body.record;if(ambiguous)throw Error('response lost');
+   record=body.record;
+   assert.match(record.text,/#GTA6 #Gaming/);
+   assert.deepEqual(record.facets.filter(x=>x.features[0].$type==='app.bsky.richtext.facet#tag').map(x=>x.features[0].tag),['GTA6','Gaming']);
+   for(const facet of record.facets){
+    const value=Buffer.from(record.text).subarray(facet.index.byteStart,facet.index.byteEnd).toString('utf8');
+    const feature=facet.features[0];assert.equal(value,feature.tag?'#'+feature.tag:feature.uri);
+   }
+   if(ambiguous)throw Error('response lost');
    data={uri,cid:'fixture-cid'};
   }else if(method==='app.bsky.feed.getPosts'){
    assert.equal(opts.headers.authorization,undefined);

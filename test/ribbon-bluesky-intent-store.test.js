@@ -3,16 +3,16 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {tid,reserveIntent,saveVerifiedReceipt}=require('../src/ribbon-bluesky-intent-store');
 const accountDid='did:plc:abcdefghijklmnopqrstuvwx',videoId='abcdefghijk',at=new Date('2026-12-13T20:40:00Z');
 function fixture(){
- const rows=[],calls=[];
+ const rows=[],calls=[];let clock=at.getTime();
  const client={async query(sql,args=[]){
   calls.push(sql);
   if(sql.startsWith('SELECT video_id'))return {rows:rows.filter(r=>r.account_did===args[1]&&r.video_id===args[2])};
-  if(sql.startsWith('SELECT 1 FROM'))return {rows:rows.filter(r=>r.account_did===args[1])};
-  if(sql==='SELECT NOW() AS at')return {rows:[{at}]};
+  if(sql.startsWith('SELECT 1 FROM')){assert.match(sql,/INTERVAL '12 hours'/);return {rows:rows.filter(r=>r.account_did===args[1]&&Date.parse(r.created_at)>clock-12*3600000)};}
+  if(sql==='SELECT NOW() AS at')return {rows:[{at:new Date(clock)}]};
   if(sql.startsWith('INSERT INTO')){const row={account_did:args[1],video_id:args[2],rkey:args[3],created_at:args[4]};rows.push(row);return {rows:[row]};}
   return {rows:[]};
  },release(){calls.push('release');}};
- return {rows,calls,pool:{async connect(){return client;}}};
+ return {rows,calls,advance:ms=>{clock+=ms;},pool:{async connect(){return client;}}};
 }
 test('TID is fixed length, valid and ordered',()=>{
  const a=tid(at.getTime(),0),b=tid(at.getTime()+1,0);
@@ -47,4 +47,15 @@ test('only matching verified receipt is written, and conflict is not accepted',a
  }
  assert.equal(calls,0);assert.equal(await saveVerifiedReceipt(a),true);assert.equal(calls,1);
  assert.equal(await saveVerifiedReceipt({...a,pool:{query:async()=>({rowCount:0})}}),false);
+});
+
+test('new outreach cadence allows the second distinct video only after twelve hours',async()=>{
+ const f=fixture(),a={pool:f.pool,accountDid,videoId,enabled:true,ownerApproved:true};
+ assert.equal((await reserveIntent(a)).state,'reserved');
+ f.advance(12*3600000-1);
+ assert.equal((await reserveIntent({...a,videoId:'abcdefghij2'})).state,'daily_limit');
+ f.advance(1);
+ assert.equal((await reserveIntent({...a,videoId:'abcdefghij2'})).state,'reserved');
+ assert.equal((await reserveIntent({...a,videoId:'abcdefghij3'})).state,'daily_limit');
+ assert.equal(f.rows.length,2);
 });
