@@ -50,6 +50,27 @@ async function main(){
    try{await fs.writeFile(temp,font,{mode:0o644});await fs.rename(temp,fontPath);}finally{await fs.rm(temp,{force:true});}
   }
   console.log(JSON.stringify({event:'amaana_lumen_font_build',state:'verified',version:'Sans2.004'}));
+  // Optional, isolated rasterizer installed only at build time. Exact
+  // version, disabled lifecycle scripts, local lock and fail-closed audit.
+  const rasterDir=path.join(dir,'renderer');
+  try{
+   await fs.mkdir(rasterDir,{recursive:true});
+   const manifest={name:'amaana-lumen-renderer',version:'1.0.0',private:true,dependencies:{'@napi-rs/canvas':'0.1.80'}};
+   await fs.writeFile(path.join(rasterDir,'package.json'),JSON.stringify(manifest));
+   const exec=require('node:util').promisify(require('node:child_process').execFile);
+   const options={cwd:rasterDir,timeout:90000,maxBuffer:262144};
+   await fs.rm(path.join(rasterDir,'verified'),{force:true});
+   await exec('npm',['install','--ignore-scripts','--no-fund','--no-audit','--save-exact'],options);
+   await exec('npm',['audit','--omit=dev','--audit-level=moderate','--json'],options);
+   const resolved=path.join(rasterDir,'node_modules','@napi-rs','canvas');
+   const loaded=require(resolved);
+   if(typeof loaded.createCanvas!=='function'||!loaded.GlobalFonts)throw Error('rasterizer_unavailable');
+   await fs.writeFile(path.join(rasterDir,'verified'),'0.1.80');
+   console.log(JSON.stringify({event:'amaana_lumen_rasterizer_build',state:'verified',version:'0.1.80'}));
+  }catch{
+   await fs.rm(path.join(rasterDir,'verified'),{force:true}).catch(()=>{});
+   console.warn(JSON.stringify({event:'amaana_lumen_rasterizer_build',state:'unavailable',version:'0.1.80'}));
+  }
  }catch{
   try{await fs.rm(fontPath,{force:true});}catch{}
   console.warn(JSON.stringify({event:'amaana_lumen_font_build',state:'unavailable',version:'Sans2.004'}));
