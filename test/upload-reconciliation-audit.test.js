@@ -54,3 +54,16 @@ test('cross-visibility duplicate and conflicting visibility evidence stays held'
   assert.equal(r.ambiguous,1);assert.equal(r.rows[0].candidateVideoId,null);
  }
 });
+
+test('legacy reconstructed descriptions can yield separate source locator clues, never upload identities',()=>{
+ const legacy={id:'legacy',sourceType:'twitch_vod',discoverySource:'twitch_community_clip',title:'Game highlight',duration:30,vodId:'1234',startSeconds:25};
+ const v={...video,source:{...video.source,title:legacy.title,description:'Original upload text https://www.twitch.tv/videos/1234?t=25s'}};
+ const r=reviewUploadCandidates([legacy],[v],'c',true);
+ assert.equal(r.locatorReviewCandidates,1);assert.equal(r.uniqueReviewCandidates,0);
+ assert.equal(r.rows[0].candidateVideoId,null);assert.equal(r.rows[0].locatorReview.videoId,v.videoId);
+ assert.equal(r.rows[0].locatorReview.identityVerified,false);
+ for(const other of [{...v,linked:true},{...v,source:{...v.source,channelId:'other'}},{...v,source:{...v.source,description:v.source.description.replace('25s','26s')}},{...v,source:{...v.source,durationSeconds:50}}])assert.equal(reviewUploadCandidates([legacy],[other],'c',true).locatorReviewCandidates,0);
+ assert.equal(reviewUploadCandidates([legacy],[v],'c',false).locatorReviewCandidates,0);
+ assert.equal(reviewUploadCandidates([legacy,{...legacy,id:'second'}],[v],'c',true).locatorReviewCandidates,0);
+ assert.equal(reviewUploadCandidates([legacy],[v,{...v,videoId:'abcdefghij2'}],'c',true).locatorReviewCandidates,0);
+});
