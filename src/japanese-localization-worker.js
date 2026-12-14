@@ -50,12 +50,34 @@ function hasJapaneseLocalization(item) {
   return Boolean(item?.localizations && Object.prototype.hasOwnProperty.call(item.localizations, 'ja'));
 }
 
-function prioritizeLocalizationCandidates(items) {
+// Japan PS Store November 2026 downloads, published December 11.
+// https://blog.ja.playstation.com/2026/12/11/20261211-monthly-ps-store-ranking-s
+// Equal reciprocal-rank weighting within paid and free categories; this is
+// a scheduling heuristic, not measured YouTube demand or a predicted view count.
+function japaneseMarketPriority(item,now=Date.now()){
+ if(item?.status?.privacyStatus!=='public'||now<Date.parse('2026-12-11T00:00:00Z')||now>=Date.parse('2027-01-11T00:00:00Z'))return 0;
+ const title=String(item.snippet?.title||'').normalize('NFKC').toLowerCase();
+ const rows=[
+ [1,/\b(?:gta|grand theft auto)\s*(?:6|vi)\b|グランド[・ ]?セフト[・ ]?オート\s*(?:6|vi)(?![a-z0-9])/u],
+ [1,/\bapex legends\b|エーペックスレジェンズ/u],
+ [2,/\bfinal fantasy vii rebirth\b|\bff7 rebirth\b/u],
+ [2,/\bfortnite\b|フォートナイト/u],
+ [3,/\bfinal fantasy vii remake\b|\bff7 remake\b/u],
+ [5,/\bvalorant\b|ヴァロラント/u],
+ [8,/\b(?:call of duty\s*:?\s*)?modern warfare\s*(?:4|iv)\b/u],
+ [10,/\bmonster hunter wilds\b|モンスターハンターワイルズ/u],
+ [18,/\b(?:gta|grand theft auto)\s*(?:5|v)\b|グランド[・ ]?セフト[・ ]?オート\s*(?:5|v)(?![a-z0-9])/u]
+ ];
+ const matched=rows.filter(([,pattern])=>pattern.test(title));
+ return matched.length===1?Math.round(100/matched[0][0]):0;
+}
+
+function prioritizeLocalizationCandidates(items,{marketEnabled=false,now=Date.now()}={}) {
   // Public content can reach viewers now. Preserve source order inside each
   // visibility tier, retain all candidates, and make no additional API calls.
   const rank = item => item.status?.privacyStatus === 'public' ? 2 :
     item.status?.privacyStatus === 'unlisted' ? 1 : 0;
-  return [...items].sort((a,b) => rank(b)-rank(a));
+  return [...items].sort((a,b) => rank(b)-rank(a)||(marketEnabled?japaneseMarketPriority(b,now)-japaneseMarketPriority(a,now):0));
 }
 
 function isConflict(error) {
@@ -391,7 +413,7 @@ function createJapaneseLocalizationWorker({
           }catch{logger.warn?.('Localization observation persistence deferred');}
         }
         const missing = prioritizeLocalizationCandidates(videos.filter((item) => item?.id && item.snippet?.channelId === page.channelId &&
-          !hasJapaneseLocalization(item)));
+          !hasJapaneseLocalization(item)),{marketEnabled:targetChannelId==='UC8C-RJ78JgAYHcNzptz2r7w',now:now()});
         let pageComplete = true;
 
         for (let index = 0; index < missing.length;) {
@@ -554,6 +576,7 @@ module.exports = {
   selectTranslationModel,
   isTranslationProviderHold,
   prioritizeLocalizationCandidates,
+  japaneseMarketPriority,
   createJapaneseLocalizationWorker
 };
 
