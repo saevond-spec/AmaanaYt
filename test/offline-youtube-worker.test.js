@@ -184,3 +184,17 @@ test('full drain reaches 1498 public reviews and 1454 queue receipts in one avai
  catalog[1200].fingerprint='v2';clock+=300000;live=true;await make().run();assert.equal(copyWrites,1498);live=false;
  const changed=await make().run();assert.equal(changed.publicCopyCoverage.savedThisCycle,1);assert.equal(changed.publicCopyCoverage.reviewed,1498);assert.equal(copyWrites,1499);assert.equal(networkCalls,0);
 });
+
+test('restart receipt measures observed gap but never authorizes work from stale stream evidence',async()=>{
+ let t=Date.parse('2026-12-14T18:00:00Z'),saved=null,reads=0,logs=[];
+ const store={getOfflineContinuityReceipt:async(channel)=>{assert.equal(channel,TARGET);reads++;return saved;},
+ saveOfflineContinuityReceipt:async(channel,receipt)=>{assert.equal(channel,TARGET);saved=receipt;return true;},
+ getSeoSyncState:async()=>{throw Error('stale stream must not enter queue');}};
+ const make=()=>createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>t,liveStatus:()=>({}),logger:{info:x=>logs.push(JSON.parse(x))}});
+ const first=await make().run();
+ assert.equal(first.mode,'stream_status_unverified');assert.equal(first.continuityReceiptSaved,true);
+ t+=3*3600000;const second=await make().run();
+ assert.equal(second.mode,'stream_status_unverified');assert.equal(second.continuityReceiptSaved,true);assert.deepEqual(second.dispatch,[]);
+ assert.equal(reads,2);const gap=logs.find(r=>r.event==='amaana_offline_continuity');
+ assert.equal(gap.observedGapMs,10800000);assert.equal(gap.continuousExecutionVerified,false);assert.equal(gap.publication,false);
+});
