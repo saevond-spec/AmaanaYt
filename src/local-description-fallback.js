@@ -13,11 +13,19 @@ function localDescriptionEdit(source={}){
  const titleTerms=terms(source.title);
  if(titleTerms.size<2)return null;
  const prose=s=>s.trim().length>=65&&s.trim().length<=240&&!protectedLine(s);
+ // Short, independently understandable sentences may be moved only when a
+ // specific original tag is present verbatim in both title and chosen sentence.
+ const phrase=s=>' '+(String(s).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).join(' ')+' ';
+ const independent=s=>s.trim()===s&&s.length>=30&&s.length<=240&&
+  /^[\p{L}][^.!?\r\n]*\.$/u.test(s)&&!protectedLine(s)&&!/[<>\[\]@#]/u.test(s)&&
+  !/^(?:then|next|after|before|however|therefore|finally|also|this|that|these|those|it|they|he|she|we|and|but|so|because|as a result)\b/iu.test(s);
+ const corroborated=s=>source.tags.some(tag=>terms(tag).size>=2&&phrase(source.title).includes(phrase(tag))&&phrase(s).includes(phrase(tag)));
+ const shortPair=(a,b)=>independent(a)&&independent(b)&&(a.length<65||b.length<65)&&corroborated(b);
  // Alternative: move a complete, verbatim sentence within the opening line.
  // Exactly two sentences, ordinary single-space separator, no protected text.
  const first=lines[0];
  const sentences=first.split(/(?<=[.!?]) (?=[\p{L}])/u);
- if(sentences.length===2&&sentences.join(' ')===first&&sentences.every(prose)&&
+ if(sentences.length===2&&sentences.join(' ')===first&&(sentences.every(prose)||shortPair(...sentences))&&
   sentences.every(s=>/^[\p{L}][^.!?]*[.!?]$/u.test(s))){
   const overlap=s=>[...terms(s)].filter(w=>titleTerms.has(w)).length;
   if(overlap(sentences[1])>=2&&overlap(sentences[1])>overlap(sentences[0])){
