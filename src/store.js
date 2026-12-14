@@ -1815,10 +1815,18 @@ async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
   if(drafts.length>100)return {state:'review_limit_exceeded',automaticBinding:false,automaticRetry:false};
   const {uploadEvidence}=require('./upload-intent-evidence');
   const titles=[...new Set(drafts.map(x=>uploadEvidence(x).title).filter(x=>typeof x==='string'&&x.trim()))];
+  const {sourceLocator}=require('./upload-reconciliation-audit');
+  const locators=[...new Set(drafts.map(d=>sourceLocator(uploadEvidence(d).description)).filter(Boolean).map(l=>{
+    const [kind,id,at]=l.split(':');
+    return kind==='clip'?'clips.twitch.tv/'+id:kind==='vod'?'twitch.tv/videos/'+id+'?t='+at:null;
+  }).filter(Boolean))];
   const v=await pool.query(`SELECT p.video_id AS "videoId",p.source,
     EXISTS(SELECT 1 FROM amaana_drafts d WHERE d.payload->>'youtubeVideoId'=p.video_id) AS linked
     FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus' IN ('private','public','unlisted')
-    AND p.source->>'title'=ANY($2::text[]) LIMIT 1001`,[channelId,titles]);
+    AND (p.source->>'title'=ANY($2::text[]) OR EXISTS(
+      SELECT 1 FROM unnest($3::text[]) AS locator(value)
+      WHERE strpos(COALESCE(p.source->>'description',''),locator.value)>0))
+    LIMIT 1001`,[channelId,titles,locators]);
   if(v.rows.length>1000)return {state:'candidate_limit_exceeded',automaticBinding:false,automaticRetry:false};
   return require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
 }
