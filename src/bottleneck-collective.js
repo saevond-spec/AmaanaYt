@@ -112,13 +112,47 @@ function snapshotRoleReceipts(snap,stamp,priorProcess){
  return receipts;
 }
 
-function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,clock=Date.now,
+
+function remainingRoleReceipts(snap,stamp,runtime={},db=null){
+ const at=new Date(stamp).toISOString(),out={};
+ const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+ const pick=(obj,keys)=>Object.fromEntries(keys.filter(k=>count(obj?.[k])!==null).map(k=>[k,obj[k]]));
+ const put=(id,data,state='worker_returned')=>{out[id]=data?{state,sourceAt:at,...data}:{state:'await_local_execution',reason:'evidence_unavailable'};};
+ const mon=snap.monetization||{},known=mon.regularVideoAction==='studio_required';
+ const inv=pick(mon,['totalDiscovered','publicVideos','monetized','eligibleOff','unverified','restricted','visibilityUnknown']);
+ put(1,known?{...inv,studioRequired:true,regularVideoPermissionVerified:false,nextAction:'owner_studio_access'}:null,'dependency_blocked');
+ const nat=snap.native||{};
+ put(3,typeof nat.publishing==='boolean'?{nativePublishing:nat.publishing,renderReady:nat.ready===true,shortsPublicationVerified:false,nextAction:'reconcile_existing_publication_receipts'}:null,nat.publishing===false?'dependency_blocked':'worker_returned');
+ const u=snap.uploads,age=stamp-Date.parse(snap.offline?.checkedAt||'');
+ put(7,age>=0&&age<=900000&&u?.automaticBinding===false&&u?.automaticRetry===false&&count(u.reviewed)!==null?{...pick(u,['reviewed','missingTimestampNoMatch','noCachedMatch','ambiguous','insufficientEvidence']),automaticRetry:false,historicalIdentityVerified:false,nextAction:'owner_receipt_review'}:null);
+ const v=runtime.vision;
+ put(8,typeof v?.enabled==='boolean'?{configured:v.enabled,providerCount:Array.isArray(v.configuredProviders)?v.configuredProviders.length:null,providerPermissionVerified:false,nextAction:'existing_provider_probe_only'}:null,v?.enabled===false?'dependency_blocked':'worker_returned');
+ const rb=snap.readback||{};
+ put(28,count(rb.titleMismatches)!==null?{...pick(rb,['titleMismatches','descriptionMismatches','tagMismatches','unchecked']),workAttributionVerified:false,automaticOverwrite:false,nextAction:'reconcile_before_regeneration'}:null);
+ put(30,known?{studioRequired:true,defaultsVerified:false,nextAction:'verify_defaults_in_studio'}:null,'dependency_blocked');
+ const p=runtime.publicAudit;
+ put(31,p?.state==='observed'?{...pick(p,['checked','riskyNames','symlinks']),repositoryVisibilityVerified:false,nextAction:'review_public_asset_exposure'}:null);
+ const uptime=count(snap.process?.uptimeSeconds);
+ put(32,uptime===null?null:{uptimeSeconds:uptime,instanceCountVerified:false,hostContinuityVerified:false,nextAction:'observe_restart_and_host_evidence'});
+ put(35,db&&typeof db.configuredIdentityMatches==='boolean'?{...db,exactProjectIdentityVerified:false,nextAction:'verify_configured_database_identity'}:null,db?.configuredIdentityMatches===false?'dependency_blocked':'worker_returned');
+ const h=runtime.http;
+ put(38,count(h?.completed)>0?{...pick(h,['completed','serverErrors','clientErrors']),meanMs:Number.isFinite(h.meanMs)?h.meanMs:null,maxMs:Number.isFinite(h.maxMs)?h.maxMs:null,scope:'current_process_completed_requests',hostMetricsVerified:false}:null);
+ const r=runtime.ribbon;
+ put(39,r&&/^[a-z_]{1,60}$/.test(r.state||'')&&Number.isFinite(Date.parse(r.at))?{sourceAt:r.at,deliveryState:r.state,publicationVerified:r.publicationVerified===true,receiptPersisted:r.receiptPersisted===true,externalPlatform:'bluesky',tiktokVerified:false}:null);
+ const s=runtime.session;
+ put(40,s&&count(s.maxAgeMs)!==null?{httpOnly:s.httpOnly===true,secure:s.secure===true,sameSiteLax:s.sameSiteLax===true,maxAgeMs:s.maxAgeMs,rolling:s.rolling===true,saveUninitialized:s.saveUninitialized===true,secretConfigured:s.secretConfigured===true,sessionSecurityAuditComplete:false}:null);
+ put(41,p?.state==='observed'&&s?{riskyNames:count(p.riskyNames),symlinks:count(p.symlinks),helmetInstalled:runtime.helmetInstalled===true,trustProxyConfigured:runtime.trustProxy===true,sessionHttpOnly:s.httpOnly===true,sessionSecure:s.secure===true,fullSecurityAuditVerified:false,nextAction:'review_runtime_controls'}:null);
+ put(42,known?{...inv,studioRequired:true,inventoryComplete:mon.inventoryComplete===true,shortsModuleVerified:false,nextAction:'resolve_studio_action_queue'}:null,'dependency_blocked');
+ return out;
+}
+
+function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,runtimeEvidence,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  // Local role execution on the existing ledger cadence; no new timers or providers.
- let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0,previousProcess=null,lumenReceipt=null,hanaReceipt=null;
+ let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0,previousProcess=null,lumenReceipt=null,hanaReceipt=null,dbReceipt=null;
  async function executeLocalRoles(){
   if(!backlogStore?.pool?.query)return;
   // Sample on the existing five-minute tick. Optional catalog work must not
@@ -146,6 +180,15 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
    note(14,'worker_returned',{candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
   }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
+  // Only query the already configured AmaanaYT pool; never log identity strings.
+  try{
+   const configured=new URL(backlogStore.pool.options?.connectionString);
+   const {rows}=await backlogStore.pool.query("SELECT current_database() AS db,current_user AS role,COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls");
+   if(rows.length!==1||typeof rows[0].tls!=='boolean')throw Error('database identity evidence unavailable');
+   const expectedDb=decodeURIComponent(configured.pathname.replace(/^\//,'')),expectedRole=decodeURIComponent(configured.username);
+   if(!expectedDb||!expectedRole)throw Error('configured identity unavailable');
+   dbReceipt={sourceAt:at,configuredIdentityMatches:rows[0].db===expectedDb&&rows[0].role===expectedRole,tls:rows[0].tls};
+  }catch{dbReceipt=null;}
   }
   try{
    const {totalCount,idleCount,waitingCount}=backlogStore.pool;
@@ -254,6 +297,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   if(backlogStore?.pool?.query){
    const stamp=clock(),at=new Date(stamp).toISOString(),results=snapshotRoleReceipts(snap,stamp,previousProcess);
    previousProcess={...snap.process};
+   let runtime={};try{if(typeof runtimeEvidence==='function')runtime=runtimeEvidence()||{};}catch{}
+   Object.assign(results,remainingRoleReceipts(snap,stamp,runtime,dbReceipt));
    results[21]=lumenReceipt||{state:'await_local_execution',reason:'render_probe_pending'};
    results[29]=hanaReceipt||{state:'await_local_execution',reason:'accessibility_receipt_pending'};
    for(const [id,result] of Object.entries(results)){
@@ -312,4 +357,4 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  }
  return {start,stop,status,delegate,refreshBacklog};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts};
