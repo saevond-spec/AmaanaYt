@@ -8,10 +8,33 @@ const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ')
 const tokens=s=>norm(s).match(/[\p{L}\p{N}]+/gu)||[];
 const safe=s=>typeof s==='string'&&!/https?:\/\/|www\.|(?:^|\s)@|#[\p{L}]|\[(?:add|insert|replace|tbd|todo|your)[^\]]*\]|ignore (?:all\s+|previous\s+|prior\s+|earlier\s+)*instructions|system prompt|as an ai|make up|invent(?:ed)?\s+(?:facts|claims|events)|subscribe|affiliate|sponsor|donat|copyright/iu.test(s);
 const generic=new Set('video gameplay gaming stream live clip short shorts highlight highlights match ranked game watch part episode the and with for from this full'.split(' '));
+
+// Cached model observations are useful draft material, not independent proof.
+// Keep them outside proposal and publication hints until independently reviewed.
+function cachedAnalysisAdvisory(source,analysis){
+ if(source?.privacyStatus!=='public'||analysis?.schemaVersion!==1||typeof analysis.summary!=='string'||typeof source.title!=='string'||typeof source.description!=='string')return null;
+ const titleTerms=new Set(tokens(source.title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
+ if(titleTerms.size<2)return null;
+ const originalTerms=new Set(tokens(source.description));
+ const candidates=analysis.summary.split(/\r?\n|(?<=[.!?])\s+/u).map(s=>s.trim()).filter(line=>{
+  if(line.length<45||line.length>240||!safe(line)||!/^[\p{L}][^.!?]*[.]$/u.test(line)||
+    /[@#<>\[\]\u0000-\u001f\u007f]|\b(?:maybe|possibly|appears?|likely|unclear|unknown|suggests?|alleged|guaranteed|giveaway|win|winner|victory|defeat|kill|killed|record|world first|best|free|paid|advertisement|disclosure|disclaimer|credits?|links?)\b/iu.test(line))return false;
+  const w=tokens(line),overlap=new Set(w.filter(x=>titleTerms.has(x))).size;
+  const newTerms=new Set(w.filter(x=>x.length>=4&&!generic.has(x)&&!titleTerms.has(x)&&!originalTerms.has(x)));
+  return w.length>=8&&overlap>=2&&newTerms.size>=2&&!norm(source.description).includes(norm(line));
+ });
+ const line=candidates[0];
+ if(!line)return null;
+ const description=line+(source.description?'\n\n'+source.description:'');
+ if(Buffer.byteLength(description,'utf8')>5000)return null;
+ return {scope:'cached_model_review_only',description,sourceDescriptionPreserved:true,
+  footageVerified:false,independentVerificationRequired:true,automaticPublication:false};
+}
+
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:5,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:6,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -71,10 +94,14 @@ function recentSeoDraft(source={},context={},analysis=null){
   if(Buffer.byteLength(next,'utf8')<=5000)proposedDescription=next;
  }
  const titleChanged=proposedTitle!==title,descriptionChanged=proposedDescription!==desc;
- if(!titleChanged&&!descriptionChanged)return fail('no_substantive_evidence_supported_change');
- return {version:5,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ if(!titleChanged&&!descriptionChanged){
+  const draft=fail('no_substantive_evidence_supported_change');
+  const advisory=cachedAnalysisAdvisory(source,analysis);
+  return advisory?{...draft,analysisAdvisory:advisory}:draft;
+ }
+ return {version:6,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
 }
-module.exports={recentSeoDraft};
+module.exports={recentSeoDraft,cachedAnalysisAdvisory};
