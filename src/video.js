@@ -478,19 +478,37 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   const source=await inspectImageDimensions(inputPath);
   if(source.width<640||source.height<360||source.width>4096||source.height>4096)throw Error('Japanese thumbnail source geometry outside bounds');
   const width=Math.min(1280,Math.floor(Math.min(source.width,source.height*16/9)/16)*16),height=width*9/16;
+  const path=require('node:path');
+  const rasterDir=path.join(path.dirname(pinned.fontPath),'renderer');
+  if((await fs.promises.readFile(path.join(rasterDir,'verified'),'utf8')).trim()!=='0.1.80')throw Error('Audited Japanese rasterizer unavailable');
+  const {createCanvas,GlobalFonts}=require(path.join(rasterDir,'node_modules','@napi-rs','canvas'));
+  if(!GlobalFonts.has('AmaanaNotoJP')&&!GlobalFonts.registerFromPath(pinned.fontPath,'AmaanaNotoJP'))throw Error('Japanese font registration failed');
+  const canvas=createCanvas(width,height),ctx=canvas.getContext('2d');
   const band=Math.round(height*0.25);
-  const fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(width*0.86/[...text].length)));
-  const filter='scale='+width+':'+height+':force_original_aspect_ratio=increase,crop='+width+':'+height+
-    ',drawbox=x=0:y=ih-'+band+':w=iw:h='+band+':color=black@0.80:t=fill'+
-    ',drawtext=fontfile='+pinned.fontPath+":text='"+text+"':expansion=none:fontsize="+fontsize+
-    ':fontcolor=white:borderw=2:bordercolor=black:x=(w-tw)/2:y=h-'+band+'+('+band+'-th)/2';
-  await runFfmpeg(['-nostdin','-v','error','-xerror','-filter_threads','1','-threads','1','-y','-i',inputPath,
-    '-vf',filter,'-frames:v','1','-threads','1','-q:v','3',outputPath],30000);
+  let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(width*0.86/[...text].length)));
+  ctx.font=fontsize+'px AmaanaNotoJP';
+  while(ctx.measureText(text).width>width*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
+  if(ctx.measureText(text).width>width*0.86)throw Error('Japanese headline exceeds readable area');
+  ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,height-band,width,band);
+  ctx.fillStyle='#ffd600';ctx.fillRect(0,height-band,Math.max(4,Math.round(width/72)),band);
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#ffffff';
+  ctx.fillText(text,width/2,height-band/2);
+  const raster=ctx.getImageData(0,height-band,width,band).data;
+  let lightPixels=0;
+  for(let i=0;i<raster.length;i+=4)if(raster[i]>230&&raster[i+1]>230&&raster[i+2]>230&&raster[i+3]>240)lightPixels++;
+  if(lightPixels<100)throw Error('Japanese overlay lacks visible text');
+  const overlayPath=outputPath.replace(/\.[^.]+$/,'')+'-ja-overlay.png';
+  try{
+    await fs.promises.writeFile(overlayPath,canvas.toBuffer('image/png'));
+    await runFfmpeg(['-nostdin','-v','error','-xerror','-filter_complex_threads','1','-threads','1','-y','-i',inputPath,'-i',overlayPath,
+      '-filter_complex','[0:v]scale='+width+':'+height+':force_original_aspect_ratio=increase,crop='+width+':'+height+'[base];[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
+      '-map','[out]','-frames:v','1','-threads','1','-q:v','3',outputPath],30000);
+  }finally{await fs.promises.rm(overlayPath,{force:true}).catch(()=>{});}
   await runFfmpeg(['-nostdin','-v','error','-xerror','-err_detect','explode','-threads','1','-i',outputPath,
     '-map','0:v:0','-frames:v','1','-f','null','-'],10000);
   const quality=require('./thumbnail-output-verification').verifyThumbnailOutput(await fs.promises.readFile(outputPath));
   if(quality.width!==width||quality.height!==height)throw Error('Japanese thumbnail geometry mismatch');
-  return {...quality,language:'ja',decoded:true,publicationVerified:false};
+  return {...quality,language:'ja',decoded:true,lightPixels,renderer:'canvas',publicationVerified:false};
 }
 
 module.exports = { convertLandscapeToShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
