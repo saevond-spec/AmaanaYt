@@ -550,7 +550,11 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       isSelfRecoveringReviewHold(prior.reason);
     const metadataDone = sameGeneration && prior.autopilotVersion === SEO_AUTOPILOT_VERSION &&
       prior.state !== 'retry' && !legacyContextSkip && !recoverableReviewHold;
+    const deferredCreativeReview = prior.thumbnailState==='skipped' &&
+      /^Creative thumbnail held: review_(budget_deferred|budget_unavailable|budget_or_claim_blocked)$/.test(String(prior.thumbnailReason||'')) &&
+      Date.parse(prior.at||'')<=Date.now()-86400000;
     const thumbnailDone = sameGeneration && ['applied', 'skipped'].includes(prior.thumbnailState) &&
+      !deferredCreativeReview &&
       !(recoverableReviewHold && /all automatic seo edits are blocked while metadata is in owner review/i
         .test(String(prior.thumbnailReason || '')));
     if (metadataDone && thumbnailDone) return prior;
@@ -680,6 +684,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
         });
         thumbnail = result;
         if (result.state === 'applied') logger.info?.('SEO thumbnail applied to public video ' + videoId);
+         else if(String(result.reason||'').startsWith('Creative thumbnail held:')) logger.info?.('SEO thumbnail held '+videoId+': '+result.reason);
       } catch (error) {
         const thumbnailNotReady = Number(error?.status || error?.response?.status || error?.code) === 404 &&
           /YouTube thumbnail download returned HTTP 404/i.test(String(error?.message || ''));
