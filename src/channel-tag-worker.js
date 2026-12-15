@@ -42,6 +42,14 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
     return true;
   }
 
+  // A persisted current-day budget can only defer work, never authorize it.
+  function dailyBudgetSpent(state) {
+    const progress = state?.creatorTagSync;
+    return progress?.channelId === 'UC8C-RJ78JgAYHcNzptz2r7w' &&
+      progress.quotaDate === youtubeQuotaDate(now()) &&
+      Number.isSafeInteger(progress.writesToday) && progress.writesToday >= dailyLimit;
+  }
+
   function freshState(channelId) {
     return {
       channelId, cursor: null, pendingIds: [], nextPageToken: null, complete: false,
@@ -53,6 +61,7 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
   async function run(channel, syncState = {}) {
     if (!enabled || running) return { state: syncState, disabled: !enabled, busy: running };
     if (now() < localReserveUntil) return { state: syncState, blocked: true, localQuotaDeferred: true, localQuotaRetryAt: new Date(localReserveUntil).toISOString() };
+    if (dailyBudgetSpent(syncState)) return { state: syncState, blocked: true, reason: 'daily_write_budget', writes: 0, tagged: 0 };
     running = true;
     const rootState = syncState || {};
     let progress = rootState.creatorTagSync;
@@ -315,8 +324,9 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
       try {
         if (await getYouTubeDataApiQuotaBlock(store, now())) return;
         if (typeof youtube.isConnected === 'function' && !await youtube.isConnected()) return;
+        const state = typeof store.getSeoSyncState === 'function' ? await store.getSeoSyncState() : {};
+        if (dailyBudgetSpent(state)) return;
         const owner = await callYouTubeDataApi(store, () => youtube.ownedChannel(), now());
-        const state = await store.getSeoSyncState();
         const result = await run(owner, state);
         if (result.authorizationRequired) authBlockedUntil = now() + authCooldownMs;
       } catch (error) {
