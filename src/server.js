@@ -819,12 +819,18 @@ app.get('/cloud-originals/connect',(req,res,next)=>{
   res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
   const grant=await store.getCloudOwnerGrant();
   const connected=grant?.appFolderConfirmed===true&&Boolean(grant.refresh);
-  res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT Dropbox</title><link rel="stylesheet" href="/edit-review.css"><main><h1>AmaanaYT · Dedicated Dropbox</h1><p>'+(connected?'A renewable grant is stored. Reconnect only if needed.':'No dedicated grant stored.')+'</p><p>Enable only files.metadata.read and files.content.read. Allow PKCE/public clients in Dropbox if required. Register the redirect URI:</p><p><code>'+cloudOwnerOAuth.REDIRECT+'</code></p><form method="post" action="/cloud-originals/connect"><label>Dropbox app key <input name="key" required maxlength="80" autocomplete="off"></label><p><label><input type="checkbox" name="folder" value="yes" required> This is my dedicated AmaanaYT App Folder app, not Full Dropbox.</label></p><button type="submit">Connect Dropbox</button></form><p>No app secret or refresh token is requested. Discovery only; no automatic upload is enabled here.</p><p><a href="/">Owner dashboard</a></p></main></html>');
+  const token=cloudOwnerOAuth.newFormToken();
+  req.session.cloudOwnerForm={token,createdAt:Date.now()};
+  await new Promise((resolve,reject)=>req.session.save(error=>error?reject(error):resolve()));
+  res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT Dropbox</title><link rel="stylesheet" href="/edit-review.css"><main><h1>AmaanaYT · Dedicated Dropbox</h1><p>'+(connected?'A renewable grant is stored. Reconnect only if needed.':'No dedicated grant stored.')+'</p><p>Enable only files.metadata.read and files.content.read. Allow PKCE/public clients in Dropbox if required. Register the redirect URI:</p><p><code>'+cloudOwnerOAuth.REDIRECT+'</code></p><form method="post" action="/cloud-originals/connect"><input type="hidden" name="csrf" value="'+token+'"><label>Dropbox app key <input name="key" required maxlength="80" autocomplete="off"></label><p><label><input type="checkbox" name="folder" value="yes" required> This is my dedicated AmaanaYT App Folder app, not Full Dropbox.</label></p><button type="submit">Connect Dropbox</button></form><p>No app secret or refresh token is requested. Discovery only; no automatic upload is enabled here.</p><p><a href="/">Owner dashboard</a></p></main></html>');
  }catch(error){next(error);}
 });
 app.post('/cloud-originals/connect',cloudOwnerSession,(req,res)=>{
  res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
- if(req.get('origin')!=='https://amaana-yt.onrender.com'||req.body.folder!=='yes')return res.status(403).send('Dedicated owner confirmation required.');
+ const form=req.session.cloudOwnerForm;
+ const error=cloudOwnerOAuth.validateForm({origin:req.get('origin'),folder:req.body?.folder,token:req.body?.csrf,expected:form?.token,createdAt:form?.createdAt});
+ if(error)return res.status(403).type('html').send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><main><h1>Dropbox connection</h1><p>'+error+'</p><p><a href="/cloud-originals/connect">Return to connection form</a></p></main></html>');
+ delete req.session.cloudOwnerForm;
  try{
   const flow=cloudOwnerOAuth.begin(req.body.key);
   req.session.cloudOwnerOAuth=flow.pending;
