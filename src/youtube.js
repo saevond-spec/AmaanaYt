@@ -81,8 +81,13 @@ async function service() {
 
 const playlistClient = createYouTubePlaylistClient(service);
 
-async function uploadPrivate({ filePath, title, description, tags, madeForKids = false }) {
+async function uploadPrivate({ filePath, title, description, tags, madeForKids = false, expectedChannelId }) {
   const youtube = await service();
+  if(expectedChannelId!==undefined){
+    if(expectedChannelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid upload destination');
+    const check=await youtube.channels.list({part:['id'],mine:true,fields:'items(id)'});
+    if(check.data?.items?.length!==1||check.data.items[0].id!==expectedChannelId)throw Error('Upload destination not verified');
+  }
   const response = await youtube.videos.insert({
     part: ['snippet', 'status'],
     requestBody: {
