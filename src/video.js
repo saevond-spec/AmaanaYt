@@ -542,6 +542,20 @@ async function inspectThumbnailSource(inputPath){
 }
 
 // Bounded, local preview for public-image visual advice. Caller owns privacy gates.
+// Tiny RGB sample of a decoded, already geometry-validated thumbnail.
+async function thumbnailReadbackSample(inputPath){
+ const p=require('node:path'),os=require('node:os');
+ const dir=await fs.promises.mkdtemp(p.join(os.tmpdir(),'amaana-thumbnail-compare-'));
+ try{
+  const file=p.join(dir,'rgb.raw');
+  await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
+   '-vf','scale=64:36:flags=area,format=rgb24','-frames:v','1','-threads','1','-f','rawvideo',file],10000);
+  const bytes=await fs.promises.readFile(file);
+  if(bytes.length!==64*36*3)throw Error('Invalid thumbnail sample');
+  return bytes;
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
+}
+
 async function createLumenVisionSample(inputPath,outputPath){
  await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
   '-vf','scale=512:288:force_original_aspect_ratio=decrease,pad=512:288:(ow-iw)/2:(oh-ih)/2','-frames:v','1','-threads','1','-q:v','5',outputPath],15000);
@@ -648,4 +662,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,s
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample, thumbnailReadbackSample };

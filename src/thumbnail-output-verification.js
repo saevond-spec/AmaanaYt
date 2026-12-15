@@ -74,4 +74,37 @@ function thumbnailCompositionSignal(gray,width=64,height=36){
  const placement=upper.clutter+.10<lower.clutter?'top_left':'bottom_left';
  return {placement,upper,lower,method:'local_luminance_gradient_v1',subjectRecognitionVerified:false};
 }
-module.exports={jpegGeometry,verifyThumbnailOutput,thumbnailSourceSignal,thumbnailCompositionSignal};
+
+const READBACK_SAMPLE_BYTES=64*36*3;
+function thumbnailDistance(a,b){
+ if(!Buffer.isBuffer(a)||!Buffer.isBuffer(b)||a.length!==READBACK_SAMPLE_BYTES||b.length!==READBACK_SAMPLE_BYTES)throw Error('Invalid RGB sample');
+ let sum=0;for(let i=0;i<a.length;i++)sum+=Math.abs(a[i]-b[i]);
+ return sum/a.length;
+}
+// Conservative decoded-image similarity; identical source and candidate are
+// inconclusive. Never equate a CDN match with quality or audience performance.
+function compareThumbnailReadback(source,candidate,observed){
+ const candidateDelta=thumbnailDistance(candidate,observed);
+ const sourceDelta=thumbnailDistance(source,observed);
+ const editDelta=thumbnailDistance(source,candidate);
+ const matched=editDelta>=4&&candidateDelta<=3&&sourceDelta>=candidateDelta+3;
+ return {state:matched?'public_cdn_match':editDelta<4?'indistinguishable_edit':'public_cdn_unconfirmed',
+  publicationVerified:matched,method:'rgb64x36_v1',candidateDelta:Number(candidateDelta.toFixed(3)),
+  sourceDelta:Number(sourceDelta.toFixed(3)),editDelta:Number(editDelta.toFixed(3)),
+  audiencePerformanceVerified:false};
+}
+async function fetchPublicThumbnailReadback(videoId,{fetchImpl=fetch}={}){
+ if(!/^[A-Za-z0-9_-]{11}$/.test(videoId))throw Error('Invalid video ID');
+ const url='https://i.ytimg.com/vi/'+videoId+'/maxresdefault.jpg';
+ const response=await fetchImpl(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+ if(!response.ok||!response.body||!/^image\/jpeg(?:;|$)/i.test(response.headers.get('content-type')||''))throw Error('Public JPEG unavailable');
+ if(Number(response.headers.get('content-length'))>2*1024*1024)throw Error('Public JPEG exceeds bound');
+ const chunks=[];let size=0;
+ for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Public JPEG exceeds bound');chunks.push(Buffer.from(chunk));}
+ const bytes=Buffer.concat(chunks);
+ const geometry=jpegGeometry(bytes);
+ if(geometry.width<1280||geometry.height<720||Math.abs(geometry.width/geometry.height-16/9)>.03)throw Error('Public HD JPEG unavailable');
+ return bytes;
+}
+
+module.exports={jpegGeometry,verifyThumbnailOutput,thumbnailSourceSignal,thumbnailCompositionSignal,compareThumbnailReadback,fetchPublicThumbnailReadback};
