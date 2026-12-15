@@ -7,7 +7,24 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
   let failure=null;
   let running=false;
   const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
-  function draft(v,evidence){
+  function sessionCategory(v,sessions,ownerId,t){
+    const streamId=String(v.stream_id||''),id=String(v.id||'');
+    if(!/^\d+$/.test(streamId)||!Object.prototype.hasOwnProperty.call(sessions||{},streamId))return null;
+    const session=sessions[streamId];
+    if(!session||String(session.streamId||'')!==streamId||String(session.vodId||'')!==id||
+      String(session.streamUserId||'')!==ownerId||String(v.user_id||'')!==ownerId)return null;
+    const start=Date.parse(session.streamStartedAt),seen=Date.parse(session.lastSeenAt),created=Date.parse(v.created_at);
+    const duration=String(v.duration||'').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    const seconds=duration&&duration[0]?(Number(duration[1]||0)*3600+Number(duration[2]||0)*60+Number(duration[3]||0)):0;
+    if(![start,seen,created].every(Number.isFinite)||Math.abs(start-created)>300000||
+       !Number.isSafeInteger(seconds)||seconds<=0||seconds>172800||seen<start||seen>t||seen>created+seconds*1000+300000)return null;
+    const game=require('./game-playlist-policy').gamePlaylist(session.gameName);
+    if(!game?.general)return null;
+    const titleGame=require('./game-playlist-policy').gameForTitle(v.title);
+    if(titleGame&&titleGame!==game.game)return null;
+    return {game:game.game,observedAt:new Date(seen).toISOString()};
+  }
+  function draft(v,evidence,category){
     const original=typeof v.title==='string'?v.title:'',title=clean(original);
     const description=typeof v.description==='string'?v.description:'';
     // Preserve source language and factual claims; no invented gameplay,
@@ -26,6 +43,13 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
       !/https?:\/\/|www\.|[@#<>\[\]\u0000-\u001f\u007f]|ignore.*instructions|system prompt|\b(?:giveaway|sponsor|affiliate)\b/iu.test(title)){
       changes.description='Twitch past broadcast: '+title+'\nBroadcast date (UTC): '+new Date(created).toISOString().slice(0,10)+'.';
     }
+    // Category is a timestamped observation of the matched live broadcast, not
+    // evidence that a particular game appears throughout its archived footage.
+    if(!game&&category&&description===''&&v.language==='en'&&title.length>=4&&title.length<=140&&
+      !require('./gameplay-intake-guard').isPlaceholderTestTitle(title)&&
+      /^(?:live|stream|livestream|gaming|gameplay|live gameplay|playing|chilling)[.! ]*$/i.test(title)){
+      changes.description='Twitch past broadcast.\nRecorded stream category: '+category.game+' (observed '+category.observedAt.slice(0,10)+' UTC).';
+    }
     // Add only links to actual associated clips; never infer unseen gameplay from titles.
     const links=(evidence?.clips||[]).map(c=>'https://clips.twitch.tv/'+c.id).filter(url=>!description.includes(url));
     if(links.length){
@@ -42,7 +66,8 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
     ];
     return {state:ready?'draft_ready':'content_evidence_needed',holdReasons:ready?[]:holdReasons.length?holdReasons:['source_constraints'],
       proposedChanges:changes,metadataApplied:false,gameplayVerified:false,marketVerified:false,
-      sourceTitleContextOnly:description.trim()===''&&typeof changes.description==='string'&&changes.description.startsWith('Twitch past broadcast: ')};
+      sourceTitleContextOnly:description.trim()===''&&typeof changes.description==='string'&&changes.description.startsWith('Twitch past broadcast: '),
+      sessionCategoryContextOnly:description===''&&typeof changes.description==='string'&&changes.description.startsWith('Twitch past broadcast.\nRecorded stream category: ')};
   }
   async function status(){
     const state=await store.getTwitchVodDiscoveryState();
@@ -89,6 +114,10 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
           previousEvidence.set(String(v.id),{checkedAt:t,clips,windowVersion:2});
         }catch(error){if([401,403,429].includes(Number(error.status)))throw error;previousEvidence.set(String(v.id),{checkedAt:t,clips:[],unavailable:true,windowVersion:2});}
       }
+      let sessions={};
+      if(typeof store.getTwitchHighlightDiscoveryState==='function'){
+        try{const cached=await store.getTwitchHighlightDiscoveryState();if(cached?.liveSessions&&typeof cached.liveSessions==='object'&&!Array.isArray(cached.liveSessions))sessions=cached.liveSessions;}catch{logger.warn?.('Atlas cached session evidence unavailable');}
+      }
       const seen=new Set(),previous=new Map((prior?.items||[]).map(v=>[v.id,v]));
       const items=[];
       for(const v of rows){
@@ -110,7 +139,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         items.push({id,editReceipt,title:typeof v.title==='string'?v.title.slice(0,500):'',language:typeof v.language==='string'?v.language:null,
           videoUrl:'https://www.twitch.tv/videos/'+id,views,createdAt:new Date(created).toISOString(),
           sampleAt:t,ageHours:(t-created)/hour,viewsPerDay:24*views/Math.max(24,(t-created)/hour),
-          recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence)});
+          recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence,sessionCategory(v,sessions,ownerId,t))});
       }
       items.sort((a,b)=>a.viewsPerDay-b.viewsPerDay||b.ageHours-a.ageHours||a.id.localeCompare(b.id));
       const holdReasons={};
@@ -122,13 +151,14 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         clipEvidenceCovered:items.filter(v=>v.clipEvidence&&!v.clipEvidence.unavailable).length,
         observedMatchingEdits:items.filter(v=>v.editReceipt).length,
         sourceTitleContextDrafts:items.filter(v=>v.sourceTitleContextOnly).length,
+        sessionCategoryContextDrafts:items.filter(v=>v.sessionCategoryContextOnly).length,
         clipLinkedDrafts:items.filter(v=>v.proposedChanges.description&&v.clipEvidence?.clips?.length).length,
         items};
       saveInFlight=true;
       await store.saveTwitchVodDiscoveryState(state);
       saveInFlight=false;
       failure=null;
-      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,sourceTitleContextDrafts:state.sourceTitleContextDrafts,holdReasons:state.holdReasons,observedMatchingEdits:state.observedMatchingEdits,automaticWrites:false}));
+      logger.info?.('Twitch VOD discovery: '+JSON.stringify({discovered:state.discovered,draftsReady:state.draftsReady,evidenceNeeded:state.evidenceNeeded,measuredVelocity:state.measuredVelocity,clipEvidenceCovered:state.clipEvidenceCovered,clipLinkedDrafts:state.clipLinkedDrafts,sourceTitleContextDrafts:state.sourceTitleContextDrafts,sessionCategoryContextDrafts:state.sessionCategoryContextDrafts,holdReasons:state.holdReasons,observedMatchingEdits:state.observedMatchingEdits,automaticWrites:false}));
       return state;
     }catch(error){
       failure=error.ownerMismatch?'owner_mismatch':[401,403].includes(Number(error.status))?'authorization_blocked':Number(error.status)===429?'rate_limited':'scan_failed';
