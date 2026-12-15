@@ -67,9 +67,25 @@ test('Lumen reservation uses the same lock and rolling budget as existing Gemma 
  budget={used:1,cooling:0,lumen_used:0};assert.equal((await store.claimLumenGemma(item,TARGET,2)).videoId,videoId);
  const insert=statements.find(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs'));
  assert.match(insert.sql,/p\.source->>'privacyStatus'='public'/);
- assert.match(insert.sql,/lumen-v1:/);
+ assert.ok(insert.sql.includes('$4::text||md5'));
  assert.match(insert.sql,/\^\[0-9\]\{1,16\}\$/);
  assert.ok(statements.some(x=>x.sql.includes('amaana-gemma-v1:')));
- assert.deepEqual(insert.params,[TARGET,videoId,source.title]);
+ assert.deepEqual(insert.params,[TARGET,videoId,source.title,'lumen-v1:']);
+ await store.claimLumenGemma({...item,reviewVersion:'finished-image-v2'},TARGET,2);
+ assert.deepEqual(statements.filter(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs')).at(-1).params,[TARGET,videoId,source.title,'lumen-v2:']);
  assert.equal(await store.claimLumenGemma(item,'foreign',2),null);
+});
+
+test('finished-image admission distinguishes deferred quota from an existing claim',async t=>{
+ const store=require('../src/store'),oldQuery=store.pool.query;
+ let eligible=true,claimed=false;
+ store.pool.query=async(sql)=>sql.includes(' AS claimed')?{rows:eligible?[{claimed}]:[],rowCount:eligible?1:0}:{rows:[],rowCount:0};
+ t.after(()=>{store.pool.query=oldQuery;});
+ const item=candidate(source,videoId,plan,signal);
+ assert.equal(await store.lumenReviewClaimState(item,TARGET),'review_budget_deferred');
+ claimed=true;
+ assert.equal(await store.lumenReviewClaimState(item,TARGET),'review_already_claimed');
+ eligible=false;
+ assert.equal(await store.lumenReviewClaimState(item,TARGET),'review_unavailable');
+ assert.equal(await store.lumenReviewClaimState(item,'foreign'),'review_unavailable');
 });
