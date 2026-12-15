@@ -37,3 +37,30 @@ test('standalone numbered episode label moves behind corroborated topic with num
  assert.equal(optimizeTitle({...s,title:'Fortnite Battle Royale | Part 20/25'}),null);
  assert.equal(optimizeTitle({...s,title:'Part 20 | Fortnite Battle Royale Episode 3'}),null);
 });
+
+test('exact GTA edition aliases corroborate numbered topic frontloading without changing words',()=>{
+ const s={privacyStatus:'public',title:'Part 20/25 | GTA V Gameplay',description:'Grand Theft Auto 5 is the game in this recording.',tags:['Grand Theft Auto V']};
+ const r=optimizeTitle(s);
+ assert.equal(r.title,'GTA V Gameplay | Part 20/25');
+ assert.equal(r.objective,'corroborated_numbered_game_alias_frontloading');
+ assert.equal(recentSeoDraft(s).titleRefinementVersion,1);
+ assert.equal(recentSeoDraft(s).proposal.title,r.title);
+ for(const unsafe of [
+  {...s,tags:['GTA VI']},{...s,description:'Grand Theft Auto 6 gameplay'},
+  {...s,description:'Grand Theft Auto 5 and GTA VI'},
+  {...s,privacyStatus:'private'},{...s,title:'Part 20 | GTA V Victory'},
+  {...s,title:'Part 20 | GTA V Gameplay | Replay'},
+  {...s,description:'https://example.com/GTA-V'},
+  {...s,title:'Part 20 | GTA V Gameplay?',tags:['GTA V']}
+ ])assert.equal(optimizeTitle(unsafe),null);
+});
+test('195 synthetic numbered titles preserve edition and episode identifiers',()=>{
+ let improved=0,held=0;
+ for(let i=1;i<=195;i++){
+  const s={privacyStatus:'public',title:'Part '+i+' | GTA V Gameplay',description:'Grand Theft Auto 5 gameplay recording.',tags:[i<=130?'Grand Theft Auto V':'GTA VI']};
+  const r=optimizeTitle(s);
+  if(r){improved++;assert.equal(r.title,'GTA V Gameplay | Part '+i);}
+  else held++;
+ }
+ assert.equal(improved,130);assert.equal(held,65);
+});
