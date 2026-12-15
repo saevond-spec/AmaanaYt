@@ -1975,35 +1975,47 @@ async function millionViewCampaignCoverage(channelId) {
 
 // Private-only local planning receipts, separate from public SEO and publishing queues.
 async function reviewPrivateCatalog(channelId,limit=200){
- if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid private review scope');
+ const {privateMetadataReceipt,VERSION,TARGET}=require('./private-metadata-review');
+ if(channelId!==TARGET||!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid private review scope');
  await init();
- const fp="md5(jsonb_build_array('private-review-v1',p.source->'title',p.source->'description',p.source->'tags',p.source->'durationSeconds',p.source->'privacyStatus',p.source->'channelId',p.source->'defaultAudioLanguage')::text)";
- const batch=await pool.query(`WITH candidates AS (
-  SELECT p.video_id,${fp} AS fingerprint,p.source FROM amaana_seo_packages p
+ const fp="md5(jsonb_build_array('private-review-v"+VERSION+"',p.source->'title',p.source->'description',p.source->'tags',p.source->'durationSeconds',p.source->'privacyStatus',p.source->'channelId',p.source->'defaultAudioLanguage')::text)";
+ const candidates=await pool.query(`SELECT p.video_id AS "videoId",${fp} AS fingerprint,p.source FROM amaana_seo_packages p
   LEFT JOIN amaana_private_review r ON r.channel_id=$1 AND r.video_id=p.video_id
   WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
-    AND (r.fingerprint IS DISTINCT FROM ${fp})
-  ORDER BY p.video_id LIMIT $2
- ), reviewed AS (
-  INSERT INTO amaana_private_review(channel_id,video_id,fingerprint,receipt)
-  SELECT $1,video_id,fingerprint,jsonb_build_object(
-    'version',1,'visibility','private','titleMissing',COALESCE(btrim(source->>'title'),'')='',
-    'descriptionMissing',COALESCE(btrim(source->>'description'),'')='',
-    'shortDurationCandidate',CASE WHEN jsonb_typeof(source->'durationSeconds')='number' THEN (source->>'durationSeconds')::numeric BETWEEN 10 AND 60 ELSE FALSE END,
-    'longSourceCandidate',CASE WHEN jsonb_typeof(source->'durationSeconds')='number' THEN (source->>'durationSeconds')::numeric>60 ELSE FALSE END,
-    'sourceMediaVerified',false,'visualQualityVerified',false,'publicationAuthorized',false)
-  FROM candidates ON CONFLICT(channel_id,video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,receipt=EXCLUDED.receipt,reviewed_at=NOW()
-  RETURNING 1
- ) SELECT COUNT(*)::integer AS saved FROM reviewed`,[channelId,limit]);
+    AND r.fingerprint IS DISTINCT FROM ${fp}
+  ORDER BY CASE WHEN COALESCE(btrim(p.source->>'description'),'')='' THEN 0 ELSE 1 END,p.video_id LIMIT $2`,[channelId,limit]);
+ const payload=candidates.rows.filter(row=>row.source?.channelId===TARGET&&row.source?.privacyStatus==='private')
+  .map(row=>({video_id:row.videoId,fingerprint:row.fingerprint,receipt:privateMetadataReceipt(row.source)}));
+ let saved=0;
+ if(payload.length){
+  // Recheck ownership, visibility and source fingerprint at write time.
+  // Only private review receipts are written; never the public package queue.
+  const batch=await pool.query(`WITH incoming AS (
+    SELECT * FROM jsonb_to_recordset($2::jsonb) AS i(video_id text,fingerprint text,receipt jsonb)
+   ), reviewed AS (
+    INSERT INTO amaana_private_review(channel_id,video_id,fingerprint,receipt)
+    SELECT $1,p.video_id,i.fingerprint,i.receipt FROM incoming i JOIN amaana_seo_packages p USING(video_id)
+    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private' AND ${fp}=i.fingerprint
+    ON CONFLICT(channel_id,video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,receipt=EXCLUDED.receipt,reviewed_at=NOW()
+    WHERE amaana_private_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint
+    RETURNING 1
+   ) SELECT COUNT(*)::integer AS saved FROM reviewed`,[channelId,JSON.stringify(payload)]);
+  saved=batch.rows[0].saved;
+ }
  const r=await pool.query(`SELECT COUNT(*)::integer AS total,
   COUNT(*) FILTER(WHERE r.fingerprint=${fp})::integer AS reviewed,
   COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'shortDurationCandidate'='true')::integer AS "shortDurationCandidates",
   COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'longSourceCandidate'='true')::integer AS "longSourceCandidates",
   COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'titleMissing'='true')::integer AS "titleMissing",
-  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'descriptionMissing'='true')::integer AS "descriptionMissing"
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'descriptionMissing'='true')::integer AS "descriptionMissing",
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'metadataState'='draft_ready')::integer AS "metadataDraftsReady",
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'metadataState'='draft_ready' AND r.receipt->>'substantive'='true')::integer AS "substantiveMetadataDrafts",
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'scope'='private_catalog_description_seed')::integer AS "titleOnlyDescriptionSeeds",
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'metadataState'='held')::integer AS "metadataHeld",
+  COUNT(*) FILTER(WHERE r.fingerprint=${fp} AND r.receipt->>'metadataState'='no_change')::integer AS "metadataNoChange"
   FROM amaana_seo_packages p LEFT JOIN amaana_private_review r ON r.channel_id=$1 AND r.video_id=p.video_id
   WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'`,[channelId]);
- return {...r.rows[0],saved:batch.rows[0].saved,sourceMediaVerified:false,publication:false,additionalYoutubeApiCalls:0,additionalAiCalls:0};
+ return {...r.rows[0],saved,metadataVersion:VERSION,sourceMediaVerified:false,publication:false,automaticMetadataWrite:false,additionalYoutubeApiCalls:0,additionalAiCalls:0};
 }
 
 async function offlineChannelCoverage(channelId,version) {
