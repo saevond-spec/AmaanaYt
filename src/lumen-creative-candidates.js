@@ -17,16 +17,17 @@ async function renderCreativeCandidates({plan,headline,language,sourceQuality,in
  try{
   for(let i=0;i<variants.length;i++){
    const styleId=variants[i],placement=i===1?(primary==='top_left'?'bottom_left':'top_left'):primary;
+   const compositionId=language==='ja'?'localized_panel':['edge_gradient','floating_hook','image_only'][i];
    const file=path.join(path.dirname(outputPath),'candidate-'+i+'.jpg');
    files.push(file);
    const quality=language==='ja'?await renderJapanese(inputPath,file,{headline,styleId,placement}):
-    await renderThumbnail(inputPath,file,{headline,styleId,placement,maxWidth:1280});
+    await renderThumbnail(inputPath,file,{headline,styleId,placement,maxWidth:1280,compositionId});
    const bytes=await fs.readFile(file),q=verifyThumbnailOutput(bytes);
    if(q.width!==1280||q.height!==720)throw Error('Creative candidate must preserve HD geometry');
    if(language==='ja'&&(!quality?.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))throw Error('Invalid Japanese candidate');
    const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
    if(receipts.some(r=>r.sha256===sha256))throw Error('Duplicate creative candidate');
-   receipts.push({styleId,placement,sha256,width:q.width,height:q.height,bytes:q.bytes});
+   receipts.push({styleId,placement,compositionId,sha256,width:q.width,height:q.height,bytes:q.bytes});
    qualities.push(quality||null);
   }
   // Legacy direct test callers may render a preview, but production always
@@ -39,7 +40,7 @@ async function renderCreativeCandidates({plan,headline,language,sourceQuality,in
   const winner=reviewCandidates?(approval?selectedIndex:null):0;
   if(winner!==null)await fs.copyFile(files[winner],outputPath);
   return {selectedQuality:winner===null?null:qualities[winner],approved:Boolean(approval),
-   receipt:{version:2,candidates:receipts,selectedIndex:winner,reviewState:result?.state||'not_reviewed',
+   receipt:{version:3,candidates:receipts,selectedIndex:winner,reviewState:result?.state||'not_reviewed',
     review:result?.review||null,modelReviewPassed:Boolean(approval),alternateImagesRetained:false,
     visualQualityVerified:false,originalConceptArt:false,abExperimentStarted:false,marketPerformanceVerified:false}};
  }finally{for(const file of files)await fs.rm(file,{force:true}).catch(()=>{});}

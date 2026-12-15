@@ -446,6 +446,58 @@ function thumbnailOverlay(headline,width=1280,height=720,{styleId=null,placement
  return pngImage(width,height,pixels);
 }
 
+// Candidate layouts differ in visual structure, not just color. No new scene
+// is synthesized; image-only is an intentional option, not missing text.
+function creativeThumbnailOverlay(headline,width,height,{styleId,placement,compositionId}){
+ if(!['edge_gradient','floating_hook','image_only'].includes(compositionId))throw Error('Unsupported creative composition');
+ const pixels=Buffer.alloc(width*height*4);
+ if(compositionId==='image_only')return pngImage(width,height,pixels);
+ const layout=thumbnailTextLayout(headline,width,height,placement);
+ const {lines,scale,x,y,panelY,panelHeight,panelWidth}=layout;
+ const recipe=require('./thumbnail-creative-styles').styleRecipe(styleId);
+ if(!recipe)throw Error('Unsupported thumbnail art direction');
+ // A soft edge gradient follows the text and leaves the rest of the frame
+ // visible. The floating variant uses only a shadow and a short accent.
+ if(compositionId==='edge_gradient'){
+  const reach=Math.min(width,Math.ceil(Math.max(...layout.lineWidths)+x+width*.10));
+  const center=panelY+panelHeight/2;
+  const radius=Math.min(height*.26,panelHeight*.85);
+  for(let yy=Math.max(0,Math.floor(center-radius));yy<Math.min(height,Math.ceil(center+radius));yy++){
+   const vertical=Math.max(0,1-Math.abs(yy-center)/radius);
+   for(let xx=0;xx<reach;xx++){
+    const alpha=Math.round(190*Math.pow(Math.max(0,1-xx/reach),.65)*Math.pow(vertical,.35));
+    pixels[(yy*width+xx)*4+3]=alpha;
+   }
+  }
+ }else{
+  const barY=Math.min(height-1,y+layout.glyphHeight+Math.round(scale*.8));
+  if(lines.length===1)fillRect(pixels,width,height,x,barY,Math.min(Math.round(width*.16),layout.lineWidths[0]),Math.max(2,Math.round(scale*.33)),recipe.accent);
+ }
+ const stroke=Math.max(2,Math.round(scale*.24));
+ for(let i=0;i<lines.length;i++){
+  let left=x;
+  for(const character of lines[i]){
+   const glyph=THUMBNAIL_GLYPHS[character];
+   if(glyph)for(let row=0;row<glyph.length;row++)for(let col=0;col<glyph[row].length;col++){
+    if(glyph[row][col]!=='1')continue;
+    const gx=left+col*scale,gy=y+i*9*scale+row*scale;
+    fillRect(pixels,width,height,gx-stroke,gy-stroke,scale+2*stroke,scale+2*stroke,[0,0,0,255]);
+   }
+   left+=(character===' '?3:6)*scale;
+  }
+  left=x;
+  for(const character of lines[i]){
+   const glyph=THUMBNAIL_GLYPHS[character];
+   if(glyph)for(let row=0;row<glyph.length;row++)for(let col=0;col<glyph[row].length;col++){
+    if(glyph[row][col]!=='1')continue;
+    fillRect(pixels,width,height,left+col*scale,y+i*9*scale+row*scale,scale,scale,[255,255,255,255]);
+   }
+   left+=(character===' '?3:6)*scale;
+  }
+ }
+ return pngImage(width,height,pixels);
+}
+
 async function createThumbnail(inputPath, outputPath, { timestampSeconds = 0, headline } = {}) {
   if (!inputPath || !outputPath) throw new Error('A source video and thumbnail output path are required');
   const seek = Number(timestampSeconds);
@@ -499,7 +551,7 @@ async function createLumenVisionSample(inputPath,outputPath){
  return bytes;
 }
 
-async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null, placement='bottom_left', maxWidth=3840 } = {}) {
+async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null, placement='bottom_left', maxWidth=3840, compositionId=null } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
@@ -515,7 +567,7 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
   const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
   if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
-  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height,{styleId,placement}));
+  await fs.promises.writeFile(overlayPath, compositionId?creativeThumbnailOverlay(headline,size.width,size.height,{styleId,placement,compositionId}):thumbnailOverlay(headline, size.width, size.height,{styleId,placement}));
   try {
     await runFfmpeg([
       '-filter_complex_threads', '1', '-threads', '1', '-y', '-i', inputPath, '-i', overlayPath,
@@ -596,4 +648,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,s
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample };
