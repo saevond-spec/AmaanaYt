@@ -11,12 +11,49 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      forge_digest: ${{ steps.forge.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Prepare bounded Forge repair on trusted main only
+        id: forge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'saevond-spec/AmaanaYt'
+        run: |
+          node scripts/forge-repair.js --apply
+          if git diff --quiet -- package.json; then exit 0; fi
+          test "$(git diff --name-only)" = package.json
+          echo "digest=$(sha256sum package.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run check
       - run: npm test
+
+  forge-propose:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'saevond-spec/AmaanaYt' && needs.check.outputs.forge_digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: amaana-forge-repair
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Reconcile and propose validated repair
+        env:
+          EXPECTED: ${{ needs.check.outputs.forge_digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/forge-deliver.sh
