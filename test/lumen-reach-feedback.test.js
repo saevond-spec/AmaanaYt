@@ -28,3 +28,15 @@ test('Lumen reach parser rejects unexpected schema and bounded report overflow',
  assert.equal(await readBoundedCsv(response),csv);
  await assert.rejects(readBoundedCsv(new Response('x'.repeat(2*1024*1024+1))),/byte budget/);
 });
+
+test('Lumen samples watch time once, separately from thumbnail attribution',async()=>{
+ let calls=0;
+ const store={listLumenReachTargets:async()=>[id,id2],claimLumenReachRun:async()=>true,saveLumenReachRows:async(channel,rows)=>{
+  assert.equal(rows.filter(r=>r.watchTime).length,1);assert.equal(rows.find(r=>r.watchTime).videoId,id2);return rows.length;
+ }};
+ const youtube={lumenReachReport:async()=>({state:'ready',date:'2026-12-14',reportId:'report-1',csv}),lumenReachWatchTime:async(videoId,date)=>{
+  calls++;assert.equal(videoId,id2);assert.equal(date,'2026-12-14');return {views:30,watchTimeMinutes:60,averageViewDurationSeconds:120,scope:'all_traffic'};
+ }};
+ const r=await runLumenReachFeedback({store,youtube,channelId:TARGET});
+ assert.equal(calls,1);assert.equal(r.watchTimeSamples,1);assert.equal(r.variantAttributionVerified,false);
+});
