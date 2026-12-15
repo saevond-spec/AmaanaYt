@@ -69,3 +69,50 @@ test('Lumen mobile composition chooses bounded one or two lines and preserves th
  assert.equal(r.lines.length,2);
  assert.ok(r.mobileGlyphHeightAt320>=17);
 });
+
+test('Lumen chooses the less cluttered region without claiming subject recognition',()=>{
+ const {thumbnailCompositionSignal}=require('../src/thumbnail-output-verification');
+ const sample=(detail)=>Buffer.from(Array.from({length:64*36},(_,i)=>{
+  const x=i%64,y=Math.floor(i/64),busy=detail==='both'||(detail==='upper'?y<18:y>=18);
+  return busy?((x+y)%2)*180+30:100;
+ }));
+ const upper=thumbnailCompositionSignal(sample('upper'));
+ const lower=thumbnailCompositionSignal(sample('lower'));
+ assert.equal(upper.placement,'bottom_left');
+ assert.equal(lower.placement,'top_left');
+ assert.equal(thumbnailCompositionSignal(sample('both')).placement,'bottom_left');
+ assert.equal(lower.subjectRecognitionVerified,false);
+ assert.ok(lower.upper.clutter+.10<lower.lower.clutter);
+ assert.throws(()=>thumbnailCompositionSignal(Buffer.alloc(20)),/Invalid thumbnail composition/);
+});
+test('Lumen adaptive panels fit the upper and lower safe areas at five resolutions',()=>{
+ const {thumbnailTextLayout}=require('../src/video');
+ for(const [w,h] of [[640,360],[1280,720],[1920,1080],[2560,1440],[3840,2160]]){
+  for(const title of ['GTA 6','FINAL EXTRACTION FIGHT','NARAKA BLADEPOINT','APEX LEGENDS']){
+   const top=thumbnailTextLayout(title,w,h,'top_left'),bottom=thumbnailTextLayout(title,w,h,'bottom_left');
+   assert.equal(top.placement,'top_left');assert.equal(bottom.placement,'bottom_left');
+   assert.ok(top.panelY+top.panelHeight<=Math.ceil(h*.345));
+   assert.ok(bottom.panelY>=h*.65);assert.ok(bottom.panelY+bottom.panelHeight<=h*.96);
+   assert.ok(top.panelWidth<=w*.78);
+   assert.deepEqual(top.lineWidths,bottom.lineWidths);assert.equal(top.glyphHeight,bottom.glyphHeight);
+   assert.ok(top.mobileGlyphHeightAt320>=10);
+  }
+ }
+ assert.throws(()=>thumbnailTextLayout('GTA 6',1280,720,'center'),/Unsupported thumbnail placement/);
+});
+test('Lumen renders actual distinct top and bottom placement JPEGs',async()=>{
+ const {execFileSync}=require('node:child_process'),ffmpeg=require('ffmpeg-static');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-placement-'));
+ try{
+  const input=path.join(dir,'source.png'),top=path.join(dir,'top.jpg'),bottom=path.join(dir,'bottom.jpg');
+  execFileSync(ffmpeg,['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x720','-frames:v','1','-threads','1',input],{timeout:20000});
+  const source=await require('../src/video').inspectThumbnailSource(input);
+  assert.ok(['top_left','bottom_left'].includes(source.composition.placement));
+  for(const [placement,output] of [['top_left',top],['bottom_left',bottom]]){
+   await createThumbnailFromImage(input,output,{headline:'FINAL EXTRACTION',styleId:'scifi',placement});
+   const q=verifyThumbnailOutput(await fs.readFile(output));
+   assert.equal(q.width,1280);assert.equal(q.height,720);
+  }
+  assert.notDeepEqual(await fs.readFile(top),await fs.readFile(bottom));
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
