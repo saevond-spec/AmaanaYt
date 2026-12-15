@@ -253,6 +253,22 @@ const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
 const getShortsConnection = () => getEncryptedState('youtube_shorts_connection_v1');
 const getPendingShortsGrant = () => getEncryptedState('youtube_shorts_pending_grant_v1');
+async function claimShortsRecoveryAttempt(grantAt,now,intervalMs,maxAttempts){
+  await init();
+  const client=await pool.connect();
+  const key='youtube_shorts_recovery_admission_v1';
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[key]);
+    const r=await client.query('SELECT value FROM amaana_state WHERE key=$1',[key]);
+    const result=require('./shorts-recovery-admission').recoveryAdmission(r.rows[0]?.value,grantAt,now,intervalMs,maxAttempts);
+    if(result.state==='admitted'){
+      await client.query('INSERT INTO amaana_state(key,value) VALUES($1,$2::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()',[key,JSON.stringify(result.next)]);
+    }
+    await client.query('COMMIT');
+    return {state:result.state};
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
 const savePendingShortsGrant = value => saveEncryptedState('youtube_shorts_pending_grant_v1', value);
 const saveShortsConnection = value => saveEncryptedState('youtube_shorts_connection_v1', value);
 async function claimShortsUpload(id,value){
@@ -2760,7 +2776,7 @@ module.exports = {
   ping,
   saveTokens,
   getTokens,
-  getPendingShortsGrant, savePendingShortsGrant, getShortsConnection, saveShortsConnection, claimShortsUpload, saveShortsUpload, getShortsUpload,
+  getPendingShortsGrant, savePendingShortsGrant, claimShortsRecoveryAttempt, getShortsConnection, saveShortsConnection, claimShortsUpload, saveShortsUpload, getShortsUpload,
   saveMonetizationInventory,
   getMonetizationInventory,
   saveTwitchTokens,
