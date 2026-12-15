@@ -89,3 +89,22 @@ test('finished-image admission distinguishes deferred quota from an existing cla
  assert.equal(await store.lumenReviewClaimState(item,TARGET),'review_unavailable');
  assert.equal(await store.lumenReviewClaimState(item,'foreign'),'review_unavailable');
 });
+
+test('read-only render admission refuses exhausted, claimed or unknown budget without reserving a model attempt',async t=>{
+ const store=require('../src/store'),oldQuery=store.pool.query;
+ let row={claimed:false,blocked:false};const statements=[];
+ store.pool.query=async(sql,params)=>{
+  if(!sql.includes(' AS blocked'))return {rows:[],rowCount:0};
+  statements.push({sql,params});return {rows:row?[row]:[],rowCount:row?1:0};
+ };
+ t.after(()=>{store.pool.query=oldQuery;});
+ const item=candidate(source,videoId,plan,signal);
+ assert.equal(await store.lumenRenderAdmission(item,TARGET),'render_eligible');
+ row={claimed:false,blocked:true};assert.equal(await store.lumenRenderAdmission(item,TARGET),'review_budget_deferred');
+ row={claimed:true,blocked:false};assert.equal(await store.lumenRenderAdmission(item,TARGET),'review_already_claimed');
+ row=null;assert.equal(await store.lumenRenderAdmission(item,TARGET),'review_unavailable');
+ assert.equal(await store.lumenRenderAdmission(item,'foreign'),'review_unavailable');
+ assert.equal(statements.length,4);
+ assert.ok(statements.every(s=>/^SELECT/.test(s.sql)&&!s.sql.includes('INSERT INTO')));
+ assert.deepEqual(statements[0].params,[TARGET,videoId,source.title]);
+});

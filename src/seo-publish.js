@@ -398,6 +398,21 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     return {state:'skipped',reason:'Japanese thumbnail requires matching owned public Japanese main title and durable write receipt'};
   }
   const strictSource=video?.snippet?.channelId==='UC8C-RJ78JgAYHcNzptz2r7w';
+  // Resolve inexpensive eligibility and shared budget first. A positive
+  // preflight is advisory; the actual model claim remains transactional.
+  const creative=strictSource&&video.status?.privacyStatus==='public'
+    ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
+  if(strictSource){
+    const hold=reason=>({state:'skipped',reason:'Creative thumbnail held: '+reason,selection:choice.selection});
+    if(!creative||video.snippet?.title!==item.source?.title||Number(item.source?.viewCount)<1000)
+      return hold('bounded finished-image review not eligible');
+    if(process.env.AMAANA_GEMMA_WORKERS!=='true')return hold('finished-image review disabled');
+    if(typeof store?.lumenRenderAdmission!=='function')return hold('review_budget_unavailable');
+    let admission;
+    try{admission=await store.lumenRenderAdmission({videoId,title:item.source.title},video.snippet.channelId);}
+    catch{return hold('review_budget_unavailable');}
+    if(admission!=='render_eligible')return hold(['review_already_claimed','review_budget_deferred','review_unavailable'].includes(admission)?admission:'review_budget_unavailable');
+  }
   const image = await youtubeThumbnailImage(video, fetchImpl, {expectedVideoId:strictSource?videoId:null});
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'amaana-seo-thumbnail-'));
   const inputPath = path.join(directory, 'source' + image.extension);
@@ -405,21 +420,11 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
   try {
     await fs.writeFile(inputPath, image.buffer);
     const sourceQuality=strictSource?await inspectThumbnailSource(inputPath):null;
-    // Only the owned public lane may select an automatic art direction. This
-    // does not manufacture new scenes or change the existing language policy.
-    let creative=strictSource&&video.status?.privacyStatus==='public'
-      ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
     let gemmaState=null;
     let japaneseQuality=null,candidateReceipt=null;
     // Existing low-volume free-model budget only. Do not replace a real
     // channel thumbnail with a text heuristic or unreviewed color filter.
     if(strictSource){
-      if(!creative||video.snippet?.title!==item.source?.title||Number(item.source?.viewCount)<1000){
-        return {state:'skipped',reason:'Creative thumbnail held: bounded finished-image review not eligible',selection:choice.selection};
-      }
-      if(process.env.AMAANA_GEMMA_WORKERS!=='true'){
-        return {state:'skipped',reason:'Creative thumbnail held: finished-image review disabled',selection:choice.selection};
-      }
       const result=await require('./lumen-creative-candidates').renderCreativeCandidates({
         plan:creative,headline,language:choice.language,sourceQuality,inputPath,outputPath,
         renderThumbnail,renderJapanese:createJapaneseThumbnailFromImage,
@@ -740,4 +745,4 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 }
 
 module.exports = { problem, auditVideo, assertVideoMatchesCatalog, automaticVideoEdit,
-  channelSuggestions, channelEdit, isSelfRecoveringReviewHold, retryablePublishError, createSeoPublisher };
+  channelSuggestions, channelEdit, isSelfRecoveringReviewHold, retryablePublishError, createSeoPublisher, uploadSeoThumbnail };
