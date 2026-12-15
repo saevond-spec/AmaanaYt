@@ -102,3 +102,30 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   assert.ok(analysis?.includes('f.retry_after <= NOW()'));
   assert.ok(analysis?.includes('Script or key takeaways needed'));
 });
+
+test('creative reservation prevents starvation without sacrificing more than one metadata slot',()=>{
+ const {prioritizeWithCreativeSlot}=require('../src/seo-priority');
+ const now=Date.parse('2026-12-15T12:00:00Z'),channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ const low=Array.from({length:1620},(_,i)=>({videoId:'lo'+String(i).padStart(9,'0'),channelId,status:'ready',
+  title:'ARC Raiders gameplay',viewCount:'12',publishedAt:new Date(now-3600000).toISOString()}));
+ const high=Array.from({length:86},(_,i)=>({videoId:'hi'+String(i).padStart(9,'0'),channelId,status:'ready',
+  title:'ARC Raiders extraction',viewCount:String(1000+i*100),thumbnailReviewEligible:true,
+  generatedAt:new Date(now-86400000*20).toISOString()}));
+ const all=[...low,...high];
+ const before=prioritizeSeoAutoCandidates(all,12,now);
+ const after=prioritizeWithCreativeSlot(all,12,now);
+ assert.equal(before.filter(x=>x.videoId.startsWith('hi')).length,0);
+ assert.equal(after.filter(x=>x.videoId.startsWith('hi')).length,1);
+ assert.deepEqual(after.slice(1),before.slice(0,11));
+ assert.deepEqual(prioritizeWithCreativeSlot(all.map(x=>({...x,thumbnailReviewEligible:false})),12,now),before);
+ const foreign=high.map(x=>({...x,channelId:'foreign'}));
+ assert.deepEqual(prioritizeWithCreativeSlot([...low,...foreign],12,now),before);
+ let remaining=high,scheduled=0;
+ for(let day=0;day<30;day++){
+  const next=prioritizeWithCreativeSlot([...low,...remaining],12,now+day*86400000);
+  const creative=next.find(x=>remaining.some(r=>r.videoId===x.videoId));
+  if(creative){scheduled++;remaining=remaining.filter(r=>r.videoId!==creative.videoId);}
+ }
+ assert.equal(scheduled,30);
+ assert.equal(remaining.length,56);
+});
