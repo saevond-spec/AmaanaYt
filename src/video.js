@@ -427,12 +427,14 @@ function thumbnailTextLayout(headline,width=1280,height=720){
   panelWidth:right,margin,available,lineWidths:lines.map(l=>lineUnits(l)*scale),glyphHeight:7*scale,
   mobileGlyphHeightAt320:7*scale*320/width,compositionVersion:2};
 }
-function thumbnailOverlay(headline,width=1280,height=720){
+function thumbnailOverlay(headline,width=1280,height=720,{styleId=null}={}){
  const layout=thumbnailTextLayout(headline,width,height);
  const pixels=Buffer.alloc(width*height*4);
  const {lines,scale,x,y,panelY,panelHeight,panelWidth}=layout;
+ const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
+ if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
  fillRect(pixels,width,height,0,panelY,panelWidth,panelHeight,[0,0,0,210]);
- fillRect(pixels,width,height,0,panelY,Math.max(1,Math.round(width*.009)),panelHeight,[255,214,0,255]);
+ fillRect(pixels,width,height,0,panelY,Math.max(1,Math.round(width*.009)),panelHeight,recipe?.accent||[255,214,0,255]);
  const outlineWidth=Math.max(1,Math.round(scale*.15));
  for(let i=0;i<lines.length;i++){
   let left=x;
@@ -491,7 +493,7 @@ async function inspectThumbnailSource(inputPath){
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
-async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight } = {}) {
+async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
@@ -502,14 +504,16 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
     throw new Error('Thumbnail source geometry is outside supported bounds');
   }
   const size = thumbnailDimensions(source.width, source.height);
+  const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
+  if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
-  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height));
+  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height,{styleId}));
   try {
     await runFfmpeg([
       '-filter_complex_threads', '1', '-threads', '1', '-y', '-i', inputPath, '-i', overlayPath,
       '-filter_complex',
       `[0:v]scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,` +
-        `crop=${size.width}:${size.height}[base];` +
+        `crop=${size.width}:${size.height}${recipe?','+recipe.filter:''}[base];` +
         '[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
       '-map', '[out]', '-frames:v', '1', '-q:v', '2', outputPath
     ], 2 * 60 * 1000);
