@@ -721,9 +721,11 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
                 state:'local_review_deferred',publication:false}));
             }
           }
-          let marketEvidence = Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()
-            ? null : await market?.research(job.source)
-            .catch((error) => { logger.warn?.(`SEO market lookup ${job.videoId} failed: ${error.message}`); }) || null;
+          // A provider pause must not discard fresh local market evidence.
+          // Explicit cache-only mode cannot issue new YouTube requests.
+          let marketEvidence = await market?.research(job.source, {
+            cacheOnly: Date.parse(state.youtubeDataApiBlockedUntil) > Date.now()
+          }).catch((error) => { logger.warn?.(`SEO market lookup ${job.videoId} failed: ${error.message}`); }) || null;
           const vidiqEvidence = await vidiqMarket?.research(job.source, context, analysis)
             .catch((error) => { logger.warn?.(`VidIQ lookup ${job.videoId} failed: ${error.message}`); }) || null;
           if (vidiqEvidence) {

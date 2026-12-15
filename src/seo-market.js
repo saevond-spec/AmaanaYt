@@ -301,7 +301,7 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
     retryAfter = now() + (isYouTubeAuthorizationError(error) ? authCooldownMs : 5 * 60 * 1000);
   }
 
-  async function research(source) {
+  async function research(source, { cacheOnly = false } = {}) {
     if (!enabled || !hasStore ||
         typeof youtube.recentGameVideos !== 'function') return null;
     const game = detectGame(source);
@@ -318,7 +318,7 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
         durationSeconds: source.durationSeconds });
       return summary.metrics.sampleCount ? { ...cached, ...summary } : null;
     }
-    if (now() < retryAfter) return null;
+    if (cacheOnly || now() < retryAfter) return null;
     const quotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
     if (quotaBlock) {
       dailyQuotaBlockedUntil = quotaBlock.blockedUntil;
