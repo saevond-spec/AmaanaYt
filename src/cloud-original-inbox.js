@@ -55,7 +55,14 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
    report={state:complete?'inbox_observed':'listing_limit',checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
    // Opt-in transfer probe; no device download, disk file, or publish operation.
    if(env.AMAANA_CLOUD_INTEGRITY_PROBE_ENABLED==='true'&&scoped.length&&typeof store.claimCloudIntegrityProbe==='function'){
-    const candidate=scoped[0];
+    let candidate=scoped[0];
+    // Prefer a new authorized original over repeatedly rendering the first
+    // completed or ambiguous hash. Existing claims are never discarded.
+    if(env.AMAANA_CLOUD_PRIVATE_UPLOAD_ENABLED==='true'&&typeof store.getCloudUpload==='function'){
+     for(const x of scoped){
+      if(require('./cloud-private-upload').approvedSource(env,x)&&!await store.getCloudUpload(x.contentHash)){candidate=x;break;}
+     }
+    }
     const prior=await store.getCloudIntegrityReport();
     const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
     const uploadRequested=renderRequested&&Boolean(youtube)&&Boolean(require('./cloud-private-upload').approvedSource(env,candidate));
@@ -70,6 +77,7 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
       await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
       report.integrityProbe=result.renderProbe||'storage_bytes_verified';
       report.uploadStage=result.uploadStage||'not_requested';
+      if(uploadRequested)report.additionalYoutubeApiCalls=null;
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
    }
