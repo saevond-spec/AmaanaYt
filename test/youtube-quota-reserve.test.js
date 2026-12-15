@@ -53,3 +53,37 @@ test('playlist lane rejection is local and does not block unrelated API calls',a
  await assert.rejects(c.playlistItems.insert(),e=>e.code==='AMAANA_LOCAL_QUOTA_RESERVE'&&e.localQuotaLane==='playlist'&&Number.isFinite(e.localQuotaRetryAt)&&!e.youtubeDataApiQuotaBlock);
  await c.thumbnails.set();assert.equal(calls,1);
 });
+
+test('each worker has 30 percent daily limits in every bucket',()=>{
+ const {botQuotaLimit}=require('../src/youtube-quota');
+ assert.deepEqual(['general','search','upload'].map(botQuotaLimit),[3000,30,30]);
+});
+test('parallel worker scopes are isolated and denied worker does not block siblings',async()=>{
+ const {scopedYouTubeClient}=require('../src/youtube-quota');
+ const usage=new Map([['seo',2999],['grove',0]]),events=[];
+ const store={reserveYoutubeQuotaAttempt:async(date,method,bucket,units,limit,bot)=>{
+  assert.equal(limit,7000);
+  const used=usage.get(bot)||0;
+  if(used+units>3000)return {admitted:false,reason:'bot_lane_reserve'};
+  usage.set(bot,used+units);events.push(bot);return {admitted:true};
+ }};
+ const raw=instrumentYouTubeDataApi({channels:{list:async()=>1}},store,{now});
+ const shared={read:async()=>{await Promise.resolve();return raw.channels.list();}};
+ const seo=scopedYouTubeClient(shared,'seo'),grove=scopedYouTubeClient(shared,'grove');
+ await Promise.all([seo.read(),grove.read()]);
+ await assert.rejects(seo.read(),e=>e.code==='AMAANA_LOCAL_QUOTA_RESERVE'&&e.localQuotaLane==='bot'&&e.localQuotaBot==='seo'&&!e.youtubeDataApiQuotaBlock);
+ await grove.read();
+ assert.equal(usage.get('seo'),3000);assert.equal(usage.get('grove'),2);
+ assert.deepEqual(events.sort(),['grove','grove','seo']);
+ assert.throws(()=>scopedYouTubeClient(shared,'unknown'),/Invalid YouTube quota worker scope/);
+});
+test('durable worker and global accounting use one transaction and separate key prefixes',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('../src/store'),'utf8');
+ const code=source.slice(source.indexOf('async function reserveYoutubeQuotaAttempt('),source.indexOf('async function youtubeQuotaAttemptSummary('));
+ assert.match(code,/pg_advisory_xact_lock/);
+ assert.match(code,/youtube_bot_quota:/);
+ assert.match(code,/youtube_quota_attempt:/);
+ assert.match(code,/botUsed\+units>botLimit/);
+ assert.ok(code.indexOf("if(used+units>limit)")<code.indexOf("INSERT INTO amaana_state"));
+ assert.match(code,/bot='unattributed'/);
+});

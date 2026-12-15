@@ -204,6 +204,30 @@ const METHOD_COSTS=Object.freeze({
 });
 // Local ceiling is not a Google quota guarantee. Retain any actual global pause.
 const QUOTA_LIMITS=Object.freeze({general:10000,search:100,upload:100});
+const {AsyncLocalStorage}=require('node:async_hooks');
+const botQuotaContext=new AsyncLocalStorage();
+const BOT_QUOTA_SCOPES=Object.freeze(['unattributed','owner_preview','approved_publication','market','grove','creator_tags','sakura','seo','monetization','short_views','highlight_batch','clip_upload','offline','hana','cloud_intake','cloud_publication','pippin','bloom','orbit','shorts_channel']);
+function validateBotQuotaScope(bot){
+ if(!BOT_QUOTA_SCOPES.includes(bot))throw Error('Invalid YouTube quota worker scope');
+ return bot;
+}
+function botQuotaLimit(bucket){
+ const limit=QUOTA_LIMITS[bucket];
+ if(!limit)throw Error('Unknown quota bucket');
+ return Math.floor(limit*0.3);
+}
+function withBotQuota(bot,operation){
+ validateBotQuotaScope(bot);
+ if(typeof operation!=='function')throw TypeError('Quota scoped operation required');
+ return botQuotaContext.run(bot,operation);
+}
+// Explicit dependency injection keeps parallel workers isolated. Child
+// workers use their own facade rather than inheriting the caller's budget.
+function scopedYouTubeClient(client,bot){
+ validateBotQuotaScope(bot);
+ return Object.fromEntries(Object.entries(client).map(([name,value])=>
+  [name,typeof value==='function'?function(...args){return withBotQuota(bot,()=>value.apply(client,args));}:value]));
+}
 function quotaAdmissionLimit(bucket,priority=false){
  const limit=QUOTA_LIMITS[bucket];
  if(!limit)throw new Error('Unknown quota bucket');
@@ -223,11 +247,15 @@ function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console,prio
    const bucket=method==='search.list'?'search':method==='videos.insert'?'upload':'general';
    if(typeof store.reserveYoutubeQuotaAttempt==='function'){
     // Reject on persistence errors rather than consume untracked quota.
-    const admission=await store.reserveYoutubeQuotaAttempt(youtubeQuotaDate(now()),method,bucket,units,quotaAdmissionLimit(bucket,priority));
+    const bot=botQuotaContext.getStore();
+    const args=[youtubeQuotaDate(now()),method,bucket,units,quotaAdmissionLimit(bucket,priority)];
+    if(bot)args.push(bot);
+    const admission=await store.reserveYoutubeQuotaAttempt(...args);
     if(!admission?.admitted){
      const error=new Error('Amaana '+bucket+' quota reserve reached; defer until the next quota window');
      error.code='AMAANA_LOCAL_QUOTA_RESERVE';error.status=429;
-     error.localQuotaLane=admission?.reason==='playlist_lane_reserve'?'playlist':null;
+     error.localQuotaLane=admission?.reason==='playlist_lane_reserve'?'playlist':admission?.reason==='bot_lane_reserve'?'bot':null;
+     if(error.localQuotaLane==='bot')error.localQuotaBot=bot||'unattributed';
      error.localQuotaRetryAt=nextYoutubeQuotaReset(now());throw error;
     }
    }else{
@@ -244,5 +272,6 @@ module.exports = {
   youtubeQuotaDate, nextYoutubeQuotaReset,
   isYouTubeDailyQuotaError, isYouTubeQuotaError, youtubeQuotaRetryAt,
   getYouTubeDataApiQuotaBlock, isYouTubeDataApiBlocked,
-  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi, quotaAdmissionLimit, playlistQuotaLane
+  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi, quotaAdmissionLimit, playlistQuotaLane,
+  botQuotaLimit, validateBotQuotaScope, withBotQuota, scopedYouTubeClient
 };
