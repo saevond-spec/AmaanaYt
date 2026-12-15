@@ -222,3 +222,28 @@ test('inventory audit can retain duplicate video occurrences without changing or
  assert.deepEqual(await client.listPlaylistVideoIds('PL1'),[videoId]);
  assert.deepEqual(await client.listPlaylistVideoIds('PL1',{preserveDuplicates:true}),[videoId,videoId]);
 });
+
+test('empty duplicate retirement verifies owner, exact game, visibility, emptiness and retained destination',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ const rows=[{id:'PLkeep',etag:'etag1',snippet:{channelId,title:'GTA 6',description:''},status:{privacyStatus:'public'},contentDetails:{itemCount:1}},
+ {id:'PLduplicate',etag:'etag2',snippet:{channelId,title:'GTA VI',description:''},status:{privacyStatus:'public'},contentDetails:{itemCount:0}}];
+ let deletes=0,items=[],total=0;
+ const client=createYouTubePlaylistClient(async()=>({channels:{list:async()=>({data:{items:[{id:channelId}]}})},
+ playlists:{list:async()=>({data:{items:rows}}),delete:async(args,options)=>{assert.equal(args.id,'PLduplicate');assert.equal(options.headers['If-Match'],'etag2');deletes++;rows.splice(1,1);}},
+ playlistItems:{list:async()=>({data:{items,pageInfo:{totalResults:total}}})}}));
+ const args={playlistId:'PLduplicate',canonicalId:'PLkeep',channelId};
+ rows[1].snippet.title='GTA 5';
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'held');
+ rows[1].snippet.title='GTA VI';rows[1].status.privacyStatus='private';
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'held');
+ rows[1].status.privacyStatus='public';rows[1].contentDetails.itemCount=1;
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'held');
+ rows[1].contentDetails.itemCount=0;items=[{id:'item'}];total=1;
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'held');
+ items=[];total=0;rows[1].snippet.description='unique notes';
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'held');
+ rows[1].snippet.description='';
+ assert.equal(deletes,0);
+ assert.equal((await client.retireEmptyGamePlaylist(args)).state,'retired');
+ assert.equal(deletes,1);assert.equal(rows[0].id,'PLkeep');
+});
