@@ -406,3 +406,19 @@ test('local quota reserve denial suppresses repeated network attempts until the 
   assert.equal(lookups,2);
   assert.equal(state.market.getQuotaBlockedUntil(),0);
 });
+
+
+test('explicit cache-only research never spends quota even without a recorded provider pause', async () => {
+  const cached={observedAt:new Date(NOW-1000).toISOString(),rawSamples:[marketSample(1)]};
+  const state=fixture({snapshots:[['ARC Raiders',cached]]});
+  for(let i=0;i<25;i++){
+    const result=await state.market.research(PUBLIC_SOURCE,{cacheOnly:true});
+    assert.equal(result.metrics.sampleCount,1);
+  }
+  assert.equal(state.calls(),0);
+  assert.equal(state.savedBudgets.length,0);
+  state.currentTime.value+=86400000;
+  assert.equal(await state.market.research(PUBLIC_SOURCE,{cacheOnly:true}),null);
+  assert.equal(state.calls(),0);
+  assert.equal(state.savedBudgets.length,0);
+});
