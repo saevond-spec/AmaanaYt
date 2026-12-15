@@ -338,7 +338,9 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   const handoffs=shortsHandoffs(off,nat,clock());
   logger.info?.(JSON.stringify({event:'amaana_shorts_handoffs',...handoffs}));
   const roles=definitions.map(d=>({...evaluateRole(d,snap,clock()),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
-  return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
+  const reasoning=require('./evidence-reasoning').councilReasoning(snap,clock());
+  logger.info?.(JSON.stringify({event:'amaana_reasoning_council',primary:reasoning.primary,fresh:reasoning.fresh,feasible:reasoning.ranked.filter(p=>p.feasible).length,creativeHypotheses:reasoning.creative.length,additionalExternalApiCalls:0}));
+  return {version:3,reasoning,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
    checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,handoffs,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
  }
  async function status(){
