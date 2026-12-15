@@ -745,4 +745,4 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 }
 
 module.exports = { problem, auditVideo, assertVideoMatchesCatalog, automaticVideoEdit,
-  channelSuggestions, channelEdit, isSelfRecoveringReviewHold, retryablePublishError, createSeoPublisher };
+  channelSuggestions, channelEdit, isSelfRecoveringReviewHold, retryablePublishError, createSeoPublisher, uploadSeoThumbnail };
