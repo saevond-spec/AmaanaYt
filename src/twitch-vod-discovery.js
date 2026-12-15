@@ -114,9 +114,12 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
           previousEvidence.set(String(v.id),{checkedAt:t,clips,windowVersion:2});
         }catch(error){if([401,403,429].includes(Number(error.status)))throw error;previousEvidence.set(String(v.id),{checkedAt:t,clips:[],unavailable:true,windowVersion:2});}
       }
-      let sessions={};
+      let sessions={},retainedCategories={};
       if(typeof store.getTwitchHighlightDiscoveryState==='function'){
-        try{const cached=await store.getTwitchHighlightDiscoveryState();if(cached?.liveSessions&&typeof cached.liveSessions==='object'&&!Array.isArray(cached.liveSessions))sessions=cached.liveSessions;}catch{logger.warn?.('Atlas cached session evidence unavailable');}
+        try{const cached=await store.getTwitchHighlightDiscoveryState();
+          if(cached?.liveSessions&&typeof cached.liveSessions==='object'&&!Array.isArray(cached.liveSessions))sessions=cached.liveSessions;
+          if(cached?.archiveCategoryEvidence&&typeof cached.archiveCategoryEvidence==='object'&&!Array.isArray(cached.archiveCategoryEvidence))retainedCategories=cached.archiveCategoryEvidence;
+        }catch{logger.warn?.('Atlas cached session evidence unavailable');}
       }
       const seen=new Set(),previous=new Map((prior?.items||[]).map(v=>[v.id,v]));
       const items=[];
@@ -139,7 +142,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
         items.push({id,editReceipt,title:typeof v.title==='string'?v.title.slice(0,500):'',language:typeof v.language==='string'?v.language:null,
           videoUrl:'https://www.twitch.tv/videos/'+id,views,createdAt:new Date(created).toISOString(),
           sampleAt:t,ageHours:(t-created)/hour,viewsPerDay:24*views/Math.max(24,(t-created)/hour),
-          recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence,sessionCategory(v,sessions,ownerId,t))});
+          recentViewsPerHour:gain,clipEvidence,...draft(v,clipEvidence,sessionCategory(v,retainedCategories,ownerId,t)||sessionCategory(v,sessions,ownerId,t))});
       }
       items.sort((a,b)=>a.viewsPerDay-b.viewsPerDay||b.ageHours-a.ageHours||a.id.localeCompare(b.id));
       const holdReasons={};
