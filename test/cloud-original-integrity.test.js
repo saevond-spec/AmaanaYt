@@ -30,3 +30,15 @@ test('reject changed revision, wrong folder, mismatched bytes, truncated and ove
  }
  const f=fixture();await assert.rejects(verifyCloudOriginal({candidate:{...candidate,bytes:129*1024*1024},bearer:'test',fetcher:f.fetcher}));assert.equal(f.calls(),0);
 });
+
+test('app-root source verifies exact path and refuses arbitrary folders',async()=>{
+ const rootCandidate={...candidate,sourceFolder:'app_root'};
+ let calls=0;
+ const fetcher=async(url,opts)=>{
+  calls++;assert.deepEqual(JSON.parse(opts.headers['Dropbox-API-Arg']),{path:'/'+candidate.videoId+'.mp4'});
+  return new Response(bytes,{headers:{'Dropbox-API-Result':JSON.stringify({...metadata,path_lower:'/'+candidate.videoId.toLowerCase()+'.mp4'})}});
+ };
+ assert.equal((await verifyCloudOriginal({candidate:rootCandidate,bearer:'test',fetcher})).storageBytesVerified,true);
+ await assert.rejects(verifyCloudOriginal({candidate:{...candidate,sourceFolder:'/other'},bearer:'test',fetcher}));
+ assert.equal(calls,1);
+});

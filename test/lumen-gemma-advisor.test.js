@@ -61,9 +61,10 @@ test('Lumen reservation uses the same lock and rolling budget as existing Gemma 
  t.after(()=>{store.pool.connect=oldConnect;store.pool.query=oldQuery;});
  const item=candidate(source,videoId,plan,signal);
  assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
- budget={used:0,cooling:0,lumen_used:1};assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
+ budget={used:2,cooling:0,lumen_used:2};assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
  budget={used:0,cooling:1,lumen_used:0};assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
  assert.equal(statements.filter(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs')).length,0);
+ budget={used:1,cooling:0,lumen_used:1};assert.equal((await store.claimLumenGemma(item,TARGET,2)).videoId,videoId);
  budget={used:1,cooling:0,lumen_used:0};assert.equal((await store.claimLumenGemma(item,TARGET,2)).videoId,videoId);
  const insert=statements.find(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs'));
  assert.match(insert.sql,/p\.source->>'privacyStatus'='public'/);

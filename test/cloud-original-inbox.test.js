@@ -33,3 +33,17 @@ test('foreign source and invalid continuation cannot create usable candidates',a
  const f=fixture({owner:'foreign'});assert.equal((await f.worker.run()).cachedOwnedCandidates,0);
  const g=fixture({hasMore:true});assert.equal((await g.worker.run()).state,'unavailable');assert.equal(g.saved(),null);
 });
+
+test('missing Originals falls back only to direct files in confirmed dedicated app root',async()=>{
+ const paths=[],rootFile={...file,path_lower:'/'+file.name.toLowerCase()};
+ const store={getSeoVideo:async()=>({source:{channelId:CHANNEL,privacyStatus:'public'}}),saveCloudInboxReport:async r=>{assert.equal(r.candidates[0].sourceFolder,'app_root');}};
+ const fetcher=async(url,opts)=>{
+  if(url.endsWith('/token'))return {ok:true,json:async()=>({access_token:'test',expires_in:3600})};
+  const body=JSON.parse(opts.body);paths.push(body.path);assert.equal(body.recursive,false);
+  if(body.path==='/Originals')return {ok:false,status:409,json:async()=>({error:{'.tag':'path',path:{'.tag':'not_found'}}})};
+  return {ok:true,json:async()=>({entries:[rootFile,{...rootFile,path_lower:'/other/'+file.name.toLowerCase()}],has_more:false})};
+ };
+ const r=await createCloudInbox({store,env,fetcher,logger:{}}).run();
+ assert.deepEqual(paths,['/Originals','']);assert.equal(r.sourceFolder,'app_root');assert.equal(r.cachedOwnedCandidates,1);assert.equal(r.publication,false);
+ assert.equal(selectCandidates([rootFile]).length,0);assert.equal(selectCandidates([rootFile],'/other').length,0);
+});

@@ -22,7 +22,8 @@ function createContentHasher(){
 async function verifyCloudOriginal({candidate,bearer,fetcher=fetch,onChunk}){
  const c=candidate;
  if(!/^[A-Za-z0-9_-]{11}$/.test(c?.videoId||'')||!/^id:[A-Za-z0-9_-]+$/.test(c.fileId||'')||typeof c.revision!=='string'||!c.revision||!/^[a-f0-9]{64}$/.test(c.contentHash||'')||!Number.isSafeInteger(c.bytes)||c.bytes<=0||c.bytes>MAX||typeof bearer!=='string'||!bearer)throw Error('Invalid candidate');
- const path='/Originals/'+c.videoId+'.mp4';
+ if(c.sourceFolder!==undefined&&c.sourceFolder!=='app_root')throw Error('Invalid candidate folder');
+ const path=(c.sourceFolder==='app_root'?'':'/Originals')+'/'+c.videoId+'.mp4';
  const res=await fetcher('https://content.dropboxapi.com/2/files/download',{method:'POST',redirect:'error',signal:AbortSignal.timeout(120000),headers:{Authorization:'Bearer '+bearer,'Dropbox-API-Arg':JSON.stringify({path})}});
  try{
   if(res.status!==200||!res.body)throw Error('Media unavailable');

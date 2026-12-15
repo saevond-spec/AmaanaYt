@@ -6,15 +6,17 @@ function config(env){
  if(!key||!secret||!refresh||env.AMAANA_DROPBOX_APP_FOLDER_CONFIRMED!=='true')throw Error('Dedicated app folder authorization required');
  return {key,secret,refresh};
 }
-function selectCandidates(entries){
+function selectCandidates(entries,folder='/Originals'){
+ if(folder!=='/Originals'&&folder!=='')return [];
+ const prefix=folder.toLowerCase()+'/';
  const seen=new Map();
  for(const x of entries){
   if(x?.['.tag']!=='file'||typeof x.name!=='string')continue;
   const m=/^([A-Za-z0-9_-]{11})\.mp4$/.exec(x.name);
-  if(!m||x.path_lower!=='/originals/'+x.name.toLowerCase()||!/^id:[A-Za-z0-9_-]+$/.test(x.id||'')||!/^[a-f0-9]{64}$/.test(x.content_hash||'')||!Number.isSafeInteger(x.size)||x.size<=0||x.size>MAX_BYTES||typeof x.rev!=='string'||!x.rev)continue;
+  if(!m||x.path_lower!==prefix+x.name.toLowerCase()||!/^id:[A-Za-z0-9_-]+$/.test(x.id||'')||!/^[a-f0-9]{64}$/.test(x.content_hash||'')||!Number.isSafeInteger(x.size)||x.size<=0||x.size>MAX_BYTES||typeof x.rev!=='string'||!x.rev)continue;
   const id=m[1];
   if(seen.has(id)){seen.set(id,null);continue;}
-  seen.set(id,{videoId:id,fileId:x.id,revision:x.rev,bytes:x.size,contentHash:x.content_hash});
+  seen.set(id,{videoId:id,fileId:x.id,revision:x.rev,bytes:x.size,contentHash:x.content_hash,...(folder===''?{sourceFolder:'app_root'}:{})});
  }
  return [...seen.values()].filter(Boolean);
 }
@@ -55,25 +57,36 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
    stage='token_refresh';
    const bearer=await token(c),headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
    refreshVerified=true;stage='folder_listing';
-   let entries=[],cursor=null,complete=false;
-   for(let i=0;i<MAX_PAGES;i++){
-    const r=await call('https://api.dropboxapi.com/2/files/list_folder'+(i?'/continue':''),{method:'POST',headers,body:JSON.stringify(i?{cursor}:{path:'/Originals',recursive:false,limit:100,include_deleted:false})});
-    if(!Array.isArray(r.entries)||typeof r.has_more!=='boolean'||r.entries.length>100)throw Error('Invalid cloud listing');
-    entries.push(...r.entries);
-    if(!r.has_more){complete=true;break;}
-    if(typeof r.cursor!=='string'||!r.cursor||r.cursor===cursor)throw Error('Invalid cloud cursor');cursor=r.cursor;
+   async function list(folder){
+    let entries=[],cursor=null,complete=false;
+    for(let i=0;i<MAX_PAGES;i++){
+     const r=await call('https://api.dropboxapi.com/2/files/list_folder'+(i?'/continue':''),{method:'POST',headers,body:JSON.stringify(i?{cursor}:{path:folder,recursive:false,limit:100,include_deleted:false})});
+     if(!Array.isArray(r.entries)||typeof r.has_more!=='boolean'||r.entries.length>100)throw Error('Invalid cloud listing');
+     entries.push(...r.entries);
+     if(!r.has_more){complete=true;break;}
+     if(typeof r.cursor!=='string'||!r.cursor||r.cursor===cursor)throw Error('Invalid cloud cursor');cursor=r.cursor;
+    }
+    return {entries,complete};
    }
+   let folder='/Originals',listing;
+   try{listing=await list(folder);}catch(error){
+    if(error.cloudKind!=='originals_folder_missing')throw error;
+    // The verified App Folder grant scopes root to AmaanaYT only.
+    // Do not recurse, enumerate other folders, or access the Dropbox account root.
+    folder='';listing=await list(folder);
+   }
+   const {entries,complete}=listing;
    stage='candidate_inventory';
-   const candidates=complete?selectCandidates(entries):[];
+   const candidates=complete?selectCandidates(entries,folder):[];
    const scoped=[];
    for(const x of candidates.slice(0,25)){
     const v=await store.getSeoVideo(x.videoId);
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
-   report={state:complete?'inbox_observed':'listing_limit',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   report={state:complete?(folder===''&&!candidates.length?'originals_folder_missing':'inbox_observed'):'listing_limit',sourceFolder:folder===''?'app_root':'originals',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
    // Only inspect archives explicitly placed in the dedicated AmaanaYT folder.
    // No cross-app listing, extraction, or automatic upload.
-   if(complete){
+   if(complete&&folder==='/Originals'){
     const zip=require('./cloud-takeout-archive'),archives=zip.selectArchives(entries);
     report.takeout={archives:archives.length,state:archives.length?'awaiting_index':'awaiting_archive'};
     if(archives.length){
