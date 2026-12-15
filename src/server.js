@@ -1221,6 +1221,17 @@ app.get('/api/monetization/status', admin, async (_req, res) => {
   res.json({ ...monetization.status(), inventory });
 });
 
+app.get('/monetization/evidence',cloudOwnerSession,(_req,res)=>{
+ res.set('Cache-Control','private, no-store');res.set('Referrer-Policy','no-referrer');
+ res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT revenue evidence</title><link rel="stylesheet" href="/edit-review.css"><main><h1>Monetization evidence</h1><p>Optional read-only Google authorization for actual historical ad performance. Does not enable ads or change video settings. Up to 200 videos per daily report; missing or zero metrics do not establish that ads are off.</p><p><a href="/auth/google?monetary=1">Authorize monetary analytics on the main Saevond channel</a></p><p><a href="/api/monetization/evidence">View private evidence report</a></p><p><a href="/">Return to dashboard</a></p></main></html>');
+});
+app.get('/api/monetization/evidence',cloudOwnerSession,async(_req,res,next)=>{
+ try{
+  res.set('Cache-Control','private, no-store');res.set('Referrer-Policy','no-referrer');
+  const authorized=require('./monetary-evidence').hasMonetaryScope(await store.getTokens());
+  res.json({authorized,report:authorized?await store.getMonetaryEvidenceReport():null,currentMonetizationVerified:false,automaticActivation:false});
+ }catch(error){next(error);}
+});
 app.get('/api/monetization/studio-queue', admin, async (req,res,next) => {
   try {
     res.set('Cache-Control','no-store');
@@ -1556,8 +1567,11 @@ app.get('/auth/google', admin, async (req, res, next) => {
   try {
     const state = crypto.randomBytes(24).toString('hex');
     delete req.session.shortsOAuthState;
+    const monetary=req.query.monetary==='1';
+    if(monetary&&req.session.adminAuthenticated!==true)return res.status(401).send('Unlock owner dashboard first.');
     req.session.oauthState = state;
-    res.redirect(await youtube.authorizationUrl(state));
+    req.session.monetaryOAuth=monetary;
+    res.redirect(await youtube.authorizationUrl(state,monetary));
   } catch (error) {
     next(error);
   }
@@ -1566,6 +1580,7 @@ app.get('/auth/google', admin, async (req, res, next) => {
 app.get('/auth/google/shorts', admin, async (req,res,next)=>{
   try {
     delete req.session.oauthState;
+    delete req.session.monetaryOAuth;
     const state=crypto.randomBytes(24).toString('hex');
     req.session.shortsOAuthState=state;
     res.redirect(await shortsChannel.authorizationUrl(state));
@@ -1609,7 +1624,13 @@ app.get('/oauth2/callback', async (req, res, next) => {
     }
     if (!req.query.state || req.query.state !== req.session.oauthState) return res.status(400).send('Invalid OAuth state. Return to the dashboard and try connecting again.');
     if (!req.query.code) return res.status(400).send('Google did not return an authorization code.');
-    await youtube.exchangeCode(req.query.code);
+    const monetary=req.session.monetaryOAuth===true;
+    delete req.session.monetaryOAuth;
+    if(monetary){
+      delete req.session.oauthState;
+      if(req.session.adminAuthenticated!==true)return res.status(401).send('Unlock owner dashboard first.');
+    }
+    await youtube.exchangeCode(req.query.code,monetary);
     market.resetBackoff();
     await japaneseLocalizationWorker.resumeAfterYouTubeReconnect();
     await seo.resumeAfterYouTubeReconnect();
@@ -1618,7 +1639,7 @@ app.get('/oauth2/callback', async (req, res, next) => {
     delete req.session.oauthState;
     seo.schedule(true);
     market.schedule();
-    res.redirect('/?youtube=connected');
+    res.redirect(monetary?'/monetization/evidence':'/?youtube=connected');
   } catch (error) {
     next(error);
   }
