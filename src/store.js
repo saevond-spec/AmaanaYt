@@ -265,6 +265,33 @@ async function claimOrbitDay(day){
   const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_orbit_daily_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
   return r.rowCount===1;
 }
+const getCachedRolePreparation=()=>getEncryptedState('amaana_cached_role_preparation_v1');
+const saveCachedRolePreparation=value=>saveEncryptedState('amaana_cached_role_preparation_v1',value);
+async function listCachedRolePreparation(channelId,cursor=''){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||(cursor!==''&&!/^[A-Za-z0-9_-]{11}$/.test(cursor)))throw Error('Invalid cached role scope');
+  await init();
+  const rows=(await pool.query(`SELECT video_id AS "videoId",source->>'channelId' AS "channelId",
+    source->>'privacyStatus' AS "privacyStatus",source->>'title' AS title,
+    source->>'defaultLanguage' AS "defaultLanguage",(source->>'description'='') AS "descriptionEmpty",
+    source->'localizationObservation'->>'jaLocalization' AS "jaLocalization",
+    COALESCE(playlist_result->>'state' IN ('assigned','already_assigned'),false) AS "playlistAssigned"
+    FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'='public'
+    AND video_id ~ '^[A-Za-z0-9_-]{11}$' AND video_id>$2 AND source->>'title' IS NOT NULL
+    ORDER BY video_id LIMIT 200`,[channelId,cursor])).rows;
+  const captions=(await pool.query(`SELECT a.video_id AS "videoId",a.channel_id AS "channelId",p.source->>'privacyStatus' AS "privacyStatus",
+    a.evidence->'translationPreparation'->>'srt' AS srt,
+    a.evidence->'translationPreparation'->>'targetLanguage' AS "targetLanguage",
+    (a.evidence->'translationPreparation'->>'timingVerified'='true') AS "timingVerified",
+    CASE WHEN a.evidence->'translationPreparation'->>'cueCount' ~ '^[0-9]{1,4}$'
+      THEN (a.evidence->'translationPreparation'->>'cueCount')::integer ELSE NULL END AS "cueCount"
+    FROM amaana_accessibility_audits a JOIN amaana_seo_packages p ON p.video_id=a.video_id
+    WHERE a.channel_id=$1 AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+    AND a.video_id ~ '^[A-Za-z0-9_-]{11}$' AND a.state='observed'
+    AND a.evidence->'translationPreparation'->>'state'='draft_ready'
+    AND octet_length(a.evidence->'translationPreparation'->>'srt')<=262144
+    ORDER BY a.checked_at DESC,a.video_id LIMIT 20`,[channelId])).rows;
+  return {rows,captions};
+}
 const getOrbitReport=()=>getEncryptedState('amaana_orbit_report_v1');
 const saveOrbitReport=value=>saveEncryptedState('amaana_orbit_report_v1',value);
 const getSentinelReport=()=>getEncryptedState('amaana_sentinel_report_v1');
@@ -2788,6 +2815,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 }
 
 module.exports = {
+  getCachedRolePreparation, saveCachedRolePreparation, listCachedRolePreparation,
   claimOrbitDay, getOrbitReport, saveOrbitReport,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
