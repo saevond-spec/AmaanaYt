@@ -413,7 +413,7 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
     if(sourceQuality){
       if(quality.width<1280||quality.height<720||quality.width>sourceQuality.width||quality.height>sourceQuality.height)
-        throw Error('Thumbnail output does not preserve native HD source bounds');
+        throw Error('Thumbnail output does not preserve decoded HD source bounds');
       quality.sourceQuality=sourceQuality;
     }
     if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
