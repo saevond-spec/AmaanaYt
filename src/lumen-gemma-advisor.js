@@ -101,8 +101,11 @@ async function reviewRenderedCandidates({store,source,videoId,plan,signal,candid
   }
  }catch{return held('review_preview_invalid');}
  let claim;
- try{claim=await store.claimLumenGemma(item,TARGET,CAP);}catch{return held('review_budget_unavailable');}
- if(!claim)return held('review_budget_or_claim_blocked');
+ try{claim=await store.claimLumenGemma({...item,reviewVersion:'finished-image-v2'},TARGET,CAP);}catch{return held('review_budget_unavailable');}
+ if(!claim){
+  if(typeof store.lumenReviewClaimState!=='function')return held('review_budget_or_claim_blocked');
+  try{return held(await store.lumenReviewClaimState(item,TARGET));}catch{return held('review_budget_unavailable');}
+ }
  let state='provider_error',review=null;
  try{
   const response=await fetchFn('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{
