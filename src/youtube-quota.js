@@ -194,7 +194,7 @@ async function callYouTubeDataApi(store, operation, timestamp = Date.now()) {
 // Current published default method costs; project-specific limits and HTTP retries
 // are not observable here. Never log video IDs, request payloads or tokens.
 const METHOD_COSTS=Object.freeze({
- 'videos.list':1,'videos.insert':1,'videos.update':50,'videos.delete':50,
+ 'commentThreads.list':1,'videos.list':1,'videos.insert':1,'videos.update':50,'videos.delete':50,
  'channels.list':1,'channels.update':50,'playlistItems.list':1,'playlistItems.insert':50,'playlistItems.update':50,'playlistItems.delete':50,
  'playlists.list':1,'playlists.insert':50,'playlists.update':50,'playlists.delete':50,
  'captions.list':50,'captions.download':200,'captions.insert':400,'captions.update':450,'captions.delete':50,

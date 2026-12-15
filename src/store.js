@@ -259,6 +259,14 @@ async function claimSentinelDay(day){
   const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_sentinel_daily_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
   return r.rowCount===1;
 }
+async function claimSentinelYoutubeDay(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Sentinel day');
+  await init();
+  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_sentinel_youtube_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+  return r.rowCount===1;
+}
+const getSentinelYoutubeReport=()=>getEncryptedState('amaana_sentinel_youtube_report_v1');
+const saveSentinelYoutubeReport=value=>saveEncryptedState('amaana_sentinel_youtube_report_v1',value);
 const getSentinelReport=()=>getEncryptedState('amaana_sentinel_report_v1');
 const saveSentinelReport=value=>saveEncryptedState('amaana_sentinel_report_v1',value);
 const getShortsConnection = () => getEncryptedState('youtube_shorts_connection_v1');
@@ -2781,6 +2789,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 
 module.exports = {
   claimSentinelDay, getSentinelReport, saveSentinelReport,
+  claimSentinelYoutubeDay, getSentinelYoutubeReport, saveSentinelYoutubeReport,
   pool,
   databaseConnectionString,
   init,
