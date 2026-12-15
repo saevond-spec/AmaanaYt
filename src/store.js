@@ -298,7 +298,26 @@ async function claimCloudUpload(hash,value){
  const r=await pool.query('INSERT INTO amaana_state (key,value,updated_at) VALUES ($1,$2::jsonb,NOW()) ON CONFLICT (key) DO NOTHING',['amaana_cloud_upload:'+hash,JSON.stringify(encrypt(value))]);
  return r.rowCount===1;
 }
-const saveCloudUpload=(hash,value)=>saveEncryptedState('amaana_cloud_upload:'+hash,value);
+// Preserve the existing full-hash key: it exceeds the generic 80-char
+// state helper limit. Use validated, dedicated queries, not a second namespace.
+async function saveCloudUpload(hash,value){
+ if(!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid cloud upload hash');
+ await init();
+ const r=await pool.query('UPDATE amaana_state SET value=$2::jsonb,updated_at=NOW() WHERE key=$1',['amaana_cloud_upload:'+hash,JSON.stringify(encrypt(value))]);
+ if(r.rowCount!==1)throw Error('Cloud upload claim missing');
+}
+async function getCloudUpload(hash){
+ if(!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid cloud upload hash');
+ await init();
+ const r=await pool.query('SELECT value FROM amaana_state WHERE key=$1',['amaana_cloud_upload:'+hash]);
+ return decrypt(r.rows[0]?.value||null);
+}
+async function claimCloudPublish(hash){
+ if(!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid cloud publication hash');
+ await init();
+ const r=await pool.query('INSERT INTO amaana_state(key,value) VALUES($1,$2::jsonb) ON CONFLICT(key) DO NOTHING',['cloud_publish:'+hash,JSON.stringify(encrypt({claimedAt:new Date().toISOString()}))]);
+ return r.rowCount===1;
+}
 const saveCloudIntegrityReport=value=>saveEncryptedState('amaana_cloud_integrity_v1',value);
 async function claimCloudIntegrityProbe(day){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid integrity probe day');
@@ -2910,7 +2929,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
-  saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload,
+  saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
