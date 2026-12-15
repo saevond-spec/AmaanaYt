@@ -50,19 +50,30 @@ async function renderNative({binary,input,output,start,end,subtitlePath,timeoutM
  await runFfmpeg(binary,['-nostdin','-hide_banner','-loglevel','error','-ss',String(start),'-i',input,'-t',String(end-start),'-map','0:v:0','-map','0:a:0?','-vf',filter,'-filter_threads','1','-c:v','libx264','-threads','1','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',output],timeoutMs);
  await runFfmpeg(binary,['-nostdin','-v','error','-xerror','-i',output,'-f','null','-'],timeoutMs);
 }
-function createNativeClips({env=process.env,root,video,Pool,binary,verifyExisting,render=renderNative,logger=console}={}){
+function createNativeClips({env=process.env,root,video,Pool,binary,verifyExisting,render=renderNative,logger=console,clock=Date.now}={}){
  const mode=env.AMAANA_NATIVE_CLIPS_MODE||'off';
- let ready=false,active=false,checked=false,used=0,last='not_checked';
- const status=()=>({version:'0.19-host-phase3',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0});
+ let ready=false,active=false,checked=false,used=0,last='not_checked',probing=null,nextProbeAt=0,failures=0;
+ const status=()=>({version:'0.19-host-phase3',mode:['off','probe','shadow'].includes(mode)?mode:'invalid',ready,checked,active,used,dailyCap:CAP,last,publishing:false,additionalVisionCalls:0,probeFailures:failures,nextProbeAt:nextProbeAt?new Date(nextProbeAt).toISOString():null});
  async function probe(){
-  if(checked)return status();
-  checked=true;if(mode==='off'){last='disabled';return status();}
+  if(probing)return probing;
+  if(ready||checked&&(!['probe','shadow'].includes(mode)||clock()<nextProbeAt))return status();
+  checked=true;
+  if(mode==='off'){last='disabled';return status();}
   if(!['probe','shadow'].includes(mode)){last='invalid_mode';return status();}
-  try{
-   const runtime=await openRuntime(env,Pool||require('pg').Pool);
-   try{used=runtime.used;if(!binary)throw Error('FFmpeg missing');await runFfmpeg(binary,['-version'],5000);ready=true;last='database_and_ffmpeg_ready';}finally{await runtime.close();}
-  }catch{ready=false;last='readiness_failed';}
-  logger.info(JSON.stringify({event:'amaana_native_clips_readiness',...status()}));return status();
+  const attempt=(async()=>{
+   try{
+    const runtime=await openRuntime(env,Pool||require('pg').Pool);
+    try{used=runtime.used;if(!binary)throw Error('FFmpeg missing');await runFfmpeg(binary,['-version'],5000);}
+    finally{await runtime.close();}
+    ready=true;last='database_and_ffmpeg_ready';failures=0;nextProbeAt=0;
+   }catch{
+    ready=false;last='readiness_failed';failures++;
+    nextProbeAt=clock()+Math.min(60*60000,5*60000*2**Math.min(failures-1,4));
+   }
+   logger.info(JSON.stringify({event:'amaana_native_clips_readiness',...status()}));return status();
+  })();
+  probing=attempt;
+  try{return await attempt;}finally{if(probing===attempt)probing=null;}
  }
  async function shadow({draft,input}={}){
   if(mode!=='shadow'||!ready)return {state:'disabled',published:false};
