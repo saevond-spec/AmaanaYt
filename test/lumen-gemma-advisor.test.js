@@ -46,3 +46,30 @@ test('Gemma invalid output, quota failure and failed persistence preserve the lo
   assert.equal(r.state,expected);assert.equal(r.plan,plan);assert.equal(r.modelAttempts,1);assert.equal(finished,1);
  }
 });
+
+test('Lumen reservation uses the same lock and rolling budget as existing Gemma jobs',async t=>{
+ const store=require('../src/store'),oldConnect=store.pool.connect,oldQuery=store.pool.query;
+ const statements=[];
+ let budget={used:2,cooling:0,lumen_used:0};
+ store.pool.query=async()=>({rows:[],rowCount:0});
+ store.pool.connect=async()=>({release(){},async query(sql,params){
+  statements.push({sql,params});
+  if(sql.includes(' AS lumen_used'))return {rows:[budget]};
+  if(sql.includes('INSERT INTO amaana_offline_gemma_jobs'))return {rows:[{videoId,fingerprint:'lumen-v1:'+'a'.repeat(32)}],rowCount:1};
+  return {rows:[],rowCount:0};
+ }});
+ t.after(()=>{store.pool.connect=oldConnect;store.pool.query=oldQuery;});
+ const item=candidate(source,videoId,plan,signal);
+ assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
+ budget={used:0,cooling:0,lumen_used:1};assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
+ budget={used:0,cooling:1,lumen_used:0};assert.equal(await store.claimLumenGemma(item,TARGET,2),null);
+ assert.equal(statements.filter(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs')).length,0);
+ budget={used:1,cooling:0,lumen_used:0};assert.equal((await store.claimLumenGemma(item,TARGET,2)).videoId,videoId);
+ const insert=statements.find(x=>x.sql.includes('INSERT INTO amaana_offline_gemma_jobs'));
+ assert.match(insert.sql,/p\.source->>'privacyStatus'='public'/);
+ assert.match(insert.sql,/lumen-v1:/);
+ assert.match(insert.sql,/\^\[0-9\]\{1,16\}\$/);
+ assert.ok(statements.some(x=>x.sql.includes('amaana-gemma-v1:')));
+ assert.deepEqual(insert.params,[TARGET,videoId,source.title]);
+ assert.equal(await store.claimLumenGemma(item,'foreign',2),null);
+});
