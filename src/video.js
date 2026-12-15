@@ -496,7 +496,17 @@ async function inspectThumbnailSource(inputPath){
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
-async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null, placement='bottom_left' } = {}) {
+// Bounded, local preview for public-image visual advice. Caller owns privacy gates.
+async function createLumenVisionSample(inputPath,outputPath){
+ await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
+  '-vf','scale=512:288:force_original_aspect_ratio=decrease,pad=512:288:(ow-iw)/2:(oh-ih)/2','-frames:v','1','-threads','1','-q:v','5',outputPath],15000);
+ const bytes=await fs.promises.readFile(outputPath);
+ const {width,height}=require('./thumbnail-output-verification').jpegGeometry(bytes);
+ if(width!==512||height!==288||bytes.length>256*1024)throw Error('Invalid bounded vision sample');
+ return bytes;
+}
+
+async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null, placement='bottom_left', maxWidth=3840 } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
@@ -506,7 +516,9 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
   if (source.width < 480 || source.height < 270 || source.width > 4096 || source.height > 4096) {
     throw new Error('Thumbnail source geometry is outside supported bounds');
   }
-  const size = thumbnailDimensions(source.width, source.height);
+  if(![1280,3840].includes(maxWidth))throw Error('Unsupported thumbnail width cap');
+  const native=thumbnailDimensions(source.width,source.height);
+  const width=Math.min(native.width,maxWidth),size={width,height:Math.round(width*9/16)};
   const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
   if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
@@ -542,7 +554,7 @@ function japaneseThumbnailHeadline(value){
 
 // Source-image renderer only. Publication still belongs to the existing
 // publisher; this function cannot upload anything or use external services.
-async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}={}){
+async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,styleId=null,placement='bottom_left'}={}){
   const text=japaneseThumbnailHeadline(headline);
   if(!text||!inputPath||!outputPath)throw Error('Unsupported Japanese thumbnail headline');
   const pinned=require('../scripts/provision-japanese-font');
@@ -558,13 +570,16 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   const {createCanvas,GlobalFonts}=require(path.join(rasterDir,'node_modules','@napi-rs','canvas'));
   if(!GlobalFonts.has('AmaanaNotoJP')&&!GlobalFonts.registerFromPath(pinned.fontPath,'AmaanaNotoJP'))throw Error('Japanese font registration failed');
   const canvas=createCanvas(width,height),ctx=canvas.getContext('2d');
-  const band=Math.round(height*0.25),panelWidth=Math.floor(width*.78),panelY=height-band-Math.ceil(height*.045);
+  if(!['top_left','bottom_left'].includes(placement))throw Error('Unsupported thumbnail placement');
+  const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
+  if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
+  const band=Math.round(height*0.25),panelWidth=Math.floor(width*.78),panelY=placement==='top_left'?Math.ceil(height*.045):height-band-Math.ceil(height*.045);
   let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(panelWidth*0.86/[...text].length)));
   ctx.font=fontsize+'px AmaanaNotoJP';
   while(ctx.measureText(text).width>panelWidth*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
   if(ctx.measureText(text).width>panelWidth*0.86)throw Error('Japanese headline exceeds readable area');
   ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,panelY,panelWidth,band);
-  ctx.fillStyle='#ffd600';ctx.fillRect(0,panelY,Math.max(4,Math.round(width/100)),band);
+  ctx.fillStyle=recipe?'rgb('+recipe.accent.slice(0,3).join(',')+')':'#ffd600';ctx.fillRect(0,panelY,Math.max(4,Math.round(width/100)),band);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#ffffff';
   ctx.fillText(text,panelWidth/2,panelY+band/2);
   const raster=ctx.getImageData(0,panelY,panelWidth,band).data;
@@ -575,7 +590,7 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   try{
     await fs.promises.writeFile(overlayPath,canvas.toBuffer('image/png'));
     await runFfmpeg(['-nostdin','-v','error','-xerror','-filter_complex_threads','1','-threads','1','-y','-i',inputPath,'-i',overlayPath,
-      '-filter_complex','[0:v]scale='+width+':'+height+':force_original_aspect_ratio=increase,crop='+width+':'+height+'[base];[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
+      '-filter_complex','[0:v]scale='+width+':'+height+':force_original_aspect_ratio=increase,crop='+width+':'+height+(recipe?','+recipe.filter:'')+'[base];[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
       '-map','[out]','-frames:v','1','-threads','1','-q:v','3',outputPath],30000);
   }finally{await fs.promises.rm(overlayPath,{force:true}).catch(()=>{});}
   await runFfmpeg(['-nostdin','-v','error','-xerror','-err_detect','explode','-threads','1','-i',outputPath,
@@ -588,4 +603,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample };

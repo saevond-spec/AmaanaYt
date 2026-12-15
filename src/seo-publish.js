@@ -2,7 +2,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { descriptionChapters } = require('./seo-package');
-const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource } = require('./video');
+const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample } = require('./video');
 const { verifyThumbnailOutput } = require('./thumbnail-output-verification');
 const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
@@ -407,21 +407,33 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     const sourceQuality=strictSource?await inspectThumbnailSource(inputPath):null;
     // Only the owned public lane may select an automatic art direction. This
     // does not manufacture new scenes or change the existing language policy.
-    let creative=strictSource&&video.status?.privacyStatus==='public'&&choice.language!=='ja'
+    let creative=strictSource&&video.status?.privacyStatus==='public'
       ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
     let gemmaState=null;
     // Reuse the existing free-model enable switch and shared durable budget.
     // Public source title must match fresh YouTube metadata before egress.
     if(creative&&video.snippet?.title===item.source?.title){
       const result=await require('./lumen-gemma-advisor').adviseCreative({
-        store,source:item.source,videoId,plan:creative,signal:sourceQuality});
+        store,source:item.source,videoId,plan:creative,signal:sourceQuality,
+        makeImageSample:()=>createLumenVisionSample(inputPath,path.join(directory,'vision.jpg'))});
       creative=result.plan;gemmaState=result.state;
     }
-    const japaneseQuality=choice.language==='ja'
-      ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
-    if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
-      sourceWidth: image.width, sourceHeight: image.height, ...(creative?{styleId:creative.selected}:{}),
-      ...(sourceQuality?.composition?{placement:sourceQuality.composition.placement}:{}) });
+    let japaneseQuality=null,candidateReceipt=null;
+    // Limit three real renders to high-impact, fresh, owned public candidates.
+    // The remaining catalog retains its lightweight single-render lane.
+    if(creative&&video.snippet?.title===item.source?.title&&Number(item.source?.viewCount)>=1000){
+      const result=await require('./lumen-creative-candidates').renderCreativeCandidates({
+        plan:creative,headline,language:choice.language,sourceQuality,inputPath,outputPath,
+        renderThumbnail,renderJapanese:createJapaneseThumbnailFromImage});
+      japaneseQuality=choice.language==='ja'?result.selectedQuality:null;
+      candidateReceipt=result.receipt;
+    }else if(choice.language==='ja'){
+      japaneseQuality=await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,
+        ...(creative?{styleId:creative.selected}:{}),...(sourceQuality?.composition?{placement:sourceQuality.composition.placement}:{})});
+    }else{
+      await renderThumbnail(inputPath,outputPath,{headline,sourceWidth:image.width,sourceHeight:image.height,
+        ...(creative?{styleId:creative.selected}:{}),...(sourceQuality?.composition?{placement:sourceQuality.composition.placement}:{})});
+    }
     const output = await fs.readFile(outputPath);
     const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
     if(sourceQuality){
@@ -429,6 +441,7 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
         throw Error('Thumbnail output does not preserve decoded HD source bounds');
       quality.sourceQuality=sourceQuality;
       if(creative)quality.creativePlan=creative;
+      if(candidateReceipt)quality.creativeCandidates=candidateReceipt;
       if(gemmaState)quality.gemmaAdvisoryState=gemmaState;
     }
     if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
