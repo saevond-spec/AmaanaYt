@@ -23,8 +23,35 @@ async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,
   if(result?.decoded!==true||result.width!==1080||result.height!==1920||!Number.isFinite(result.durationSeconds)||Math.abs(result.durationSeconds-length)>.3)throw Error('Invalid render receipt');
   const stat=await fs.stat(output);
   if(!stat.isFile()||stat.size<=0||stat.size>128*1024*1024)throw Error('Invalid preview size');
+  // Reuse verified source bytes while the private workspace exists. The
+  // selected frame is a technical preview only, never a public thumbnail.
+  let thumbnailFrame={state:'not_supported',publication:false};
+  if(typeof video.extractOwnedThumbnailFrame==='function'&&result.layout==='landscape_fit'){
+   const frames=[];
+   for(const offset of [.2,.5,.8]){
+    if(!await canRender())break;
+    const timestamp=Number((plan.start+length*offset).toFixed(3));
+    const file=path.join(dir,'frame-'+frames.length+'-'+offset+'.jpg');
+    try{
+     const frame=await video.extractOwnedThumbnailFrame(input,file,timestamp);
+     if(frame.decoded===true&&frame.hdSourceGeometryVerified===true&&frame.width===1280&&frame.height===720&&
+        frame.timestampSeconds===timestamp&&/^[a-f0-9]{64}$/.test(frame.sha256)&&frame.nonBlankSignal===true&&
+        Number.isFinite(frame.luminanceSpread)&&Number.isFinite(frame.edgeFraction))frames.push(frame);
+    }catch{/* Reject individual undecodable or low-detail frames. */}
+   }
+   // Prefer the strongest bounded detail/contrast signal; not a semantic
+   // gameplay detector, aesthetic judgment or prediction of CTR.
+   frames.sort((a,b)=>(b.luminanceSpread+100*b.edgeFraction)-(a.luminanceSpread+100*a.edgeFraction)||a.timestampSeconds-b.timestampSeconds);
+   const chosen=frames[0];
+   thumbnailFrame=chosen?{state:'decoded_original_frame',videoId:candidate.videoId,revision:candidate.revision,
+    contentHash:candidate.contentHash,sha256:chosen.sha256,timestampSeconds:chosen.timestampSeconds,
+    width:chosen.width,height:chosen.height,sourceWidth:chosen.sourceWidth,sourceHeight:chosen.sourceHeight,
+    candidatesValidated:frames.length,storageBytesVerified:true,youtubeSourceIdentityVerified:false,
+    semanticGameplayVerified:false,visualQualityVerified:false,retained:false,publication:false}:
+    {state:'no_valid_frame',publication:false};
+  }
   const upload=onRendered?await onRendered({candidate,integrity,render:result,output}):null;
-  return {...integrity,uploadStage:upload?.state||'not_requested',renderProbe:'decoded_hd_preview',width:result.width,height:result.height,durationSeconds:result.durationSeconds,layout:result.layout,visualReviewVerified:false,previewRetained:false,publication:false};
+  return {...integrity,thumbnailFrame,uploadStage:upload?.state||'not_requested',renderProbe:'decoded_hd_preview',width:result.width,height:result.height,durationSeconds:result.durationSeconds,layout:result.layout,visualReviewVerified:false,previewRetained:false,publication:false};
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 }
 module.exports={probeCloudRender};
