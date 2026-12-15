@@ -1,6 +1,6 @@
 'use strict';
 const {receiptMatches,publicReceipt}=require('./approved-evidence-publication');
-const {getYouTubeDataApiQuotaBlock,callYouTubeDataApi}=require('./youtube-quota');
+const {getYouTubeDataApiQuotaBlock,callYouTubeDataApi,youtubeQuotaDate,quotaAdmissionLimit,nextYoutubeQuotaReset}=require('./youtube-quota');
 const ID='47053ed9-ec05-4f59-a68e-54c2e947090a',CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 function valid(d){return receiptMatches(d)&&/^[A-Za-z0-9_-]{11}$/.test(d.youtubeVideoId||'')&&d.publicationStatus==='published'&&d.previewPublicReadback===true&&d.status!=='excluded_by_owner'&&!d.youtubeUploadIntentId;}
 function catalogClassification(catalog){
@@ -33,6 +33,19 @@ function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=ge
    if(!valid(d))return {state:'no_completed_receipt'};
    if(await quotaBlock(store,now))return {state:'quota_hold'};
    if(!await youtube.isConnected())return {state:'authorization_required'};
+   // Do not spend the one daily verification claim on a known local reserve
+   // denial. The API client still enforces atomic admission on the actual read.
+   if(typeof store.youtubeQuotaAttemptSummary==='function'){
+    const day=youtubeQuotaDate(now);
+    let ledger;
+    try{ledger=await store.youtubeQuotaAttemptSummary(day);}catch{return {state:'local_quota_unknown'};}
+    if(ledger?.date!==day||ledger.scope!=='application_attempts_only'||!Array.isArray(ledger.methods)||
+       ledger.methods.some(r=>!['general','search','upload'].includes(r?.bucket)||!Number.isSafeInteger(r.estimatedUnits)||r.estimatedUnits<0))
+      return {state:'local_quota_unknown'};
+    const used=ledger.methods.filter(r=>r.bucket==='general').reduce((sum,r)=>sum+r.estimatedUnits,0);
+    if(!Number.isSafeInteger(used))return {state:'local_quota_unknown'};
+    if(used>=quotaAdmissionLimit('general'))return {state:'local_quota_hold',retryAt:new Date(nextYoutubeQuotaReset(now)).toISOString()};
+   }
    if(!await store.claimPippinDay(new Date(now).toISOString().slice(0,10))){next=now+3600000;return {state:'already_checked'};}
    next=now+3600000;
    const id=d.youtubeVideoId;
