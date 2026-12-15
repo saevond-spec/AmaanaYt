@@ -27,3 +27,28 @@ test('verified owned media produces and decodes an actual shadow MP4, no upload'
  const r=await runtime.shadow({draft,input});assert.equal(r.state,'render_verified');assert.equal(r.published,false);assert.ok(r.bytes>0);assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.equal(runtime.status().additionalVisionCalls,0);
  assert.deepEqual(await fs.readdir(root),[path.basename(input)]);
 });
+
+test('transient startup failure retries after backoff and restores rendering readiness without restart',async()=>{
+ let now=Date.parse('2026-12-15T08:00:00Z'), attempts=0;
+ class Flaky extends Pool{
+  constructor(){super();attempts++;}
+  async query(sql){if(attempts===1)throw Error('temporary outage');return super.query(sql);}
+ }
+ const runtime=createNativeClips({env,Pool:Flaky,binary,logger,clock:()=>now});
+ const first=await runtime.probe();assert.equal(first.ready,false);assert.equal(first.probeFailures,1);
+ assert.equal((await runtime.probe()).ready,false);assert.equal(attempts,1);
+ now+=5*60000;
+ const results=await Promise.all(Array.from({length:20},()=>runtime.probe()));
+ assert.ok(results.every(r=>r.ready===true&&r.publishing===false));assert.equal(attempts,2);
+ assert.equal(runtime.status().probeFailures,0);assert.equal(runtime.status().nextProbeAt,null);
+});
+test('persistent failures use exponential backoff capped at an hour',async()=>{
+ let now=Date.parse('2026-12-15T08:00:00Z'), attempts=0;
+ class Bad extends Pool{constructor(){super();attempts++;}async query(){throw Error('offline');}}
+ const runtime=createNativeClips({env,Pool:Bad,binary,logger,clock:()=>now});
+ for(const delay of [5,10,20,40,60,60]){
+  const result=await runtime.probe();assert.equal(result.ready,false);assert.equal(Date.parse(result.nextProbeAt)-now,delay*60000);
+  const before=attempts;await runtime.probe();assert.equal(attempts,before);now+=delay*60000;
+ }
+ assert.equal(attempts,6);
+});
