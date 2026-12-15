@@ -1154,3 +1154,21 @@ test('catalog guard permits only lossless canonical creator normalization on the
  const other='other-channel';
  assert.throws(()=>assertVideoMatchesCatalog({...video,snippet:{...video.snippet,channelId:other}},other,{...row,source:{...row.source,channelId:other}}),/metadata changed/);
 });
+
+test('Muse skips tag-only and whitespace-only writes on the target channel without using video quota',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ const row=item();
+ row.source={...row.source,channelId,title:'ARC Raiders Gameplay Highlights',description:'X'.repeat(4990)};
+ row.package={...row.package,titles:{search:[row.source.title],hybrid:[row.source.title]},thumbnails:[]};
+ let writes=0,applied=0;
+ const store={getSeoVideo:async()=>row,getSeoSyncState:async()=>({channelId}),
+ markSeoAutoResult:async(_id,v)=>{row.autoResult=v;},markSeoApplied:async()=>{applied++;}};
+ const youtube={ownedChannel:async()=>({id:channelId}),assertTargetChannel:async()=>{},
+ getVideo:async()=>({snippet:{...row.source,categoryId:'20'},status:{privacyStatus:'public'}}),
+ updateVideoSeo:async()=>{writes++;}};
+ const publisher=createSeoPublisher({store,youtube,logger:{info(){},warn(){}}});
+ const result=await publisher.publishVideo(row.videoId);
+ assert.equal(result.state,'skipped');
+ assert.match(result.reason,/No substantive title or description change/);
+ assert.equal(writes,0);assert.equal(applied,0);
+});
