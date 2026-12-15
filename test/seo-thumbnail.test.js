@@ -317,3 +317,21 @@ test('an ambiguous thumbnail upload is held rather than repeated', async () => {
   const second=await h.publisher.publishVideo(row.videoId);
   assert.equal(second.thumbnailState,'skipped');assert.equal(attempts,1);
 });
+
+require('node:test').test('owned creative budget denial stops all thumbnail network and rendering activity',async t=>{
+ const assert=require('node:assert/strict');
+ const {uploadSeoThumbnail}=require('../src/seo-publish');
+ const old=process.env.AMAANA_GEMMA_WORKERS;process.env.AMAANA_GEMMA_WORKERS='true';
+ t.after(()=>{if(old===undefined)delete process.env.AMAANA_GEMMA_WORKERS;else process.env.AMAANA_GEMMA_WORKERS=old;});
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',videoId='abcdefghijk',title='ARC Raiders extraction';
+ const video={snippet:{channelId,title},status:{privacyStatus:'public'}};
+ const item={source:{channelId,title,privacyStatus:'public',viewCount:1200}};
+ let calls=0;
+ const forbidden=async()=>{calls++;throw Error('unexpected work');};
+ for(const status of ['review_budget_deferred','review_already_claimed','review_unavailable']){
+  const result=await uploadSeoThumbnail(videoId,video,item,{store:{lumenRenderAdmission:async()=>status},
+   youtube:{setThumbnail:forbidden},fetchImpl:forbidden,renderThumbnail:forbidden,selection:{headline:'EXTRACTION',language:'en'}});
+  assert.equal(result.reason,'Creative thumbnail held: '+status);
+ }
+ assert.equal(calls,0);
+});
