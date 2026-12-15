@@ -995,6 +995,15 @@ async function reserveYoutubeQuotaAttempt(date,method,bucket,units,limit){
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['amaana-youtube-budget:'+date+':'+bucket]);
   const result=await client.query("SELECT COALESCE(SUM((value->>'estimatedUnits')::int),0)::int AS used FROM amaana_state WHERE key LIKE $1 AND value->>'bucket'=$2",['youtube_quota_attempt:'+date+':%',bucket]);
   const used=result.rows[0].used;
+  // Background playlist mutations share a durable lane, across all workers and
+  // privacy groups. Preserve the explicit priority ceiling and global pause.
+  const lane=require('./youtube-quota').playlistQuotaLane(method,bucket,limit);
+  if(lane){
+   const laneResult=await client.query("SELECT COALESCE(SUM((value->>'estimatedUnits')::int),0)::int AS used FROM amaana_state WHERE key LIKE $1 AND value->>'bucket'='general' AND split_part(key,':',3)=ANY($2::text[])",['youtube_quota_attempt:'+date+':%',lane.methods]);
+   if(laneResult.rows[0].used+units>lane.maxUnits||used+units>lane.globalCutoff){
+    await client.query('COMMIT');return {admitted:false,used,limit,reason:'playlist_lane_reserve'};
+   }
+  }
   if(used+units>limit){await client.query('COMMIT');return {admitted:false,used,limit};}
   const key='youtube_quota_attempt:'+date+':'+method;
   await client.query("INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'attempts',1,'estimatedUnits',$3::int)) ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()",[key,bucket,units]);
