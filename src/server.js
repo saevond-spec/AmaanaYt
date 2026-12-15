@@ -806,6 +806,10 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
+const orbit=require('./orbit-recommendation').createOrbit({store,youtube});
+app.get('/api/orbit/status',admin,async(_req,res,next)=>{
+  try{res.set('Cache-Control','no-store');res.json(await orbit.status());}catch(error){next(error);}
+});
 const sentinel=require('./sentinel-reputation').createSentinel({store});
 app.get('/api/sentinel/status',admin,async(_req,res,next)=>{
   try{res.set('Cache-Control','no-store');res.json(await sentinel.status());}catch(error){next(error);}
@@ -1929,7 +1933,8 @@ store.init()
       };
       void recoverShorts();
       void sentinel.run();
-      setInterval(()=>{void recoverShorts();void sentinel.run();},5*60*1000).unref();
+      void orbit.run();
+      setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
