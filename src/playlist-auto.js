@@ -2,7 +2,7 @@
 
 const { chooseAutoPlaylist } = require('./youtube-playlists');
 const { createGta6PlaylistWorker } = require('./gta6-playlist');
-const { gamePlaylist, reconcileGameVideo } = require('./game-playlist-policy');
+const { gamePlaylist, duplicateGamePlaylists, reconcileGameVideo } = require('./game-playlist-policy');
 const GAME_POLICY_CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 const { isYouTubeAuthorizationError } = require('./channel-tags');
 const { youtubeQuotaDate, nextYoutubeQuotaReset, callYouTubeDataApi, getYouTubeDataApiQuotaBlock, isYouTubeQuotaError } = require('./youtube-quota');
@@ -170,10 +170,13 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     const failedPlaylists = [];
     let membershipCount = 0;
     const gameMemberships=new Map();
+    const inventoryCounts=new Map();
     for (const playlist of playlists) {
       try {
         const ids = await callYouTubeDataApi(store, () => youtube.listPlaylistVideoIds(playlist.id,{preserveDuplicates:singleGameMode&&channel.id===GAME_POLICY_CHANNEL&&playlist.channelId===channel.id&&Boolean(gamePlaylist(playlist.title))}), now());
         const videoIds = Array.isArray(ids) ? ids : [];
+        if(!Array.isArray(ids))throw Error('Playlist membership inventory incomplete');
+        inventoryCounts.set(playlist.id,videoIds.length);
         membershipCount += videoIds.length;
         for (const videoId of videoIds) {
           playlistVideoIds.add(videoId);
@@ -199,8 +202,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     }
     const missingVideoIds = [...catalogIds].filter((videoId) => !playlistVideoIds.has(videoId));
     const coveredCount = catalogIds.size - missingVideoIds.length;
-    const gameReviewVideoIds=[...gameMemberships].filter(([,entries])=>entries.length>1||entries.some(e=>!e.general)||syncState.playlistCoverageAudit?.gamePolicyVersion!==3).map(([id])=>id);
+    const gameReviewVideoIds=[...gameMemberships].filter(([,entries])=>entries.length>1||entries.some(e=>!e.general)||syncState.playlistCoverageAudit?.gamePolicyVersion!==3||syncState.playlistCoverageAudit?.organizationVersion!==1).map(([id])=>id);
     const gameDuplicateCount=[...gameMemberships.values()].filter(entries=>entries.length>1).length;
+    const duplicateContainers=singleGameMode&&channel.id===GAME_POLICY_CHANNEL?duplicateGamePlaylists(playlists,channel.id):[];
+    const emptyDuplicateContainers=duplicateContainers.filter(p=>inventoryCounts.get(p.playlistId)===0);
     const publicCoverageCount = [...catalogIds].filter((videoId) => publicPlaylistVideoIds.has(videoId)).length;
     return {
       channelId: channel.id,
@@ -215,7 +220,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
       missingCount: missingVideoIds.length,
       missingVideoIds,
       gamePolicyVersion:singleGameMode&&channel.id===GAME_POLICY_CHANNEL?3:0,
-      gameDuplicateCount,gameReviewVideoIds,
+      gameDuplicateCount,gameReviewVideoIds,organizationVersion:singleGameMode&&channel.id===GAME_POLICY_CHANNEL?1:0,
+      duplicatePlaylistCount:duplicateContainers.length,emptyDuplicateContainers,
       playlists: playlistSummaries,
       failedPlaylists,
       complete: failedPlaylists.length === 0,
@@ -235,7 +241,24 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     if(report.complete&&report.catalogScanComplete&&report.gamePolicyVersion===3&&reviewIds.length&&typeof store.requeueRecognizedGamePlaylistResults==='function'){
       requeuedCount+=await store.requeueRecognizedGamePlaylistResults(reviewIds.slice(0,5000),report.channelId,3);
     }
-    return { ...report, requeuedCount };
+    const retired=[],retirementHolds={};
+    // Only the explicit target-channel game policy may retire empty duplicates.
+    // Never retire a container until the complete owned inventory is available.
+    if(enabled&&report.complete&&report.catalogScanComplete&&report.channelId===GAME_POLICY_CHANNEL&&
+       !gameAssignmentRunning&&typeof youtube.retireEmptyGamePlaylist==='function'&&typeof store.reservePlaylistAutoSlot==='function'){
+      gameAssignmentRunning=true;
+      try{
+        for(const p of report.emptyDuplicateContainers.slice(0,3)){
+          const slot=await store.reservePlaylistAutoSlot(p.privacyStatus,dailyLimit,youtubeQuotaDate(now()));
+          if(!slot?.allowed)break;
+          const outcome=await callYouTubeDataApi(store,()=>youtube.retireEmptyGamePlaylist({...p,channelId:report.channelId}),now());
+          if(outcome.state==='retired'){retired.push(p.playlistId);playlistsCache=null;playlistsCacheAt=0;}
+          else{const reason=outcome.reason||'unverified';retirementHolds[reason]=(retirementHolds[reason]||0)+1;}
+        }
+      }finally{gameAssignmentRunning=false;}
+    }
+    if(report.duplicatePlaylistCount)logger.info?.(JSON.stringify({event:'amaana_grove_duplicate_containers',found:report.duplicatePlaylistCount,empty:report.emptyDuplicateContainers.length,retired:retired.length,holds:retirementHolds}));
+    return { ...report, requeuedCount,retiredPlaylistCount:retired.length,retirementHolds };
   }
 
   async function assignCatalogBacklog() {
