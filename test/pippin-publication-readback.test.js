@@ -52,3 +52,30 @@ test('visibility API omits owner-only processing fields',()=>{
  assert.match(method,/part:\['snippet','status'\]/);
  assert.doesNotMatch(method,/processingDetails|fileDetails|suggestions/);
 });
+
+test('local receipt audit runs under provider quota hold without claiming live verification',async()=>{
+ const f=fixture({blocked:true,catalog:{source:{channelId:CHANNEL,privacyStatus:'public',publishedAt:'2026-12-14T00:00:00Z'}}});
+ let local,claims=0;
+ Object.assign(f.opts.store,{claimPippinLocalHour:async()=>++claims===1,savePippinLocalReport:async r=>{local=r;},getPippinLocalReport:async()=>local});
+ const p=createPippin(f.opts);
+ assert.equal((await p.run()).state,'quota_hold');
+ assert.equal(local.catalogState,'catalog_public_match');
+ assert.equal(local.liveVisibilityVerified,false);
+ assert.equal(local.additionalYoutubeApiCalls,0);
+ assert.equal(local.automaticRetry,false);
+ assert.equal(f.calls(),0);assert.equal(f.claims(),0);
+ assert.equal((await p.status()).localAudit.receiptVideoId,VID);
+ assert.equal((await createPippin(f.opts).run()).state,'quota_hold');assert.equal(f.calls(),0);
+});
+test('local audit runs after daily provider admission is used, preserving prior live evidence',async()=>{
+ const f=fixture({catalog:null});let local;
+ const p=createPippin(f.opts);await p.run();
+ const original=f.report();
+ Object.assign(f.opts.store,{claimPippinLocalHour:async()=>true,savePippinLocalReport:async r=>{local=r;},getPippinLocalReport:async()=>local});
+ const restarted=createPippin(f.opts);
+ assert.equal((await restarted.run()).state,'already_checked');
+ assert.equal(local.catalogState,'missing_catalog_record');
+ assert.equal(local.liveVisibilityVerified,false);
+ assert.deepEqual(f.report(),original);
+ assert.equal(f.calls(),1);
+});
