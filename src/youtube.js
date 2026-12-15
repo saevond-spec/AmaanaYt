@@ -705,4 +705,5 @@ module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizatio
   updateBilingualGamePlaylistLocalization: playlistClient.updateBilingualGamePlaylistLocalization,
   addVideoToPlaylist: playlistClient.addVideoToPlaylist,
   listPlaylistItemsForVideo: playlistClient.listPlaylistItemsForVideo,
-  removeVerifiedPlaylistItem: playlistClient.removeVerifiedPlaylistItem };
+  removeVerifiedPlaylistItem: playlistClient.removeVerifiedPlaylistItem,
+  retireEmptyGamePlaylist: playlistClient.retireEmptyGamePlaylist };
