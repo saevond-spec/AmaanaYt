@@ -115,3 +115,25 @@ test('25 archive completion simulation preserves restart state, bounded requests
  t+=3600000;await run();assert.equal(state.observedMatchingEdits,25);
  assert.ok(state.items.every(v=>v.editReceipt?.automatedWrite===false&&v.metadataApplied===false));
 });
+
+test('Atlas cached category requires exact owner, stream, VOD and bounded timestamp evidence',async()=>{
+ const t=Date.parse('2026-12-14T12:00:00Z'),started='2026-12-13T20:00:00Z',seen='2026-12-13T21:00:00Z';
+ const videos=Array.from({length:9},(_,i)=>({id:String(i+1),stream_id:String(100+i),user_id:'7',type:'archive',viewable:'public',title:'Gameplay',description:'',language:'en',created_at:started,duration:'2h',view_count:3}));
+ const liveSessions=Object.fromEntries(videos.map(v=>[v.stream_id,{streamId:v.stream_id,vodId:v.id,streamUserId:'7',streamStartedAt:started,lastSeenAt:seen,gameName:'Apex Legends',streamTitle:'Gameplay'}]));
+ liveSessions['101'].streamUserId='8';
+ liveSessions['102'].vodId='999';
+ liveSessions['103'].lastSeenAt='2026-12-14T01:00:00Z';
+ liveSessions['104'].streamStartedAt='2026-12-13T19:00:00Z';
+ liveSessions['105'].gameName='Just Chatting';
+ liveSessions['106'].streamTitle='test stream';
+ videos[7].description='Creator description';
+ videos[8].title='Uncertain custom title';
+ let state=null,clipCalls=0;
+ const worker=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;},getTwitchHighlightDiscoveryState:async()=>({liveSessions})},
+ twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos}),listClipsForVod:async()=>{clipCalls++;return[];}},now:()=>t,logger:{}});
+ await worker.run();
+ assert.equal(state.sessionCategoryContextDrafts,1);assert.equal(state.draftsReady,1);assert.equal(state.evidenceNeeded,8);
+ const item=state.items.find(v=>v.id==='1');
+ assert.equal(item.proposedChanges.description,'Twitch past broadcast.\nRecorded stream category: Apex Legends.\nBroadcast date (UTC): 2026-12-13.');
+ assert.equal(item.metadataApplied,false);assert.equal(item.gameplayVerified,false);assert.equal(state.automaticWrites,false);assert.equal(clipCalls,3);
+});
