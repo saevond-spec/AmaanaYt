@@ -40,7 +40,8 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
    }
   }catch(error){
    report.readErrors++;
-   if(isYouTubeQuotaError(error)){report.quotaBlocked=true;report.quotaRetryAt=youtubeQuotaRetryAt(error);}
+   if(error?.code==='AMAANA_LOCAL_QUOTA_RESERVE'&&!error.localQuotaLane&&/^Amaana general quota reserve reached/.test(String(error.message||''))&&Number.isFinite(error.localQuotaRetryAt)&&error.localQuotaRetryAt>now()){report.localQuotaDeferred=true;report.localQuotaRetryAt=error.localQuotaRetryAt;}
+   else if(isYouTubeQuotaError(error)){report.quotaBlocked=true;report.quotaRetryAt=youtubeQuotaRetryAt(error);}
    return report;
   }
  }
@@ -74,7 +75,8 @@ async function auditPublishedMetadata({store,youtube,channelId,limit=10,now=Date
    else report.other++;
   }catch(error){
    report.readErrors++;
-   if(isYouTubeQuotaError(error)){report.quotaBlocked=true;report.quotaRetryAt=youtubeQuotaRetryAt(error);}
+   if(error?.code==='AMAANA_LOCAL_QUOTA_RESERVE'&&!error.localQuotaLane&&/^Amaana general quota reserve reached/.test(String(error.message||''))&&Number.isFinite(error.localQuotaRetryAt)&&error.localQuotaRetryAt>now()){report.localQuotaDeferred=true;report.localQuotaRetryAt=error.localQuotaRetryAt;}
+   else if(isYouTubeQuotaError(error)){report.quotaBlocked=true;report.quotaRetryAt=youtubeQuotaRetryAt(error);}
    break;
   }
  }
