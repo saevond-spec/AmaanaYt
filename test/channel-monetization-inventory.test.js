@@ -166,7 +166,9 @@ test('authoritative video type routes archive probes first without treating unma
  getBroadcastMonetizationBatch:async ids=>{probed=ids;return [];},getBroadcastMonetization:async()=>null,enableArchivedBroadcastAds:async()=>{writes++;}
  }});
  await w.step(channel);const s=await w.status();
- assert.deepEqual(probed,[archived,unknown,regular]);
+ assert.deepEqual(probed,[archived,unknown]);
+ assert.equal(state.videos[regular].directProbeAt,undefined);
+ assert.equal(state.videos[regular].monetization??null,null);
  assert.deepEqual(s.unverifiedContentTypes,{broadcast:1,nonbroadcast:1,unknown:1,unmatchedBroadcast:1});
  assert.equal(s.unverified,3);assert.equal(s.restricted,0);assert.equal(writes,0);
 });
@@ -211,4 +213,20 @@ test('GTA title audit separates existing monetization from new verified activati
  }};
  const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state},youtube:{},callApi:f=>f(),now:()=>t});
  assert.deepEqual((await w.status()).gtaTitleAudit,{titleMatches:6,public:5,nonpublic:1,visibilityUnknown:0,verifiedOn:2,verifiedOff:0,restricted:1,unverified:2,archived:2,nonbroadcast:1,unknownType:2,newlyActivated:1});
+});
+
+test('fresh regular classifications do not consume archive probe capacity, but stale or unknown evidence remains eligible for discovery',async()=>{
+ const target='UC8C-RJ78JgAYHcNzptz2r7w',t=1800000000000,day=86400000,channel={id:target,uploads:'UU-test'};
+ const regular=Array.from({length:50},(_,i)=>String(i).padStart(11,'0'));
+ const old='aaaaaaaaaaa',unknown='bbbbbbbbbbb',archive='ccccccccccc';
+ const videos=Object.fromEntries(regular.map(id=>[id,{privacy:'public',contentKind:'nonbroadcast',classifyAt:t}]));
+ videos[old]={privacy:'public',contentKind:'nonbroadcast',classifyAt:t-day-1};
+ videos[unknown]={privacy:'public'};
+ videos[archive]={privacy:'public',archived:true};
+ let state={version:1,channelId:target,mode:'idle',cursor:null,cycle:1,tokens:[],videos,lastComplete:new Date(t).toISOString(),nextAt:t+day,archiveScan:{nextAt:0,lastComplete:new Date(t).toISOString(),pages:0,checked:0,attempts:0,verifiedEnabled:0,errors:0}},probed=[],writes=0;
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state,saveMonetizationInventory:async s=>{state=s;}},now:()=>t,callApi:f=>f(),youtube:{
+ completedBroadcastPage:async()=>({items:[]}),getBroadcastMonetizationBatch:async ids=>{probed=ids;return [];},getBroadcastMonetization:async()=>null,enableArchivedBroadcastAds:async()=>{writes++;}
+ }});
+ await w.step(channel);assert.deepEqual(probed,[archive,unknown,old]);
+ assert.equal((await w.status()).unverified,53);assert.equal((await w.status()).monetized,0);assert.equal(writes,0);
 });
