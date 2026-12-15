@@ -30,10 +30,10 @@ function motionWindows(samples,duration){
   return {start,end,score:Math.min(1,.05+.35*norm(average)+.35*norm(top)+.25*norm(hook)),signal:'pixel_motion'};
  });
 }
-function sampleMotion(binary,input,duration){
- if(!binary||!Number.isFinite(duration)||duration<10||duration>MAX_SECONDS)throw Error('Invalid native scan duration');
+function sampleMotion(binary,input,duration,start=0){
+ if(!binary||!Number.isFinite(duration)||duration<10||duration>MAX_SECONDS||!Number.isFinite(start)||start<0)throw Error('Invalid native scan duration');
  return new Promise((resolve,reject)=>{
-  const args=['-nostdin','-hide_banner','-loglevel','error','-threads','1','-i',input,'-t',String(duration),'-map','0:v:0','-an','-sn','-dn','-filter_threads','1','-vf','fps=2,scale=64:36:flags=fast_bilinear,format=gray','-f','rawvideo','pipe:1'];
+  const args=['-nostdin','-hide_banner','-loglevel','error','-threads','1','-ss',String(start),'-i',input,'-t',String(duration),'-map','0:v:0','-an','-sn','-dn','-filter_threads','1','-vf','fps=2,scale=64:36:flags=fast_bilinear,format=gray','-f','rawvideo','pipe:1'];
   const child=spawn(binary,args,{shell:false,stdio:['ignore','pipe','ignore']});
   const chunks=[];let size=0,failed=false;
   const timer=setTimeout(()=>{failed=true;child.kill('SIGKILL');},45000);
