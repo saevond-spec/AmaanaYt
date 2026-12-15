@@ -67,7 +67,7 @@ async function initializeSchema() {
       );
       CREATE TABLE IF NOT EXISTS amaana_lumen_reach_samples (
         channel_id TEXT NOT NULL, video_id TEXT NOT NULL, sample_day DATE NOT NULL,
-        impressions BIGINT NOT NULL, provider_ctr DOUBLE PRECISION, report_id TEXT NOT NULL,
+        impressions BIGINT NOT NULL, provider_ctr DOUBLE PRECISION, report_id TEXT NOT NULL, watch_time JSONB,
         observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(channel_id,video_id,sample_day)
       );
@@ -2582,14 +2582,14 @@ async function saveLumenReachRows(channelId,rows,reportId){
   typeof reportId!=='string'||reportId.length>256||!reportId)return 0;
  if(!rows.length)return 0;
  await init();
- const r=await pool.query(`INSERT INTO amaana_lumen_reach_samples(channel_id,video_id,sample_day,impressions,provider_ctr,report_id)
- SELECT $1,j."videoId",j.date::date,j.impressions,j."providerCtr",$3
- FROM jsonb_to_recordset($2::jsonb) AS j("videoId" text,date text,impressions bigint,"providerCtr" double precision)
+ const r=await pool.query(`INSERT INTO amaana_lumen_reach_samples(channel_id,video_id,sample_day,impressions,provider_ctr,report_id,watch_time)
+ SELECT $1,j."videoId",j.date::date,j.impressions,j."providerCtr",$3,j."watchTime"
+ FROM jsonb_to_recordset($2::jsonb) AS j("videoId" text,date text,impressions bigint,"providerCtr" double precision,"watchTime" jsonb)
  JOIN amaana_thumbnail_intents i ON i.channel_id=$1 AND i.video_id=j."videoId" AND i.state='accepted'
  JOIN amaana_seo_packages p ON p.video_id=j."videoId" AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
  WHERE j.impressions>=0 AND (j."providerCtr" IS NULL OR j."providerCtr" BETWEEN 0 AND 100)
  ON CONFLICT(channel_id,video_id,sample_day) DO UPDATE SET impressions=EXCLUDED.impressions,
- provider_ctr=EXCLUDED.provider_ctr,report_id=EXCLUDED.report_id,observed_at=NOW()`,[channelId,JSON.stringify(rows),reportId]);
+ provider_ctr=EXCLUDED.provider_ctr,report_id=EXCLUDED.report_id,watch_time=COALESCE(EXCLUDED.watch_time,amaana_lumen_reach_samples.watch_time),observed_at=NOW()`,[channelId,JSON.stringify(rows),reportId]);
  return r.rowCount;
 }
 
