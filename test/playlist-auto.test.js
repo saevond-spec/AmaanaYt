@@ -254,7 +254,7 @@ test('Grove target mode requeues existing managed game memberships and missing u
  const report=await worker.reconcilePlaylistCoverage();
  assert.equal(report.gameDuplicateCount,1);assert.deepEqual(report.gameReviewVideoIds,[a]);
  assert.equal(report.gamePolicyVersion,3);assert.equal(report.requeuedCount,2);
- assert.deepEqual(calls,[{ids:[c,a],channel:channelId}]);
+ assert.deepEqual(calls,[{ids:[a,c],channel:channelId}]);
 });
 test('Grove persisted daily cap skips target provider scans before new game assignments',async()=>{
  let providerCalls=0;
@@ -278,7 +278,7 @@ test('Grove migration recovers previously unmatched known-game candidates on com
  const report=await createPlaylistAutoAssigner({store,youtube}).reconcilePlaylistCoverage();
  assert.equal(report.gamePolicyVersion,3);
  assert.equal(report.requeuedCount,1);
- assert.deepEqual(calls,[{ids:[b,a],channel:channelId,version:3}]);
+ assert.deepEqual(calls,[{ids:[a,b],channel:channelId,version:3}]);
 });
 
 test('known-game queue bypasses generic unmatched jobs and records quota holds without marking them completed',async()=>{
@@ -294,4 +294,31 @@ test('known-game queue bypasses generic unmatched jobs and records quota holds w
  assert.deepEqual(selected,[{limit:2,group:'public',channel:channelId},{limit:2,group:'nonpublic',channel:channelId}]);
  assert.equal(marks.length,0);
  assert.deepEqual(logs[0].outcomes,{daily_limit:1});
+});
+
+test('Grove uses existing playlists only and holds missing canonical destinations',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',id='abcdefghijk';
+ let creates=0,writes=0;
+ const worker=createPlaylistAutoAssigner({store:{},youtube:{
+  ownedChannel:async()=>({id:channelId}),assertTargetChannel:async()=>{},
+  videoMetadata:async()=>[{id,snippet:{channelId,title:'GTA 6 gameplay'},status:{privacyStatus:'public'}}],
+  listOwnedPlaylists:async()=>[{id:'existing',title:'GTA 6 Shorts',channelId,privacyStatus:'public'}],
+  createPlaylist:async()=>{creates++;},addVideoToPlaylist:async()=>{writes++;},
+  listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{writes++;}
+ }});
+ const result=await worker.assign({id,privacyStatus:'public'});
+ assert.equal(result.state,'no_match');assert.equal(creates,0);assert.equal(writes,0);
+});
+test('Grove audits repeated items inside a single existing game playlist',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w',a='aaaaaaaaaaa',b='bbbbbbbbbbb';
+ let priority=null;
+ const store={getSeoSyncState:async()=>({channelId,completed:true,playlistCoverageAudit:{gamePolicyVersion:3}}),
+  requeueSeoPlaylistResults:async(ids,channel,priorities)=>{priority={ids,channel,priorities};return ids.length;}};
+ const youtube={ownedChannel:async()=>({id:channelId,uploads:'uploads'}),assertTargetChannel:async()=>{},
+  uploadsPage:async()=>({ids:[a,b]}),listOwnedPlaylists:async()=>[{id:'game',title:'GTA 6',privacyStatus:'public',channelId}],
+  listPlaylistVideoIds:async(id,options)=>{assert.equal(options.preserveDuplicates,true);return [a,a];},
+  videoMetadata:async()=>[],listPlaylistItemsForVideo:async()=>[],removeVerifiedPlaylistItem:async()=>{}};
+ const report=await createPlaylistAutoAssigner({store,youtube}).reconcilePlaylistCoverage();
+ assert.equal(report.gameDuplicateCount,1);assert.equal(report.coveredCount,1);
+ assert.deepEqual(priority,{ids:[a,b],channel:channelId,priorities:[a]});
 });

@@ -1358,7 +1358,8 @@ async function listRecognizedGamePlaylistCandidates(limit,privacyGroup,channelId
  FROM amaana_seo_packages WHERE source->>'channelId'=$1 AND source->>'privacyStatus'=ANY($2::text[])
  AND (playlist_result IS NULL OR (playlist_result->>'state'='retry'
  AND (playlist_result->>'at')::timestamptz < NOW()-INTERVAL '1 hour'))
- ORDER BY source->>'publishedAt' ASC NULLS LAST,video_id LIMIT 5001`,[channelId,statuses]);
+ ORDER BY CASE WHEN playlist_result->>'reason'='existing_playlist_reconciliation' THEN 0 ELSE 1 END,
+ source->>'publishedAt' ASC NULLS LAST,video_id LIMIT 5001`,[channelId,statuses]);
  if(r.rows.length>5000)throw Error('Game playlist queue exceeds safe catalog bound');
  const {gameForTitle}=require('./game-playlist-policy');
  return r.rows.filter(row=>gameForTitle(row.title)).slice(0,bound).map(row=>({videoId:row.videoId,source:{title:row.title,privacyStatus:row.privacyStatus,channelId}}));
@@ -1379,18 +1380,21 @@ async function resetSeoPlaylistResults() {
   return result.rowCount;
 }
 
-async function requeueSeoPlaylistResults(videoIds = [], channelId = null) {
+async function requeueSeoPlaylistResults(videoIds = [], channelId = null, priorityIds = []) {
   await init();
   if (!Array.isArray(videoIds)) throw new Error('Video IDs must be an array');
   const ids = [...new Set(videoIds.filter((videoId) => /^[A-Za-z0-9_-]{11}$/.test(String(videoId || ''))))];
   if (ids.length > 5000) throw new Error('Playlist coverage repair is limited to 5,000 videos per request');
   if (!ids.length) return 0;
+  if (!Array.isArray(priorityIds)) throw new Error('Invalid playlist priority scope');
+  const priority = channelId === 'UC8C-RJ78JgAYHcNzptz2r7w' ? [...new Set(priorityIds.filter(id=>ids.includes(id)))] : [];
   const result = await pool.query(`UPDATE amaana_seo_packages
-    SET playlist_result = NULL, updated_at = NOW()
+    SET playlist_result = CASE WHEN video_id = ANY($3::text[]) THEN
+      jsonb_build_object('state','retry','reason','existing_playlist_reconciliation','at','1970-01-01T00:00:00.000Z') ELSE NULL END, updated_at = NOW()
     WHERE video_id = ANY($1::text[])
       AND ($2::text IS NULL OR source->>'channelId'=$2)
       AND source->>'privacyStatus' IN ('public', 'private', 'unlisted')
-      AND playlist_result->>'state' IN ('added', 'already_added', 'fallback_added', 'fallback_already_added')`, [ids,channelId]);
+      AND playlist_result->>'state' IN ('added', 'already_added', 'fallback_added', 'fallback_already_added')`, [ids,channelId,priority]);
   return result.rowCount;
 }
 
