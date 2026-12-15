@@ -804,6 +804,9 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
   }
 });
 
+app.get('/api/cached-role-preparation/status',admin,async(_req,res,next)=>{
+ try{res.set('Cache-Control','no-store');res.json(await store.getCachedRolePreparation()||{state:'awaiting_first_preparation'});}catch(error){next(error);}
+});
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
 const orbit=require('./orbit-recommendation').createOrbit({store,youtube});
