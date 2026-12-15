@@ -902,6 +902,12 @@ const ownedHdUpload=multer({dest:uploadDir,limits:{fileSize:128*1024*1024,files:
  fileFilter:(_req,file,cb)=>cb(null,file.mimetype.startsWith('video/'))});
 let ownedHdBusy=false;
 const quickRemix=require('./quick-remix');
+const quickRemixSeo=require('./quick-remix-seo');
+let remixResult=null;
+async function clearRemixResult(){
+ const old=remixResult;remixResult=null;
+ if(old){clearTimeout(old.timer);await old.prepared.cleanup();}
+}
 app.get('/quick-remix',(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.session?.adminAuthenticated!==true)return res.redirect(303,'/');
@@ -911,27 +917,46 @@ app.post('/quick-remix',cloudOwnerSession,async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  res.set('Referrer-Policy','no-referrer');
  if(req.get('origin')!=='https://amaana-yt.onrender.com')return res.status(403).send('Open the official Quick Remix page directly.');
- const id=quickRemix.parseShort(req.body?.link);
- const mode=req.body?.mode;
+ const id=quickRemix.parseShort(req.body?.link),mode=req.body?.mode;
  if(!id||!['full','highlight'].includes(mode))return res.status(400).send('Paste a valid YouTube Short link and choose an edit.');
  if(ownedHdBusy)return res.status(409).send('A preview is already active.');
  ownedHdBusy=true;
  let prepared;
  const canRender=()=>!res.destroyed&&require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0);
  try{
-  prepared=await quickRemix.prepare({id,mode,store,video,root:uploadDir,canRender,checkOwner:async id=>{
-   const live=await botYoutube('quick_remix').getVideo(id);
-   return live?.id===id&&live.snippet?.channelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&live.status?.privacyStatus==='public'&&live.snippet?.liveBroadcastContent==='none';
-  }});
-  if(res.destroyed){await prepared.cleanup();ownedHdBusy=false;return;}
-  res.download(prepared.output,'saevond-remix-'+id+'.mp4',{dotfiles:'allow'},async error=>{
-   try{await prepared.cleanup();}catch{}finally{ownedHdBusy=false;}
-   if(error&&!res.headersSent)res.status(503).send('Video transfer unavailable.');
-  });
+  await clearRemixResult();
+  const live=await botYoutube('quick_remix').getVideo(id);
+  if(live?.id!==id||live.snippet?.channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||live.status?.privacyStatus!=='public'||live.snippet?.liveBroadcastContent!=='none')return res.status(403).send('Owned completed public video required.');
+  const record=await store.getSeoVideo(id).catch(()=>null);
+  const pkg=quickRemixSeo.buildPackage(live,record,mode);
+  try{
+   prepared=await quickRemix.prepare({id,mode,store,video,root:uploadDir,canRender,checkOwner:async checked=>checked===id});
+  }catch(error){
+   if(!res.destroyed)return res.type('html').send(quickRemixSeo.resultPage(pkg,{reason:error.quickRemixStatus?error.message:'Original media or rendering unavailable.'}));
+   return;
+  }
+  if(res.destroyed){await prepared.cleanup();prepared=null;return;}
+  const token=crypto.randomBytes(24).toString('hex');
+  const timer=setTimeout(()=>{if(remixResult?.token===token)void clearRemixResult().catch(()=>{});},600000);
+  timer.unref();
+  remixResult={token,id,sessionId:req.sessionID,prepared,timer,expires:Date.now()+600000};
+  prepared=null;
+  return res.type('html').send(quickRemixSeo.resultPage(pkg,{token}));
  }catch(error){
-  try{if(prepared)await prepared.cleanup();}catch{}finally{ownedHdBusy=false;}
-  if(!res.headersSent&&!res.destroyed)res.status(error.quickRemixStatus||422).type('text').send(error.quickRemixStatus?error.message:'Preparation unavailable: check original media, YouTube authorization, quota and renderer availability.');
- }
+  if(prepared)await prepared.cleanup().catch(()=>{});
+  if(!res.headersSent&&!res.destroyed)res.status(422).type('text').send('Preparation unavailable: check ownership, YouTube authorization and quota.');
+ }finally{ownedHdBusy=false;}
+});
+app.get('/quick-remix/media/:token',cloudOwnerSession,async(req,res)=>{
+ res.set('Cache-Control','private, no-store');res.set('Referrer-Policy','no-referrer');
+ const result=remixResult;
+ if(!result||result.sessionId!==req.sessionID||result.token!==req.params.token||Date.now()>=result.expires)return res.status(404).send('Private video expired. Prepare it again.');
+ if(ownedHdBusy)return res.status(409).send('A preview is already active.');
+ ownedHdBusy=true;clearTimeout(result.timer);remixResult=null;
+ res.download(result.prepared.output,'saevond-remix-'+result.id+'.mp4',{dotfiles:'allow'},async error=>{
+  try{await result.prepared.cleanup();}catch{}finally{ownedHdBusy=false;}
+  if(error&&!res.headersSent)res.status(503).send('Video transfer unavailable. Prepare it again.');
+ });
 });
 app.get('/youtube-hd-preview',admin,(_req,res)=>{
  res.set('Cache-Control','private, no-store');
