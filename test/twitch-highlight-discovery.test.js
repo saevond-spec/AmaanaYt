@@ -942,3 +942,13 @@ test('creator-excluded archive cannot reopen through direct or scheduled scans',
  assert.equal((await h.discovery.scanVod(vod)).status,'owner_excluded');
  assert.equal(h.calls.clipList,0);assert.equal(h.enqueuedClips.length,0);assert.equal(h.enqueued.length,0);
 });
+
+
+test('empty offline heartbeats verify stream without redundant persistence',async()=>{
+ const h=harness({liveBroadcast:null,initialState:{lastScannedAt:{},liveSessions:{}},
+  video:{verifyGameplay:async()=>({}),inspectMedia:async()=>({})}});
+ assert.equal((await h.discovery.runLive()).status,'not_live');
+ assert.equal((await h.discovery.runLive()).status,'not_live');
+ assert.equal(h.calls.liveLookups,2);
+ assert.equal(h.calls.stateSaves,0);
+});

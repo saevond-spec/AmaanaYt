@@ -802,7 +802,9 @@ function createTwitchHighlightDiscovery({
           result.liveSessionsPruned = (result.liveSessionsPruned || 0) + 1;
         }
       }
-      await saveState();
+      // No ended sessions means nothing was changed by this offline scan.
+      // Avoid a redundant database write on every idle heartbeat.
+      if (endedSessions.length) await saveState();
       result.status = 'not_live';
       return result;
     }
