@@ -420,7 +420,8 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     const japaneseQuality=choice.language==='ja'
       ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
     if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
-      sourceWidth: image.width, sourceHeight: image.height, ...(creative?{styleId:creative.selected}:{}) });
+      sourceWidth: image.width, sourceHeight: image.height, ...(creative?{styleId:creative.selected}:{}),
+      ...(sourceQuality?.composition?{placement:sourceQuality.composition.placement}:{}) });
     const output = await fs.readFile(outputPath);
     const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
     if(sourceQuality){

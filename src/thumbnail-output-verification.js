@@ -50,4 +50,28 @@ function thumbnailSourceSignal(gray,width=64,height=36){
  return {luminanceSpread,edgeFraction,nonBlankSignal:luminanceSpread>=32&&edgeFraction>=.015,
   semanticGameplayVerified:false,visualQualityVerified:false};
 }
-module.exports={jpegGeometry,verifyThumbnailOutput,thumbnailSourceSignal};
+// Compare two safe panel regions using decoded luminance and local gradients.
+ // Edge density is a proxy for visual detail, not a subject detector.
+function thumbnailCompositionSignal(gray,width=64,height=36){
+ if(!Buffer.isBuffer(gray)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||
+    width<32||height<18||gray.length!==width*height)throw Error('Invalid thumbnail composition sample');
+ const measure=(top,bottom)=>{
+  let sum=0,squared=0,n=0,edges=0,pairs=0;
+  const xEnd=Math.floor(width*.78);
+  for(let y=top;y<bottom;y++)for(let x=0;x<xEnd;x++){
+   const i=y*width+x,v=gray[i];sum+=v;squared+=v*v;n++;
+   if(x){pairs++;if(Math.abs(v-gray[i-1])>=18)edges++;}
+   if(y>top){pairs++;if(Math.abs(v-gray[i-width])>=18)edges++;}
+  }
+  const deviation=Math.sqrt(Math.max(0,squared/n-(sum/n)**2));
+  const edgeFraction=edges/Math.max(1,pairs);
+  return {edgeFraction:Number(edgeFraction.toFixed(4)),luminanceDeviation:Number(deviation.toFixed(2)),
+   clutter:Number((.75*edgeFraction+.25*Math.min(1,deviation/64)).toFixed(4))};
+ };
+ const upper=measure(Math.floor(height*.045),Math.ceil(height*.345));
+ const lower=measure(Math.floor(height*.655),Math.ceil(height*.955));
+ // Require a meaningful gain to change the established bottom-left layout.
+ const placement=upper.clutter+.10<lower.clutter?'top_left':'bottom_left';
+ return {placement,upper,lower,method:'local_luminance_gradient_v1',subjectRecognitionVerified:false};
+}
+module.exports={jpegGeometry,verifyThumbnailOutput,thumbnailSourceSignal,thumbnailCompositionSignal};

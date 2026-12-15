@@ -406,7 +406,8 @@ function thumbnailDimensions(sourceWidth, sourceHeight) {
 // Keep headline text away from the bottom-right duration badge. Use the
 // largest feasible one- or two-line layout in a bounded left-aligned panel.
 // This is geometric readability, not a prediction of clicks or visual appeal.
-function thumbnailTextLayout(headline,width=1280,height=720){
+function thumbnailTextLayout(headline,width=1280,height=720,placement='bottom_left'){
+ if(!['bottom_left','top_left'].includes(placement))throw Error('Unsupported thumbnail placement');
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<120||height<90)throw Error('Invalid thumbnail layout dimensions');
  const text=thumbnailHeadline(headline),words=text.split(' ');
  const margin=Math.ceil(width*.05),right=Math.floor(width*.78),available=right-margin;
@@ -422,13 +423,13 @@ function thumbnailTextLayout(headline,width=1280,height=720){
  }).filter(x=>x.scale>=1).sort((a,b)=>b.scale-a.scale||a.lines.length-b.lines.length);
  if(!layouts.length)throw Error('Thumbnail headline does not fit safe area');
  const {lines,scale}=layouts[0],textHeight=(lines.length*7+(lines.length-1)*2)*scale;
- const panelHeight=textHeight+pad*2,panelY=height-panelHeight-Math.ceil(height*.045);
+ const panelHeight=textHeight+pad*2,panelY=placement==='top_left'?Math.ceil(height*.045):height-panelHeight-Math.ceil(height*.045);
  return {lines,scale,x:margin,y:panelY+pad,panelY,panelHeight,
   panelWidth:right,margin,available,lineWidths:lines.map(l=>lineUnits(l)*scale),glyphHeight:7*scale,
-  mobileGlyphHeightAt320:7*scale*320/width,compositionVersion:2};
+  mobileGlyphHeightAt320:7*scale*320/width,placement,compositionVersion:3};
 }
-function thumbnailOverlay(headline,width=1280,height=720,{styleId=null}={}){
- const layout=thumbnailTextLayout(headline,width,height);
+function thumbnailOverlay(headline,width=1280,height=720,{styleId=null,placement='bottom_left'}={}){
+ const layout=thumbnailTextLayout(headline,width,height,placement);
  const pixels=Buffer.alloc(width*height*4);
  const {lines,scale,x,y,panelY,panelHeight,panelWidth}=layout;
  const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
@@ -487,13 +488,15 @@ async function inspectThumbnailSource(inputPath){
   const sample=path.join(dir,'gray.raw');
   await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
    '-vf','scale=64:36:flags=area,format=gray','-frames:v','1','-threads','1','-f','rawvideo',sample],15000);
-  const signal=require('./thumbnail-output-verification').thumbnailSourceSignal(await fs.promises.readFile(sample));
+  const gray=await fs.promises.readFile(sample);
+  const {thumbnailSourceSignal,thumbnailCompositionSignal}=require('./thumbnail-output-verification');
+  const signal=thumbnailSourceSignal(gray);
   if(!signal.nonBlankSignal)throw Object.assign(Error('Thumbnail source is flat or lacks sufficient image detail'),{status:422});
-  return {width:source.width,height:source.height,hdSourceGeometryVerified:true,...signal};
+  return {width:source.width,height:source.height,hdSourceGeometryVerified:true,...signal,composition:thumbnailCompositionSignal(gray)};
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
-async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null } = {}) {
+async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null, placement='bottom_left' } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
@@ -507,7 +510,7 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
   const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
   if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
-  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height,{styleId}));
+  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height,{styleId,placement}));
   try {
     await runFfmpeg([
       '-filter_complex_threads', '1', '-threads', '1', '-y', '-i', inputPath, '-i', overlayPath,
