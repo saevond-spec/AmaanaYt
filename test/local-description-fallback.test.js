@@ -57,3 +57,22 @@ test('multi-sentence openings preserve every sentence and independently verify o
  assert.equal(localDescriptionEdit({...input,description:[a,'Then '+b,topic].join(' ')}),null);
  assert.equal(localDescriptionEdit({...input,description:[a,topic,'ARC Raiders extraction includes another squad encounter.'].join(' ')}),null);
 });
+
+
+test('deterministic rejection cache is bounded, owner scoped and invalidates on metadata changes',()=>{
+ const {createDescriptionRejectionCache}=require('../src/local-description-fallback');
+ const cache=createDescriptionRejectionCache({maxEntries:2});
+ const owner='UC8C-RJ78JgAYHcNzptz2r7w';
+ const row={videoId:'abcdefghijk',source:{channelId:owner,privacyStatus:'public',title:'ARC Raiders extraction',description:'Existing prose',tags:['ARC Raiders']}};
+ cache.remember(row,owner);
+ assert.equal(cache.has(row,owner),true);
+ assert.equal(cache.has(row,'another-channel'),false);
+ for(const patch of [{description:'Changed prose'},{title:'Changed title'},{tags:['Other']},{privacyStatus:'private'}]){
+  assert.equal(cache.has({...row,source:{...row.source,...patch}},owner),false);
+ }
+ // View counter changes are irrelevant to deterministic description rejection.
+ assert.equal(cache.has({...row,source:{...row.source,viewCount:'500'}},owner),true);
+ cache.remember({...row,videoId:'abcdefghij2'},owner);
+ cache.remember({...row,videoId:'abcdefghij3'},owner);
+ assert.equal(cache.size(),2);assert.equal(cache.has(row,owner),false);
+});
