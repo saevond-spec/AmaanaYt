@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const { descriptionChapters } = require('./seo-package');
 const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample } = require('./video');
-const { verifyThumbnailOutput } = require('./thumbnail-output-verification');
+const { verifyThumbnailOutput, compareThumbnailReadback, fetchPublicThumbnailReadback } = require('./thumbnail-output-verification');
 const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
 const { findMetadataConflicts } = require('./metadata-uniqueness');
@@ -470,6 +470,20 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     }
     if(intent&&!await store.finishThumbnailIntent(intent,'accepted')){
       return {state:'skipped',reason:'Thumbnail upload accepted but durable receipt requires reconciliation',quality};
+    }
+    if(strictSource){
+      // An accepted upload remains accepted even if CDN propagation is delayed.
+      // Readback never issues a second upload or a YouTube Data API request.
+      try{
+        const sample=require('./video').thumbnailReadbackSample;
+        const observed=path.join(directory,'public-readback.jpg');
+        await fs.writeFile(observed,await fetchPublicThumbnailReadback(videoId,{fetchImpl}));
+        const receipt=compareThumbnailReadback(await sample(inputPath),await sample(outputPath),await sample(observed));
+        quality.publicReadback={...receipt,checkedAt:new Date().toISOString()};
+        quality.publicationVerified=receipt.publicationVerified;
+      }catch{
+        quality.publicReadback={state:'public_cdn_unavailable',publicationVerified:false,checkedAt:new Date().toISOString()};
+      }
     }
     return { state: 'applied', headline, selection: choice.selection, quality };
   } finally {
