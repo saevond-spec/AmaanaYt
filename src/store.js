@@ -252,6 +252,8 @@ const getMonetizationInventory = () => getEncryptedState('channel_monetization_i
 const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
 const getShortsConnection = () => getEncryptedState('youtube_shorts_connection_v1');
+const getPendingShortsGrant = () => getEncryptedState('youtube_shorts_pending_grant_v1');
+const savePendingShortsGrant = value => saveEncryptedState('youtube_shorts_pending_grant_v1', value);
 const saveShortsConnection = value => saveEncryptedState('youtube_shorts_connection_v1', value);
 async function claimShortsUpload(id,value){
   await init();
@@ -2704,7 +2706,7 @@ module.exports = {
   ping,
   saveTokens,
   getTokens,
-  getShortsConnection, saveShortsConnection, claimShortsUpload, saveShortsUpload, getShortsUpload,
+  getPendingShortsGrant, savePendingShortsGrant, getShortsConnection, saveShortsConnection, claimShortsUpload, saveShortsUpload, getShortsUpload,
   saveMonetizationInventory,
   getMonetizationInventory,
   saveTwitchTokens,
