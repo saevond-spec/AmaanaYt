@@ -8,6 +8,11 @@ const helmet = require('helmet');
 const multer = require('multer');
 const store = require('./store');
 const youtube = require('./youtube');
+const { google } = require('googleapis');
+const shortsChannel = require('./shorts-channel').createShortsChannel({
+  store, clientFactory:()=>new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,new URL('/oauth2/callback',process.env.BASE_URL).toString()),
+  serviceFactory:client=>require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store)
+});
 const twitch = require('./twitch');
 const { createTwitchVodDiscovery } = require('./twitch-vod-discovery');
 const { createStreamMetadataAutopilot } = require('./twitch-stream-metadata');
@@ -1408,6 +1413,7 @@ app.get('/api/tiktok/status', admin, async (_req, res, next) => {
 app.get('/auth/google', admin, async (req, res, next) => {
   try {
     const state = crypto.randomBytes(24).toString('hex');
+    delete req.session.shortsOAuthState;
     req.session.oauthState = state;
     res.redirect(await youtube.authorizationUrl(state));
   } catch (error) {
@@ -1415,8 +1421,43 @@ app.get('/auth/google', admin, async (req, res, next) => {
   }
 });
 
+app.get('/auth/google/shorts', admin, async (req,res,next)=>{
+  try {
+    delete req.session.oauthState;
+    const state=crypto.randomBytes(24).toString('hex');
+    req.session.shortsOAuthState=state;
+    res.redirect(await shortsChannel.authorizationUrl(state));
+  } catch(error){next(error);}
+});
+app.get('/api/youtube/shorts/status',admin,async(_req,res,next)=>{
+  try {res.set('Cache-Control','no-store');res.json(await shortsChannel.status());}catch(error){next(error);}
+});
+app.post('/api/youtube/shorts/uploads',admin,upload.single('video'),async(req,res,next)=>{
+  try {
+    if(!req.file)return res.status(400).json({error:'A video file is required'});
+    const b=req.body;
+    if(!['true','false'].includes(b.madeForKids))return res.status(400).json({error:'Explicit madeForKids declaration required'});
+    const receipt=await shortsChannel.uploadPrivate({requestId:b.requestId,expectedId:b.channelId,filePath:req.file.path,title:b.title,description:b.description,madeForKids:b.madeForKids==='true'});
+    res.status(201).json(receipt);
+  }catch(error){next(error);}finally{if(req.file)fs.unlink(req.file.path,()=>{});}
+});
+app.get('/api/youtube/shorts/uploads/:id',admin,async(req,res,next)=>{
+  try {
+    if(!/^[a-f0-9-]{36}$/i.test(req.params.id))return res.status(400).json({error:'Invalid request ID'});
+    const receipt=await store.getShortsUpload(req.params.id);
+    if(!receipt)return res.status(404).json({error:'No upload receipt'});
+    res.json(receipt);
+  }catch(error){next(error);}
+});
 app.get('/oauth2/callback', async (req, res, next) => {
   try {
+    if(req.query.state && req.query.state===req.session.shortsOAuthState){
+      delete req.session.shortsOAuthState;
+      if(!req.session.adminAuthenticated)return res.status(401).send('Unlock dashboard before connecting Shorts.');
+      if(!req.query.code)return res.status(400).send('Google did not return an authorization code.');
+      await shortsChannel.exchangeCode(req.query.code);
+      return res.redirect('/?shorts=connected');
+    }
     if (!req.query.state || req.query.state !== req.session.oauthState) return res.status(400).send('Invalid OAuth state. Return to the dashboard and try connecting again.');
     if (!req.query.code) return res.status(400).send('Google did not return an authorization code.');
     await youtube.exchangeCode(req.query.code);
