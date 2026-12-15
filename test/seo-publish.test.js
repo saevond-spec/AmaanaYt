@@ -1172,3 +1172,28 @@ test('Muse skips tag-only and whitespace-only writes on the target channel witho
  assert.match(result.reason,/No substantive title or description change/);
  assert.equal(writes,0);assert.equal(applied,0);
 });
+
+
+test('exhausted edit budget defers before any live YouTube metadata or identity request', async () => {
+ const row=item();let reads=0,writes=0;
+ const store={getSeoVideo:async()=>row,seoUpdatesToday:async()=>Number.MAX_SAFE_INTEGER,
+  getSeoSyncState:async()=>({channelId:'channel-1'}),markSeoAutoResult:async()=>{writes++;}};
+ const unexpected=async()=>{reads++;throw Error('budget must prevent this request');};
+ const publisher=createSeoPublisher({store,youtube:{ownedChannel:unexpected,getVideo:unexpected,
+  assertTargetChannel:unexpected,updateVideoSeo:unexpected},logger:{info(){},warn(){}}});
+ const result=await publisher.publishVideo(row.videoId);
+ assert.equal(result.state,'deferred');assert.equal(result.deferred,true);
+ assert.equal(reads,0);assert.equal(writes,0);
+});
+test('local quota reserve denial stops publication batch without falsely declaring a provider quota block',async()=>{
+ const row=item();let reads=0,attempts=0;
+ const reserve=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:Date.now()+3600000});
+ const store={getSeoVideo:async()=>{attempts++;return row;},getSeoSyncState:async()=>({channelId:'channel-1'}),
+  listSeoAutoCandidates:async()=>[row,{...row,videoId:'abcdefghij2'}],markSeoAutoResult:async()=>{}};
+ const youtube={ownedChannel:async()=>({id:'channel-1'}),getVideo:async()=>{reads++;throw reserve;},
+  assertTargetChannel:async()=>assert.fail('must not reach identity assertion'),updateVideoSeo:async()=>assert.fail('must not write')};
+ const publisher=createSeoPublisher({store,youtube,logger:{info(){},warn(){}}});
+ const r=await publisher.publishPending(2);
+ assert.equal(r.processed,1);assert.equal(r.localQuotaDeferred,true);assert.equal(r.quotaBlocked,false);
+ assert.equal(r.localQuotaRetryAt,reserve.localQuotaRetryAt);assert.equal(reads,1);assert.equal(attempts,1);
+});
