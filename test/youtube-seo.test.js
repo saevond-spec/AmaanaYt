@@ -4,6 +4,14 @@ const fs = require('node:fs');
 const { google } = require('googleapis');
 const store = require('../src/store');
 const youtube = require('../src/youtube');
+ // Mocked API tests must also isolate the shared persistent quota guard.
+ test.beforeEach(t=>{
+  const get=store.getYoutubeDataApiQuotaBlock,record=store.recordYoutubeQuotaAttempt;
+  store.getYoutubeDataApiQuotaBlock=async()=>null;
+  store.recordYoutubeQuotaAttempt=async()=>{};
+  t.after(()=>{store.getYoutubeDataApiQuotaBlock=get;store.recordYoutubeQuotaAttempt=record;});
+ });
+
 
 test('catalog metadata request includes statistics needed for view-count triage', async (t) => {
   const oldYoutube = google.youtube;
