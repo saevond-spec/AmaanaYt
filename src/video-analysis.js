@@ -40,8 +40,25 @@ function validateAnalysis(raw, durationSeconds, model) {
     return seconds !== null && detail && (durationSeconds == null || seconds < durationSeconds)
       ? [{ time: item.time, detail, approximate: true }] : [];
   }).slice(0, 8);
+  // Advisory selections only. Model timestamps and confidence are not media receipts.
+  const gameplayHighlights = [];
+  const seenHighlights = new Set();
+  const eventTypes = new Set(['clutch', 'combat', 'comeback', 'rare_loot', 'funny', 'unexpected', 'skill']);
+  for (const item of (Array.isArray(raw.gameplayHighlights) ? raw.gameplayHighlights.slice(0, 24) : [])) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const start = secondsFromClock(item.start), end = secondsFromClock(item.end);
+    const type = String(item.type || '').toLowerCase();
+    const evidence = clean(item.evidence, 240), hook = clean(item.hook, 120), payoff = clean(item.payoff, 180);
+    if (!eventTypes.has(type) || start === null || end === null || end - start < 5 || end - start > 60 ||
+        !Number.isFinite(durationSeconds) || end > durationSeconds || !evidence || !hook || !payoff ||
+        seenHighlights.has(start + ':' + end)) continue;
+    seenHighlights.add(start + ':' + end);
+    gameplayHighlights.push({ startSeconds: start, endSeconds: end, type, evidence, hook, payoff,
+      approximate: true, mediaVerified: false });
+  }
   return {
     summary, spokenSummary: clean(raw.spokenSummary, 1000), topics, moments,
+    gameplayHighlights: gameplayHighlights.slice(0, 5),
     speakerTone: clean(raw.speakerTone, 120), audience: clean(raw.audience, 200),
     entities: list(raw.entities, 15), keywords: list(raw.keywords, 15), visualContext,
     primaryKeyword: clean(raw.primaryKeyword, 59),
@@ -90,7 +107,8 @@ topics (array), moments (array of {time in MM:SS or HH:MM:SS, detail}), speakerT
 entities (array), keywords (array of phrases actually supported), visualContext,
 primaryKeyword, secondaryKeywords (array), category, tags (array).
 Do not invent a transcript, quotes, gameplay outcomes, or things outside the video. Indicate uncertainty in the summary.
-Moment times are approximate suggestions for human review, never verified chapter or clip timestamps. JSON only.`;
+For gaming videos, optionally return gameplayHighlights (array of at most five chronological {start, end, type, evidence, hook, payoff} objects). Use MM:SS or HH:MM:SS for start and end, 5–60 seconds per candidate, with type one of clutch, combat, comeback, rare_loot, funny, unexpected, skill. Select only exceptional moments with observable setup and payoff, not ordinary gameplay, unsupported kills, or excitement alone. Evidence must describe the actual visible or audible event. Return an empty array when evidence is insufficient. Do not estimate virality or invent events.
+Moment and highlight times are approximate suggestions for review, never verified chapter or clip timestamps. JSON only.`;
   const send = async (requestedModel) => {
     await beforeRequest();
     return fetchImpl(
