@@ -30,6 +30,16 @@ function validateSignedForm({origin,folder,token,sessionId,secret,now=Date.now()
  if(!Number.isFinite(age)||age<0||age>1200000)return error;
  try{return sameState(signature,formSignature(ts+'.'+nonce,sessionId,secret))?null:error;}catch{return error;}
 }
+// A cross-origin form cannot set this non-simple header or send JSON.
+// This route is same-origin only, with no CORS grant and an owner session.
+function validateJsonConnect({origin,fetchSite,header,contentType,folder,key}){
+ if(origin&&origin!=='null'&&origin!=='https://amaana-yt.onrender.com')return 'foreign_origin';
+ if(fetchSite&&fetchSite!=='same-origin'&&fetchSite!=='none')return 'foreign_fetch';
+ if(header!=='amaana-owner-connect-v1'||typeof contentType!=='string'||!/^application\/json(?:\s*;|$)/i.test(contentType))return 'invalid_transport';
+ if(folder!==true)return 'folder_confirmation_required';
+ if(!validKey(key))return 'invalid_app_key';
+ return null;
+}
 function newFormToken(){return randomBytes(32).toString('base64url');}
 function validateForm({origin,folder,token,expected,createdAt,now=Date.now()}){
  if(folder!=='yes')return 'Confirm that this is your dedicated App Folder application.';
@@ -48,4 +58,4 @@ async function exchange({pending,state,code,now=Date.now(),fetcher=fetch}){
  if(scopes.length!==SCOPES.length||!SCOPES.every(x=>scopes.includes(x))||typeof data.refresh_token!=='string'||!data.refresh_token||data.refresh_token.length>4096)throw Error('Required read-only renewable grant unavailable');
  return {key:pending.key,refresh:data.refresh_token,appFolderConfirmed:true,connectedAt:new Date(now).toISOString()};
 }
-module.exports={begin,exchange,REDIRECT,SCOPES,validKey,newFormToken,validateForm,signForm,validateSignedForm};
+module.exports={begin,exchange,REDIRECT,SCOPES,validKey,newFormToken,validateForm,signForm,validateSignedForm,validateJsonConnect};
