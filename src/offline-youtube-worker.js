@@ -54,7 +54,8 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    report.quotaStatusKnown=quotaEvidence.known;
    report.queue={seoPending:safeCount(queue?.total),seoRunnable:safeCount(queue?.runnableNow),seoDeferred:safeCount(queue?.retryDeferred),seoGenerating:safeCount(queue?.generating),seoExcluded:safeCount(queue?.excluded),seoApplied:safeCount(counts?.appliedTotal),monetizationDiscovered:safeCount(inventory?.totalDiscovered),monetizedVerified:safeCount(inventory?.monetized),monetizationEligibleOff:safeCount(inventory?.eligibleOff),monetizationUnverified:safeCount(inventory?.unverified),monetizationInventoryComplete:inventory?.inventoryComplete===true};
    const resumeAt=block?block.blockedUntil+(/daily quota/i.test(block.reason||'')?60000:0):0;
-   report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
+   // Omit the timestamp when unknown: existing consumers treat null as confirmed clear.
+   if(quotaEvidence.known)report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
    // Private metadata preparation is local-only, bounded and separate from
    // public dispatch. Respect pause, offline state and the existing full-drain mode.
    if(state.enabled!==false&&channelWide&&typeof store.reviewPrivateCatalog==='function'){
