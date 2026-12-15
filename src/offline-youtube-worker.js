@@ -6,17 +6,26 @@ const {createCooperativeWorkers}=require('./offline-gemma-workers');
 const {recoverLocalDraft,RECOVERY_VERSION}=require('./offline-evidence-recovery');
 const TARGET='UC8C-RJ78JgAYHcNzptz2r7w';
 const CAMPAIGN_TARGET=1000,MAX_BATCH=100,LOCAL_BUDGET_MS=60000,INTERVAL=5*60*1000,MAX_LIVE_AGE=12*60*1000;
-function offlineMode(live,now){
+function streamAdmission(live,now){
  const age=now-Date.parse(live?.lastLiveRunAt||'');
- if(!Number.isFinite(age)||age<0||age>MAX_LIVE_AGE||live.lastLiveRunError||live.liveRunning||live.lastLiveRunResult?.notConnected)return 'stream_status_unverified';
- if(live.lastLiveRunResult?.live===true)return 'twitch_live';
- return live.lastLiveRunResult?.status==='not_live'&&live.lastLiveRunResult?.live===false?'offline':'stream_status_unverified';
+ const evidenceAgeMs=Number.isFinite(age)&&age>=0?age:null;
+ const result=(mode,reason)=>({mode,reason,evidenceAgeMs,scanRunning:live?.liveRunning===true});
+ if(live?.liveRunning)return result('stream_status_unverified','scan_in_progress');
+ if(live?.lastLiveRunError)return result('stream_status_unverified','scan_failed');
+ if(live?.lastLiveRunResult?.notConnected)return result('stream_status_unverified','not_connected');
+ if(!Number.isFinite(age)||age<0)return result('stream_status_unverified','missing_or_invalid_timestamp');
+ if(age>MAX_LIVE_AGE)return result('stream_status_unverified','stale_observation');
+ if(live.lastLiveRunResult?.live===true)return result('twitch_live','live_confirmed');
+ if(live.lastLiveRunResult?.status==='not_live'&&live.lastLiveRunResult?.live===false)return result('offline','offline_confirmed');
+ return result('stream_status_unverified','unconfirmed_scan_result');
 }
+function offlineMode(live,now){return streamAdmission(live,now).mode;}
 function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,liveStatus,env=process.env,now=Date.now,logger=console,quotaBlock=getYouTubeDataApiQuotaBlock}){
  const enabled=env.AMAANA_OFFLINE_YOUTUBE_WORKER==='true';
  const channelWide=env.AMAANA_CHANNEL_WIDE_COVERAGE==='true';
  const fullDrain=channelWide&&env.AMAANA_FULL_PUBLIC_DRAIN==='true';
  const team=createCooperativeWorkers({store,env,now});
+ let retryTimer=null,retryCount=0,windowStarted=null;
  let running=false,timer=null,lastStart=null,last={enabled,mode:enabled?'not_checked':'disabled'};
  let continuityLoaded=false,previousReceipt=null;
  async function loadContinuity(){
@@ -34,12 +43,16 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
  }
  const status=()=>({...last,running});
  const safeCount=n=>Number.isSafeInteger(n)&&n>=0?n:null;
- async function run(){
-  if(!enabled||running||lastStart!==null&&now()-lastStart<INTERVAL)return status();
+ async function run(retry=false){
+  if(!enabled||running||(!retry&&windowStarted!==null&&now()-windowStarted<INTERVAL))return status();
+  if(retry===true){if(!timer||retryCount>=2||last.mode!=='stream_status_unverified')return status();retryCount++;}
+  else{windowStarted=now();retryCount=0;if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}}
   running=true;lastStart=now();
   let report={enabled,checkedAt:new Date(lastStart).toISOString(),mode:'checking',localInspected:0,localSaved:0,localDraftsReady:0,inlineRecovered:0,inlineCachedTerms:0,dispatch:[],directYouTubeApiCalls:0};
   async function check(){
-   report.mode=offlineMode(liveStatus(),now());
+   report.streamAdmission=streamAdmission(liveStatus(),now());
+   report.mode=report.streamAdmission.mode;
+   report.databaseAdmission=store.pool?{connections:store.pool.totalCount,idle:store.pool.idleCount,waiting:store.pool.waitingCount}:null;
    if(report.mode!=='offline')return;
    const state=await store.getSeoSyncState();
    if(state?.channelId!==TARGET||!await youtube.isConnected()){report.mode='youtube_identity_unverified';return;}
@@ -274,9 +287,12 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    }catch{report.continuityReceiptSaved=false;}
    finally{running=false;last=report;logger.info(JSON.stringify({event:'amaana_offline_youtube_queue',...report}));}
   }
+  if(timer&&report.mode==='stream_status_unverified'&&report.streamAdmission?.reason==='scan_in_progress'&&retryCount<2&&!retryTimer){
+   retryTimer=setTimeout(()=>{retryTimer=null;void run(true);},15000);retryTimer.unref?.();
+  }
   return status();
  }
  function start(){if(!enabled||timer)return;timer=setInterval(()=>{void run();},INTERVAL);timer.unref?.();const initial=setTimeout(()=>{void run();},15000);initial.unref?.();}
  return {start,run,status};
 }
-module.exports={createOfflineYoutubeWorker,offlineMode,TARGET};
+module.exports={createOfflineYoutubeWorker,offlineMode,streamAdmission,TARGET};
