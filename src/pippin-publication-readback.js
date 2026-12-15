@@ -3,6 +3,9 @@ const {receiptMatches,publicReceipt}=require('./approved-evidence-publication');
 const {getYouTubeDataApiQuotaBlock,callYouTubeDataApi}=require('./youtube-quota');
 const ID='47053ed9-ec05-4f59-a68e-54c2e947090a',CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 function valid(d){return receiptMatches(d)&&/^[A-Za-z0-9_-]{11}$/.test(d.youtubeVideoId||'')&&d.publicationStatus==='published'&&d.previewPublicReadback===true&&d.status!=='excluded_by_owner'&&!d.youtubeUploadIntentId;}
+function catalogClassification(catalog){
+ return !catalog?'missing_catalog_record':catalog.source?.channelId!==CHANNEL?'catalog_channel_mismatch':catalog.source?.privacyStatus!=='public'?'catalog_visibility_mismatch':!Number.isFinite(Date.parse(catalog.source?.publishedAt||''))?'catalog_date_missing':'catalog_public_match';
+}
 function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=getYouTubeDataApiQuotaBlock,callApi=callYouTubeDataApi}){
  let busy=false,next=0;
  async function run(){
@@ -10,6 +13,23 @@ function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=ge
   busy=true;next=now+300000;
   try{
    const d=await store.getDraft(ID);
+   // The local lane has its own admission and never consumes YouTube quota.
+   if(typeof store.claimPippinLocalHour==='function')try{
+    if(await store.claimPippinLocalHour(new Date(now).toISOString().slice(0,13))){
+     let catalogState='not_checked',state='no_completed_receipt',receiptVideoId=null;
+     if(valid(d)){
+      const catalog=await store.getSeoVideo(d.youtubeVideoId);
+      const current=await store.getDraft(ID);
+      if(valid(current)&&current.youtubeVideoId===d.youtubeVideoId){
+       state='local_receipt_observed';receiptVideoId=d.youtubeVideoId;
+       catalogState=catalogClassification(catalog);
+      }else state='receipt_changed';
+     }
+     const local={state,catalogState,receiptVideoId,checkedAt:new Date(clock()).toISOString(),liveVisibilityVerified:false,additionalYoutubeApiCalls:0,automaticBinding:false,automaticRetry:false,publication:false};
+     await store.savePippinLocalReport(local);
+     logger.info?.(JSON.stringify({event:'amaana_pippin_local_audit',state,catalogState,checkedAt:local.checkedAt,additionalYoutubeApiCalls:0,liveVisibilityVerified:false}));
+    }
+   }catch{logger.warn?.('Pippin local audit unavailable');}
    if(!valid(d))return {state:'no_completed_receipt'};
    if(await quotaBlock(store,now))return {state:'quota_hold'};
    if(!await youtube.isConnected())return {state:'authorization_required'};
@@ -32,7 +52,7 @@ function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=ge
     if(!valid(current)||current.youtubeVideoId!==id){state='receipt_changed';publicVideoId=null;}
     else{
      const catalog=await store.getSeoVideo(id);
-     catalogState=!catalog?'missing_catalog_record':catalog.source?.channelId!==CHANNEL?'catalog_channel_mismatch':catalog.source?.privacyStatus!=='public'?'catalog_visibility_mismatch':!Number.isFinite(Date.parse(catalog.source?.publishedAt||''))?'catalog_date_missing':'catalog_public_match';
+     catalogState=catalogClassification(catalog);
     }
    }catch{catalogState='catalog_read_unavailable';}
    const report={state,catalogState,readbackMethod:'minimal_snippet_status',receiptVideoId:state==='receipt_changed'?null:id,checkedAt:new Date(clock()).toISOString(),historicalReceipt:true,currentPublicVerified:state==='public_verified',publicVideoId,automaticBinding:false,automaticRetry:false,publication:false};
@@ -42,6 +62,10 @@ function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=ge
    return {state};
   }catch{return {state:'unavailable'};}finally{busy=false;}
  }
- return {run,status:async()=>await store.getPippinReport()||{state:'awaiting_first_check',currentPublicVerified:false}};
+ return {run,status:async()=>{
+  const live=await store.getPippinReport()||{state:'awaiting_first_check',currentPublicVerified:false};
+  const local=typeof store.getPippinLocalReport==='function'?await store.getPippinLocalReport():null;
+  return {...live,localAudit:local};
+ }};
 }
 module.exports={createPippin,valid};
