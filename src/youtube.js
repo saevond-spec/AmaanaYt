@@ -501,7 +501,7 @@ async function lumenReachReport(){
   return {state:created.data?.id?'report_job_created':'job_creation_unverified'};
  }
  const job=jobs[0];
- const reports=await reporting.jobs.reports.list({jobId:job.id,pageSize:50},{timeout:15000});
+ const reports=await reporting.jobs.reports.list({jobId:job.id,pageSize:50,startTimeAtOrAfter:new Date(Date.now()-8*86400000).toISOString()},{timeout:15000});
  if(reports.data.nextPageToken)return {state:'report_inventory_incomplete'};
  const latest=(reports.data.reports||[]).filter(r=>r.jobId===job.id&&r.id&&r.downloadUrl&&
    Number.isFinite(Date.parse(r.startTime))&&Date.parse(r.endTime)-Date.parse(r.startTime)===86400000)
@@ -515,8 +515,21 @@ async function lumenReachReport(){
  const response=await fetch(url.toString(),{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
  const csv=await readBoundedCsv(response);
  // Reporting dates are Pacific calendar dates, including UTC offset changes.
- const reportDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(latest.startTime));
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(latest.startTime));
+ const dateFields=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+ const reportDay=dateFields.year+'-'+dateFields.month+'-'+dateFields.day;
  return {state:'ready',csv,date:reportDay,reportId:latest.id};
+}
+
+// One targeted video/day sample, all traffic (not impression-origin watch time).
+async function lumenReachWatchTime(videoId,date){
+ if(!/^[A-Za-z0-9_-]{11}$/.test(videoId)||require('./lumen-reach-feedback').day(date)!==date||!await hasAnalyticsReadAccess())return null;
+ const auth=await oauthClient(),analytics=google.youtubeAnalytics({version:'v2',auth});
+ const r=await analytics.reports.query({ids:'channel==MINE',filters:'video=='+videoId,startDate:date,endDate:date,
+  metrics:'views,estimatedMinutesWatched,averageViewDuration'},{timeout:15000});
+ const row=r.data?.rows?.[0];
+ if(!Array.isArray(row)||row.length!==3||row.some(v=>v===null||v===''||!Number.isFinite(Number(v))||Number(v)<0))return null;
+ return {views:Number(row[0]),watchTimeMinutes:Number(row[1]),averageViewDurationSeconds:Number(row[2]),scope:'all_traffic'};
 }
 
 async function videoQualityReports(videoId, startDate, endDate) {
@@ -734,7 +747,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, googleSearchTraffic, videoQualityReports, lumenReachReport, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, googleSearchTraffic, videoQualityReports, lumenReachReport, lumenReachWatchTime, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
