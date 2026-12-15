@@ -222,6 +222,10 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     catch{report.quotaAccounting={state:'unavailable'};}
    }
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
+   if(state.enabled!==false&&offlineMode(liveStatus(),now())==='offline'){
+    try{report.lumenReach=await require('./lumen-reach-feedback').runLumenReachFeedback({store,youtube,channelId:TARGET,now});}
+    catch{report.lumenReach={state:'report_unavailable',publication:false};}
+   }
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
     if(seo.scheduleOfflineBacklog())report.dispatch.push('seo_backlog');
    }

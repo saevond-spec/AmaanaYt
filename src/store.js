@@ -61,6 +61,16 @@ async function initializeSchema() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(channel_id,video_id)
       );
+      CREATE TABLE IF NOT EXISTS amaana_lumen_reach_runs (
+        channel_id TEXT NOT NULL, run_day DATE NOT NULL, claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(channel_id,run_day)
+      );
+      CREATE TABLE IF NOT EXISTS amaana_lumen_reach_samples (
+        channel_id TEXT NOT NULL, video_id TEXT NOT NULL, sample_day DATE NOT NULL,
+        impressions BIGINT NOT NULL, provider_ctr DOUBLE PRECISION, report_id TEXT NOT NULL, watch_time JSONB,
+        observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(channel_id,video_id,sample_day)
+      );
       CREATE TABLE IF NOT EXISTS amaana_growth_samples (
         channel_id TEXT NOT NULL, subject_id TEXT NOT NULL, sample_day DATE NOT NULL,
         sampled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), views BIGINT NOT NULL,
@@ -2551,6 +2561,38 @@ async function seoReadbackCoverage(channelId) {
 
 // One automatic thumbnail write per owned video, regardless of SEO package
 // regeneration. An interrupted upload remains uncertain until reconciled.
+async function listLumenReachTargets(channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')return [];
+ await init();
+ const r=await pool.query(`SELECT i.video_id AS "videoId" FROM amaana_thumbnail_intents i
+ JOIN amaana_seo_packages p ON p.video_id=i.video_id
+ WHERE i.channel_id=$1 AND i.state='accepted' AND p.source->>'channelId'=$1
+ AND p.source->>'privacyStatus'='public' ORDER BY i.updated_at DESC,i.video_id LIMIT 1000`,[channelId]);
+ return r.rows.map(row=>row.videoId);
+}
+async function claimLumenReachRun(channelId,day){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+ await init();
+ const r=await pool.query(`INSERT INTO amaana_lumen_reach_runs(channel_id,run_day)
+ VALUES($1,$2::date) ON CONFLICT DO NOTHING RETURNING channel_id`,[channelId,day]);
+ return r.rowCount===1;
+}
+async function saveLumenReachRows(channelId,rows,reportId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(rows)||rows.length>1000||
+  typeof reportId!=='string'||reportId.length>256||!reportId)return 0;
+ if(!rows.length)return 0;
+ await init();
+ const r=await pool.query(`INSERT INTO amaana_lumen_reach_samples(channel_id,video_id,sample_day,impressions,provider_ctr,report_id,watch_time)
+ SELECT $1,j."videoId",j.date::date,j.impressions,j."providerCtr",$3,j."watchTime"
+ FROM jsonb_to_recordset($2::jsonb) AS j("videoId" text,date text,impressions bigint,"providerCtr" double precision,"watchTime" jsonb)
+ JOIN amaana_thumbnail_intents i ON i.channel_id=$1 AND i.video_id=j."videoId" AND i.state='accepted'
+ JOIN amaana_seo_packages p ON p.video_id=j."videoId" AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+ WHERE j.impressions>=0 AND (j."providerCtr" IS NULL OR j."providerCtr" BETWEEN 0 AND 100)
+ ON CONFLICT(channel_id,video_id,sample_day) DO UPDATE SET impressions=EXCLUDED.impressions,
+ provider_ctr=EXCLUDED.provider_ctr,report_id=EXCLUDED.report_id,watch_time=COALESCE(EXCLUDED.watch_time,amaana_lumen_reach_samples.watch_time),observed_at=NOW()`,[channelId,JSON.stringify(rows),reportId]);
+ return r.rowCount;
+}
+
 async function claimThumbnailIntent(channelId,videoId,quality){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')||quality?.geometryVerified!==true)throw Error('Invalid thumbnail intent');
   await init();
@@ -2880,6 +2922,9 @@ module.exports = {
   localizationReconciliationCoverage,
   recordLocalizationObservations,
   reserveLocalizationInventoryBatch,
+  listLumenReachTargets,
+  claimLumenReachRun,
+  saveLumenReachRows,
   claimThumbnailIntent,
   finishThumbnailIntent,
   markSeoAutoResult,
