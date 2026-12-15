@@ -69,4 +69,21 @@ function localDescriptionPackage(source,onReject){
   description:edit.description,tags:edit.tags,thumbnails:[],primaryKeyword:'',
   evidence:{scope:'existing_description_reorder_only',footageVerified:false,marketVerified:false}};
 }
-module.exports={localDescriptionEdit,localDescriptionPackage};
+// Rejections are deterministic for identical source metadata. Cache only
+// the generator/independent-verifier rejection, never a transient store
+// failure or a peer-catalog conflict. Process-local and bounded.
+function createDescriptionRejectionCache({maxEntries=5000}={}){
+ const {createHash}=require('node:crypto'),entries=new Map();
+ if(!Number.isSafeInteger(maxEntries)||maxEntries<1||maxEntries>5000)throw Error('Invalid rejection cache bound');
+ function key(item,channelId){
+  const s=item?.source;
+  if(!s||s.channelId!==channelId||s.privacyStatus!=='public'||typeof item.videoId!=='string')return null;
+  return createHash('sha256').update(JSON.stringify([channelId,item.videoId,s.privacyStatus,s.title,s.description,s.tags])).digest('hex');
+ }
+ return {
+  has(item,channelId){const k=key(item,channelId);return k!==null&&entries.has(k);},
+  remember(item,channelId){const k=key(item,channelId);if(k===null)return;entries.delete(k);entries.set(k,true);if(entries.size>maxEntries)entries.delete(entries.keys().next().value);},
+  size(){return entries.size;}
+ };
+}
+module.exports={localDescriptionEdit,localDescriptionPackage,createDescriptionRejectionCache};
