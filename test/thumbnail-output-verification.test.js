@@ -116,3 +116,34 @@ test('Lumen renders actual distinct top and bottom placement JPEGs',async()=>{
   assert.notDeepEqual(await fs.readFile(top),await fs.readFile(bottom));
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('public thumbnail readback distinguishes approved render, unchanged source and unrelated image',()=>{
+ const {compareThumbnailReadback}=require('../src/thumbnail-output-verification');
+ const source=Buffer.alloc(64*36*3,70),candidate=Buffer.alloc(source.length,100);
+ assert.equal(compareThumbnailReadback(source,candidate,Buffer.alloc(source.length,101)).publicationVerified,true);
+ assert.equal(compareThumbnailReadback(source,candidate,source).publicationVerified,false);
+ assert.equal(compareThumbnailReadback(source,candidate,Buffer.alloc(source.length,160)).publicationVerified,false);
+ assert.equal(compareThumbnailReadback(source,source,source).state,'indistinguishable_edit');
+ assert.throws(()=>compareThumbnailReadback(source,candidate,Buffer.alloc(1)),/Invalid RGB sample/);
+});
+test('actual render is distinguishable from source using bounded RGB samples',async()=>{
+ const {thumbnailReadbackSample}=require('../src/video');
+ const {compareThumbnailReadback,fetchPublicThumbnailReadback}=require('../src/thumbnail-output-verification');
+ const {execFileSync}=require('node:child_process'),ffmpeg=require('ffmpeg-static');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-public-thumb-'));
+ try{
+  const input=path.join(dir,'source.png'),output=path.join(dir,'candidate.jpg');
+  execFileSync(ffmpeg,['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x720','-frames:v','1','-threads','1',input],{timeout:20000});
+  await createThumbnailFromImage(input,output,{headline:'FINAL EXTRACTION',styleId:'scifi'});
+  const original=await thumbnailReadbackSample(input),candidate=await thumbnailReadbackSample(output);
+  assert.equal(compareThumbnailReadback(original,candidate,original).publicationVerified,false);
+  assert.equal(compareThumbnailReadback(original,candidate,candidate).publicationVerified,true);
+  const bytes=await fs.readFile(output);
+  const got=await fetchPublicThumbnailReadback('abcdefghijk',{fetchImpl:async(url,options)=>{
+   assert.equal(url,'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg');assert.equal(options.redirect,'error');
+   return new Response(bytes,{headers:{'content-type':'image/jpeg'}});
+  }});
+  assert.deepEqual(got,bytes);
+  await assert.rejects(fetchPublicThumbnailReadback('../invalid',{fetchImpl:async()=>{throw Error('should not fetch');}}),/Invalid video ID/);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
