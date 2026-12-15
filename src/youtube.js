@@ -506,6 +506,21 @@ async function getVideoViews(videoIds) {
   return response.data.items || [];
 }
 
+async function bloomAudienceReport(now){
+  if(!await hasAnalyticsReadAccess())return {state:'analytics_authorization_required',analyticsApiCalls:0};
+  const {audienceQuery,parseAudienceReport}=require('./bloom-audience-report');
+  const query=audienceQuery(now);
+  const auth=await oauthClient();
+  const analytics=google.youtubeAnalytics({version:'v2',auth});
+  try{
+    const response=await analytics.reports.query(query,{timeout:15000,retry:false});
+    return {...(parseAudienceReport(response.data,query)||{state:'report_empty_or_invalid',startDate:query.startDate,endDate:query.endDate}),analyticsApiCalls:1};
+  }catch(error){
+    const code=Number(error?.response?.status||error?.code);
+    return {state:code===401||code===403?'analytics_access_denied':code===429?'analytics_rate_limited':'analytics_unavailable',analyticsApiCalls:1};
+  }
+}
+
 async function orbitTrafficReport(startDate,endDate,channelId='UC8C-RJ78JgAYHcNzptz2r7w'){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid Orbit channel scope');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(endDate)||startDate>endDate)throw Error('Invalid Orbit dates');
@@ -744,7 +759,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, getVideoVisibility, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, orbitTrafficReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, bloomAudienceReport, orbitTrafficReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
