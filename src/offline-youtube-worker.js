@@ -43,9 +43,15 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(report.mode!=='offline')return;
    const state=await store.getSeoSyncState();
    if(state?.channelId!==TARGET||!await youtube.isConnected()){report.mode='youtube_identity_unverified';return;}
-   const [queue,counts,inventory,block]=await Promise.all([
-    store.seoQueueEligibility(TARGET),store.seoCounts(),monetization.inventoryStatus(),quotaBlock(store,now())
+   // Optional network-admission evidence must not prevent local preparation.
+   // Unknown quota is fail-closed for dispatch, never interpreted as available.
+   const [queue,counts,inventory,quotaEvidence]=await Promise.all([
+    store.seoQueueEligibility(TARGET),store.seoCounts(),
+    Promise.resolve().then(()=>monetization.inventoryStatus()).catch(()=>null),
+    Promise.resolve().then(()=>quotaBlock(store,now())).then(block=>({known:true,block}),()=>({known:false,block:null}))
    ]);
+   const block=quotaEvidence.block;
+   report.quotaStatusKnown=quotaEvidence.known;
    report.queue={seoPending:safeCount(queue?.total),seoRunnable:safeCount(queue?.runnableNow),seoDeferred:safeCount(queue?.retryDeferred),seoGenerating:safeCount(queue?.generating),seoExcluded:safeCount(queue?.excluded),seoApplied:safeCount(counts?.appliedTotal),monetizationDiscovered:safeCount(inventory?.totalDiscovered),monetizedVerified:safeCount(inventory?.monetized),monetizationEligibleOff:safeCount(inventory?.eligibleOff),monetizationUnverified:safeCount(inventory?.unverified),monetizationInventoryComplete:inventory?.inventoryComplete===true};
    const resumeAt=block?block.blockedUntil+(/daily quota/i.test(block.reason||'')?60000:0):0;
    report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
@@ -221,6 +227,7 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     try{report.quotaAccounting=await store.youtubeQuotaAttemptSummary(require('./youtube-quota').youtubeQuotaDate(now()));}
     catch{report.quotaAccounting={state:'unavailable'};}
    }
+   if(!report.quotaStatusKnown){report.mode='offline_local_only_quota_unknown';return;}
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
     if(seo.scheduleOfflineBacklog())report.dispatch.push('seo_backlog');
