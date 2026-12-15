@@ -352,6 +352,20 @@ async function updateJapaneseChannelLocalization(expected, edit) {
   };
 }
 
+// Only published threads on verified public videos of the pinned main channel.
+async function sentinelPublicComments(){
+  const channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+  const api=await service();
+  const r=await api.commentThreads.list({part:['snippet'],allThreadsRelatedToChannelId:channelId,maxResults:25,order:'time',moderationStatus:'published',textFormat:'plainText',fields:'nextPageToken,items(snippet(videoId,topLevelComment(id,snippet(textDisplay,publishedAt))))'});
+  if(!Array.isArray(r.data?.items))throw Error('Unexpected comment response');
+  const threads=r.data.items.slice(0,25);
+  const ids=[...new Set(threads.map(t=>t.snippet?.videoId).filter(id=>/^[A-Za-z0-9_-]{11}$/.test(id||'')))];
+  if(!ids.length)return [];
+  const v=await api.videos.list({part:['snippet','status'],id:ids,fields:'items(id,snippet(channelId),status(privacyStatus))'});
+  if(!Array.isArray(v.data?.items))throw Error('Unexpected video response');
+  const allowed=new Set(v.data.items.filter(x=>x.snippet?.channelId===channelId&&x.status?.privacyStatus==='public').map(x=>x.id));
+  return threads.filter(t=>allowed.has(t.snippet?.videoId)).map(t=>({videoId:t.snippet.videoId,commentId:t.snippet.topLevelComment?.id,text:t.snippet.topLevelComment?.snippet?.textDisplay,date:t.snippet.topLevelComment?.snippet?.publishedAt}));
+}
 async function ownedChannel() {
   const youtube = await service();
   const response = await youtube.channels.list({ part: ['snippet', 'contentDetails', 'brandingSettings','statistics'], mine: true,
@@ -697,7 +711,7 @@ async function enablePublicBroadcastAds(broadcast) {
   return response.data;
 }
 
-module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
+module.exports = { sentinelPublicComments, isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
