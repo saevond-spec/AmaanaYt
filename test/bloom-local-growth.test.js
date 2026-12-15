@@ -88,3 +88,41 @@ test('official audience report parser rejects empty, malformed and mismatched me
  const r=parseAudienceReport(data,q);assert.equal(r.averageViewPercentage,45.2);assert.equal(r.ctr,null);assert.equal(r.retentionCurve,null);
  for(const bad of [{...data,rows:[]},{...data,rows:[[0,0,0,0]]},{...data,rows:[[100,250,150,NaN]]},{...data,columnHeaders:columnHeaders.slice().reverse()}])assert.equal(parseAudienceReport(bad,q),null);
 });
+
+
+const {growthTargetScenarios}=require('../src/bloom-local-growth');
+test('million-view scenarios use only observed channel counters and distinguish assumptions from forecasts',()=>{
+ const now=Date.parse('2026-12-15T18:00:00Z');
+ const growth={channel:{reportedLifetimeViews:'150000',observedAt:new Date(now).toISOString(),netCounterChange:100,elapsedHours:24}};
+ const r=growthTargetScenarios(growth,now);
+ assert.equal(r.state,'conditional_pace_available');
+ assert.equal(r.remainingViews,850000);
+ assert.equal(r.observedAverageNetViewsPerDay,100);
+ assert.deepEqual(r.scenarios.map(x=>x.daysToTarget),[17000,8500,4250]);
+ assert.deepEqual(r.requiredNetViewsPerDay.map(x=>x.viewsPerDay),[28334,9445,2329]);
+ assert.equal(r.forecastValidated,false);assert.equal(r.automaticEdits,false);
+});
+test('growth scenarios refuse stale, future, missing, negative and implausible evidence',()=>{
+ const now=Date.parse('2026-12-15T18:00:00Z');
+ const baseline={reportedLifetimeViews:'150000',observedAt:new Date(now).toISOString(),netCounterChange:100,elapsedHours:24};
+ for(const change of [null,0,-5,150001,1.5]){
+  const r=growthTargetScenarios({channel:{...baseline,netCounterChange:change}},now);
+  assert.equal(r.scenarios.length,0);
+  assert.equal(r.state,'insufficient_positive_counter_evidence');
+ }
+ for(const age of [-1,49*3600000]){
+  const r=growthTargetScenarios({channel:{...baseline,observedAt:new Date(now-age).toISOString()}},now);
+  assert.equal(r.state,'missing_fresh_baseline');assert.equal(r.remainingViews,null);
+ }
+ assert.equal(growthTargetScenarios({channel:{...baseline,reportedLifetimeViews:'1000001'}},now).state,'target_already_observed');
+ assert.equal(growthTargetScenarios({},now).scenarios.length,0);
+});
+test('Bloom records target scenarios without additional provider calls',async()=>{
+ let report;const now=Date.parse('2026-12-15T18:00:00Z');
+ const store={claimBloomHour:async()=>true,growthTrackingCoverage:async()=>({channel:{reportedLifetimeViews:'150000',
+ observedAt:new Date(now).toISOString(),netCounterChange:200,elapsedHours:48}}),saveBloomReport:async r=>{report=r;}};
+ await createBloom({store,clock:()=>now,logger:{}}).run();
+ assert.equal(report.targetScenarios.observedAverageNetViewsPerDay,100);
+ assert.equal(report.dataApiCalls+report.analyticsApiCalls,0);
+ assert.equal(report.targetScenarios.forecastValidated,false);
+});
