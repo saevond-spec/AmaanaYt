@@ -131,3 +131,15 @@ test('a shared pause propagates the original deadline instead of starting a new 
  });
  assert.equal(calls,0);
 });
+
+test('central method guard records attempts by bucket and stops sibling requests after quota error',async()=>{
+ const {instrumentYouTubeDataApi}=require('../src/youtube-quota');
+ const t=Date.parse('2026-12-14T12:00:00Z'),attempts=[];let persisted=null,called=0;
+ const store={getYoutubeDataApiQuotaBlock:async()=>persisted,saveYoutubeDataApiQuotaBlock:async b=>(persisted=b),
+ recordYoutubeQuotaAttempt:async(...args)=>attempts.push(args)};
+ const client=instrumentYouTubeDataApi({videos:{list:async()=>{called++;return {data:[]};},update:async()=>{called++;throw Error('quotaExceeded');}},search:{list:async()=>{called++;return {};}}},store,{now:()=>t});
+ await client.search.list();await client.videos.list();
+ await assert.rejects(client.videos.update(),/quotaExceeded/);
+ await assert.rejects(client.videos.list(),e=>e.code==='YOUTUBE_DATA_API_QUOTA_PAUSED');
+ assert.equal(called,3);assert.deepEqual(attempts.map(a=>a.slice(1)),[['search.list','search',1],['videos.list','general',1],['videos.update','general',50]]);
+});
