@@ -53,10 +53,13 @@ const scheduledIds = new Set([2,11]);
 const triggerIds = new Set([4,9,10,12,16,20,24]);
 const safeScalar = v => typeof v==='number'&&Number.isFinite(v) || typeof v==='boolean' ||
   typeof v==='string'&&(/^[a-z_]{1,40}$/.test(v)||/^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(v));
-function evaluateRole(def,snap){
+function evaluateRole(def,snap,stamp){
  const [id,name,group,key,expected,mode]=def;
  const source=snap[group];
  let value=key&&source?source[key]:undefined;
+ const offlineGroup=['offline','uploads','campaign','queue','copy','coverage','held'].includes(group);
+ const age=Number.isFinite(stamp)?stamp-Date.parse(snap.offline?.checkedAt||''):null;
+ if(offlineGroup&&age!==null&&(!Number.isFinite(age)||age<0||age>900000))value=undefined;
  let state='unverified';
  if(group==='external') state=mode;
  else if(value===undefined) state='unverified';
@@ -70,6 +73,25 @@ function evaluateRole(def,snap){
    ...(group==='offline'||['uploads','campaign','queue','copy','coverage','held'].includes(group)?{observedAt:snap.offline?.checkedAt||null}:{})};
 }
 // Ranking is advisory; no score can grant a permission or force a write.
+// Explicit evidence handoffs, never dispatches or permission grants.
+function shortsHandoffs(off,native,stamp){
+ const age=stamp-Date.parse(off?.checkedAt||''),fresh=Number.isFinite(age)&&age>=0&&age<=900000;
+ const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+ const p=fresh?off.privateReview:null,u=fresh?off.uploadReconciliation:null;
+ const reviewed=count(p?.reviewed),total=count(p?.total),short=count(p?.shortDurationCandidates),long=count(p?.longSourceCandidates);
+ const privateReady=reviewed!==null&&total!==null&&reviewed<=total&&p?.publication===false;
+ const ambiguous=count(u?.reviewed);
+ const quota=fresh&&off.quotaBlockedUntil===null?'clear_observed':fresh&&Date.parse(off.quotaBlockedUntil)>stamp?'hold':'unverified';
+ return {sourceAt:fresh?off.checkedAt:null,fresh,privateReview:privateReady?{reviewed,total,shortDurationCandidates:short,longSourceCandidates:long,sourceMediaVerified:false}:null,
+  links:[
+   {from:5,to:4,state:privateReady?'metadata_candidates_only':'await_evidence',nextAction:'obtain_authorized_original_media'},
+   {from:4,to:21,state:native?.ready===true?'renderer_ready_no_source_proof':'await_renderer',nextAction:'verify_real_gameplay_render'},
+   {from:21,to:3,state:'await_visual_and_source_verification',nextAction:'require_exact_media_receipt'},
+   {from:6,to:3,state:ambiguous===null?'await_evidence':ambiguous>0?'unresolved_uploads':'no_unresolved_in_receipt',reviewed:ambiguous,nextAction:'never_retry_uncertain_upload'},
+   {from:19,to:3,state:quota,nextAction:'respect_shared_quota'},
+   {from:3,to:9,state:'await_verified_publication',nextAction:'track_only_confirmed_uploads'}
+  ],additionalExternalApiCalls:0,publication:false};
+}
 function rankRoles(roles){
  const stateWeight={blocked:5,unsupported:5,remaining:4,hold_recorded:4,risk:3,unverified:2,observed:1,none_reported:0,no_current_hold:0};
  const impact=id=>id<=10?5:id<=20?4:id<=30?3:2;
@@ -308,9 +330,11 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    localExecution={...localExecution,at,results:{...localExecution?.results,...results},additionalExternalApiCalls:0,publication:false,repairVerified:false};
    logger.info?.(JSON.stringify({event:'amaana_collective_snapshot_execution',at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false}));
   }
-  const roles=definitions.map(d=>({...evaluateRole(d,snap),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
+  const handoffs=shortsHandoffs(off,nat,clock());
+  logger.info?.(JSON.stringify({event:'amaana_shorts_handoffs',...handoffs}));
+  const roles=definitions.map(d=>({...evaluateRole(d,snap,clock()),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
   return {version:3,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
-   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
+   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,handoffs,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
  }
  async function status(){
   if(!assessment||clock()-Date.parse(assessment.checkedAt)>=ASSESSMENT_TTL){
@@ -357,4 +381,4 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  }
  return {start,stop,status,delegate,refreshBacklog};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs};
