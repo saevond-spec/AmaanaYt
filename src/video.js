@@ -550,16 +550,16 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   const {createCanvas,GlobalFonts}=require(path.join(rasterDir,'node_modules','@napi-rs','canvas'));
   if(!GlobalFonts.has('AmaanaNotoJP')&&!GlobalFonts.registerFromPath(pinned.fontPath,'AmaanaNotoJP'))throw Error('Japanese font registration failed');
   const canvas=createCanvas(width,height),ctx=canvas.getContext('2d');
-  const band=Math.round(height*0.25);
-  let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(width*0.86/[...text].length)));
+  const band=Math.round(height*0.25),panelWidth=Math.floor(width*.78),panelY=height-band-Math.ceil(height*.045);
+  let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(panelWidth*0.86/[...text].length)));
   ctx.font=fontsize+'px AmaanaNotoJP';
-  while(ctx.measureText(text).width>width*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
-  if(ctx.measureText(text).width>width*0.86)throw Error('Japanese headline exceeds readable area');
-  ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,height-band,width,band);
-  ctx.fillStyle='#ffd600';ctx.fillRect(0,height-band,Math.max(4,Math.round(width/72)),band);
+  while(ctx.measureText(text).width>panelWidth*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
+  if(ctx.measureText(text).width>panelWidth*0.86)throw Error('Japanese headline exceeds readable area');
+  ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,panelY,panelWidth,band);
+  ctx.fillStyle='#ffd600';ctx.fillRect(0,panelY,Math.max(4,Math.round(width/100)),band);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#ffffff';
-  ctx.fillText(text,width/2,height-band/2);
-  const raster=ctx.getImageData(0,height-band,width,band).data;
+  ctx.fillText(text,panelWidth/2,panelY+band/2);
+  const raster=ctx.getImageData(0,panelY,panelWidth,band).data;
   let lightPixels=0;
   for(let i=0;i<raster.length;i+=4)if(raster[i]>230&&raster[i+1]>230&&raster[i+2]>230&&raster[i+3]>240)lightPixels++;
   if(lightPixels<100)throw Error('Japanese overlay lacks visible text');
