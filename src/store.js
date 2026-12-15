@@ -2035,7 +2035,21 @@ async function auditAmbiguousUploadCandidates(channelId, catalogComplete) {
       WHERE strpos(COALESCE(p.source->>'description',''),locator.value)>0))
     LIMIT 1001`,[channelId,titles,locators]);
   if(v.rows.length>1000)return {state:'candidate_limit_exceeded',automaticBinding:false,automaticRetry:false};
-  return require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
+  const report=require('./upload-reconciliation-audit').reviewUploadCandidates(drafts,v.rows,channelId,catalogComplete);
+  if(catalogComplete!==true||!report.rows.some(r=>r.state==='missing_timestamp_no_match'&&r.locatorReview?.state!=='owner_review_only'))return report;
+  const durations=[...new Set(drafts.map(d=>Number(uploadEvidence(d).duration)).filter(n=>Number.isFinite(n)&&n>0&&n<=86400))];
+  try{
+    const broad=await pool.query(`SELECT p.video_id AS "videoId",p.source,
+      EXISTS(SELECT 1 FROM amaana_drafts d WHERE d.payload->>'youtubeVideoId'=p.video_id) AS linked
+      FROM amaana_seo_packages p WHERE p.source->>'channelId'=$1
+      AND p.source->>'privacyStatus' IN ('private','public','unlisted')
+      AND EXISTS(SELECT 1 FROM unnest($2::double precision[]) AS target(duration)
+        WHERE ABS(CASE WHEN p.source->>'durationSeconds' ~ '^[0-9]{1,6}([.][0-9]{1,6})?$'
+          THEN (p.source->>'durationSeconds')::double precision ELSE NULL END-target.duration)<=2)
+      LIMIT 5001`,[channelId,durations]);
+    report.constrainedReview=require('./pippin-constrained-recovery').reviewConstrainedCandidates(drafts,broad.rows,channelId,catalogComplete,report);
+  }catch{report.constrainedReview={state:'unavailable',identityVerified:false,automaticBinding:false,automaticRetry:false};}
+  return report;
 }
 
 async function recordGrowthSamples(channelId,samples){
