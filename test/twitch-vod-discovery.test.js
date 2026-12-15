@@ -137,3 +137,24 @@ test('Atlas cached category requires exact owner, stream, VOD and bounded timest
  assert.equal(item.proposedChanges.description,'Twitch past broadcast.\nRecorded stream category: Apex Legends.\nBroadcast date (UTC): 2026-12-13.');
  assert.equal(item.metadataApplied,false);assert.equal(item.gameplayVerified,false);assert.equal(state.automaticWrites,false);assert.equal(clipCalls,3);
 });
+
+test('archive category receipt survives live session pruning with bounded owner-isolated retention',async()=>{
+ const {retainArchiveCategoryEvidence}=require('../src/twitch-highlight-discovery');
+ const t=Date.parse('2026-12-14T12:00:00Z'),started='2026-12-13T20:00:00Z',seen=Date.parse('2026-12-13T21:00:00Z');
+ const v={id:'1',stream_id:'100',user_id:'7',type:'archive',viewable:'public',title:'Gameplay',description:'',language:'en',created_at:started,duration:'2h',view_count:3};
+ const session={streamId:'100',vodId:'1',streamUserId:'7',streamStartedAt:started,gameName:'Apex Legends'};
+ const stream={id:'100',user_id:'7',started_at:started,game_name:'Apex Legends',title:'Gameplay'};
+ const saved={liveSessions:{'100':session},archiveCategoryEvidence:{'999':{streamUserId:'8',lastSeenAt:new Date(seen).toISOString()}}};
+ assert.equal(retainArchiveCategoryEvidence(saved,session,{...stream,game_name:''},seen),false);
+ assert.equal(retainArchiveCategoryEvidence(saved,session,{...stream,user_id:'8'},seen),false);
+ assert.equal(retainArchiveCategoryEvidence(saved,session,stream,seen),true);
+ assert.deepEqual(Object.keys(saved.archiveCategoryEvidence),['100']);
+ delete saved.liveSessions['100'];
+ let state=null;
+ const worker=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;},getTwitchHighlightDiscoveryState:async()=>JSON.parse(JSON.stringify(saved))},
+ twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos:[v]})},now:()=>t,logger:{}});
+ await worker.run();assert.equal(state.sessionCategoryContextDrafts,1);assert.equal(state.automaticWrites,false);
+ const many={archiveCategoryEvidence:Object.fromEntries(Array.from({length:205},(_,i)=>[String(1000+i),{streamUserId:'7',lastSeenAt:new Date(seen-1000-i).toISOString()}]))};
+ assert.equal(retainArchiveCategoryEvidence(many,session,stream,seen),true);
+ assert.equal(Object.keys(many.archiveCategoryEvidence).length,200);assert.ok(many.archiveCategoryEvidence['100']);
+});
