@@ -384,8 +384,8 @@ async function ownedChannel() {
     defaultLanguage: channel.brandingSettings?.channel?.defaultLanguage || channel.snippet?.defaultLanguage || null, ...(channel.statistics?{statistics:channel.statistics}:{}) };
 }
 
-async function uploadsPage(playlistId, pageToken) {
-  const youtube = await service();
+async function uploadsPage(playlistId, pageToken, readClient = null) {
+  const youtube = readClient || await service();
   const response = await youtube.playlistItems.list({
     part: ['contentDetails'], playlistId, maxResults: 50,
     ...(pageToken ? { pageToken } : {}),
@@ -435,13 +435,28 @@ async function listAccessibilityCaptionTracks(videoId){
   return result.data.items;
 }
 
-async function videoMetadata(ids) {
+async function videoMetadata(ids, readClient = null) {
   if (!Array.isArray(ids) || ids.length > 50) throw new Error('Request metadata for up to 50 videos');
   if (!ids.length) return [];
-  const youtube = await service();
+  const youtube = readClient || await service();
   const response = await youtube.videos.list({ part: ['snippet', 'status', 'contentDetails', 'statistics', 'localizations'], id: ids,
     fields: 'items(id,etag,snippet(title,description,tags,publishedAt,channelId,categoryId,defaultLanguage,defaultAudioLanguage),status(privacyStatus),contentDetails(duration,caption),statistics(viewCount),localizations)' });
   return (response.data.items || []).map(item=>({...item,amaanaLocalizationObserved:true}));
+}
+
+const ownedCatalogLookup=require('./owned-catalog-lookup').createOwnedCatalogLookup();
+async function ownedCatalogReader(){
+ const auth=await oauthClient();
+ const youtube=require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth}),store);
+ const channel=await ownedCatalogLookup(auth.credentials,async()=>{
+  const result=await youtube.channels.list({part:['contentDetails'],mine:true,fields:'items(id,contentDetails(relatedPlaylists(uploads)))'});
+  return result.data.items;
+ });
+ return {channel,youtube};
+}
+function assertCatalogItems(channel,items){
+ if(!Array.isArray(items)||items.some(item=>item?.snippet?.channelId!==channel.id))throw Error('Catalog video ownership mismatch');
+ return items;
 }
 
 async function ownedVideosPage(offset = 0, pageSize = 10) {
@@ -451,13 +466,13 @@ async function ownedVideosPage(offset = 0, pageSize = 10) {
     error.status = 400;
     throw error;
   }
-  const channel = await ownedChannel();
+  const {channel,youtube}=await ownedCatalogReader();
   const ids = [];
   const seenTokens = new Set();
   let pageToken = null;
   let total = 0;
   do {
-    const page = await uploadsPage(channel.uploads, pageToken);
+    const page = await uploadsPage(channel.uploads, pageToken,youtube);
     ids.push(...page.ids);
     total = page.totalResults || ids.length;
     const nextPageToken = page.nextPageToken;
@@ -467,14 +482,14 @@ async function ownedVideosPage(offset = 0, pageSize = 10) {
     pageToken = nextPageToken;
   } while (true);
   const selectedIds = ids.slice(offset, offset + pageSize);
-  const items = await videoMetadata(selectedIds);
+  const items = assertCatalogItems(channel,await videoMetadata(selectedIds,youtube));
   return { channelId: channel.id, offset, pageSize, total, items };
 }
 
 async function ownedVideosCursorPage(pageToken = null) {
-  const channel = await ownedChannel();
-  const page = await uploadsPage(channel.uploads, pageToken);
-  const items = await videoMetadata(page.ids);
+  const {channel,youtube}=await ownedCatalogReader();
+  const page = await uploadsPage(channel.uploads, pageToken,youtube);
+  const items = assertCatalogItems(channel,await videoMetadata(page.ids,youtube));
   return { channelId: channel.id, items, nextPageToken: page.nextPageToken, total: page.totalResults };
 }
 
