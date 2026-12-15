@@ -84,7 +84,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
           await callApi(()=>youtube.assertTargetChannel(channel.id));
           const playlists=await getOwnedPlaylists();
           if(!Array.isArray(playlists)||playlists.some(p=>p.channelId!==channel.id))throw Error('Owned playlist evidence incomplete');
-          const result=await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,allowCreate:true,
+          const result=await reconcileGameVideo({videoId,playlists,channelId:channel.id,youtube,callApi,allowCreate:false,
             invalidatePlaylists:()=>{playlistsCache=null;playlistsCacheAt=0;},
             reserve:async b=>(await store.reservePlaylistAutoSlot(b,dailyLimit,youtubeQuotaDate(now())))?.allowed===true});
           return result.state==='retry'?{...result,at:new Date(now()).toISOString()}:result;
@@ -226,7 +226,8 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   async function reconcilePlaylistCoverage() {
     const report = await auditCatalogCoverage();
     let requeuedCount = 0;
-    const reviewIds=[...new Set([...report.missingVideoIds,...report.gameReviewVideoIds])];
+    // Existing playlist organization takes precedence over unassigned uploads.
+    const reviewIds=[...new Set([...report.gameReviewVideoIds,...report.missingVideoIds])];
     if (report.complete && report.catalogScanComplete && reviewIds.length &&
         typeof store.requeueSeoPlaylistResults === 'function') {
       requeuedCount = await store.requeueSeoPlaylistResults(reviewIds.slice(0,5000),report.channelId);
