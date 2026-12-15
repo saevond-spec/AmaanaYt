@@ -298,6 +298,15 @@ async function claimBloomAudienceDay(day){
 }
 const getBloomAudienceReport=()=>getEncryptedState('amaana_bloom_audience_report_v1');
 const saveBloomAudienceReport=value=>saveEncryptedState('amaana_bloom_audience_report_v1',value);
+async function claimMonetaryEvidenceDay(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid monetary evidence day');
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_monetary_daily_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+ return r.rowCount===1;
+}
+const getMonetaryEvidenceReport=()=>getEncryptedState('amaana_monetary_report_v1');
+const saveMonetaryEvidenceReport=value=>saveEncryptedState('amaana_monetary_report_v1',value);
+
 async function claimPippinDay(day){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Pippin day');
  await init();
@@ -3043,6 +3052,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 }
 
 module.exports = {
+  claimMonetaryEvidenceDay, getMonetaryEvidenceReport, saveMonetaryEvidenceReport,
   claimOrbitDay, getOrbitReport, saveOrbitReport,
   claimBloomHour, getBloomReport, saveBloomReport, claimBloomAudienceDay, getBloomAudienceReport, saveBloomAudienceReport, claimBloomReachDay, claimBloomReachCreate, getBloomReachReport, saveBloomReachReport,
   claimPippinDay, getPippinReport, savePippinReport,

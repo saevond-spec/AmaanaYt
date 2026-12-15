@@ -48,25 +48,29 @@ async function isConnected() {
   return Boolean(tokens?.refresh_token || tokens?.access_token);
 }
 
-async function authorizationUrl(state) {
+async function authorizationUrl(state,monetary=false) {
   const client = await oauthClient();
   return client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
     include_granted_scopes: true,
-    scope: SCOPES,
+    scope: monetary===true?[...SCOPES,require('./monetary-evidence').SCOPE]:SCOPES,
     state
   });
 }
 
-async function exchangeCode(code) {
+async function exchangeCode(code,monetary=false) {
   // Do not attach the primary token persistence listener until the new grant is verified.
   const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,new URL('/oauth2/callback',process.env.BASE_URL).toString());
   const { tokens } = await client.getToken(code);
   client.setCredentials(tokens);
   const identity = await require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store,{priority:true}).channels.list({part:['id'],mine:true,fields:'items(id)'});
   if(identity.data.items?.length!==1 || identity.data.items[0].id!=='UC8C-RJ78JgAYHcNzptz2r7w') throw Object.assign(new Error('Select the main Saevond channel. Use Connect Shorts Channel for the second channel.'),{status:409});
-  const savedTokens = mergeYouTubeOAuthTokens(await store.getTokens(), tokens, SCOPES);
+  const requested=monetary===true?[...SCOPES,require('./monetary-evidence').SCOPE]:SCOPES;
+  // Never replace the working grant with a partial expanded grant, or reuse
+  // an old refresh token that may lack the new explicitly authorized scope.
+  if(monetary===true&&(!tokens.refresh_token||typeof tokens.scope!=='string'||!requested.every(scope=>tokens.scope.split(/\s+/).includes(scope))))throw Object.assign(Error('Monetary authorization incomplete; existing connection preserved'),{status:403});
+  const savedTokens = mergeYouTubeOAuthTokens(await store.getTokens(), tokens, requested);
   await store.saveTokens(savedTokens);
   return savedTokens;
 }
@@ -524,6 +528,21 @@ async function bloomReachReport(claimCreate){
   }});
 }
 
+async function monetaryEvidenceReport(now){
+ const {hasMonetaryScope,monetaryQuery,parseMonetaryReport}=require('./monetary-evidence');
+ if(!hasMonetaryScope(await store.getTokens()))return {state:'monetary_authorization_required',analyticsApiCalls:0};
+ const query=monetaryQuery(now);
+ const auth=await oauthClient();
+ const analytics=google.youtubeAnalytics({version:'v2',auth});
+ try{
+  const response=await analytics.reports.query(query,{timeout:15000,retry:false});
+  return {...(parseMonetaryReport(response.data,query)||{state:'report_invalid'}),analyticsApiCalls:1};
+ }catch(error){
+  const code=Number(error?.response?.status||error?.code);
+  return {state:code===401||code===403?'monetary_access_denied':code===429?'analytics_rate_limited':'analytics_unavailable',analyticsApiCalls:1};
+ }
+}
+
 async function bloomAudienceReport(now){
   if(!await hasAnalyticsReadAccess())return {state:'analytics_authorization_required',analyticsApiCalls:0};
   const {audienceQuery,parseAudienceReport}=require('./bloom-audience-report');
@@ -792,7 +811,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, getVideoVisibility, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, bloomAudienceReport, bloomReachReport, orbitTrafficReport, orbitPlaybackReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, monetaryEvidenceReport, bloomAudienceReport, bloomReachReport, orbitTrafficReport, orbitPlaybackReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
