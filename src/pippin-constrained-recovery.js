@@ -46,16 +46,19 @@ function reviewConstrainedCandidates(drafts,videos,channelId,catalogComplete,pri
    if(!/^[A-Za-z0-9_-]{11}$/.test(v.videoId||'')||v.linked||s.channelId!==channelId||!['private','public','unlisted'].includes(s.privacyStatus)||!Number.isFinite(Date.parse(s.publishedAt||''))||s.durationSeconds==null||Number(s.durationSeconds)<=0)continue;
    const at=Date.parse(e.intentAt||''),published=Date.parse(s.publishedAt);
    if(Number.isFinite(at)&&(published<at-120000||published>at+86400000))continue;
-   const evidence=score(e,s);if(!evidence)continue;
+   const evidence=score(e,s);
+   // Reserve exact metadata matches even when generic wording is too weak
+   // for the secondary score; they must not be reassigned to another receipt.
+   if(!evidence&&!(s.title===e.title&&s.description===e.description))continue;
    if(matches.has(v.videoId)){matches.get(v.videoId).conflict=true;continue;}
-   matches.set(v.videoId,{videoId:v.videoId,visibility:s.privacyStatus,...evidence});
+   matches.set(v.videoId,{videoId:v.videoId,visibility:s.privacyStatus,...evidence,weakScoreEligible:Boolean(evidence)});
   }
   for(const id of matches.keys())claims.set(id,(claims.get(id)||0)+1);
   edges.set(d.id,[...matches.values()]);
  }
  const rows=[...eligible].map(draftId=>{
   const candidates=edges.get(draftId)||[],c=candidates[0];
-  const unique=candidates.length===1&&!c.conflict&&claims.get(c.videoId)===1;
+  const unique=candidates.length===1&&c.weakScoreEligible&&!c.conflict&&claims.get(c.videoId)===1;
   return {draftId,state:unique?'owner_review_only':candidates.length?'ambiguous_or_shared':'no_candidate',candidateCount:candidates.length,candidate:unique?c:null,identityVerified:false,automaticBinding:false,automaticRetry:false};
  });
  return {...disabled,state:'reviewed',reviewed:rows.length,uniqueReviewCandidates:rows.filter(r=>r.state==='owner_review_only').length,rows};
