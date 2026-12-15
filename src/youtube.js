@@ -471,7 +471,8 @@ async function getVideoViews(videoIds) {
   return response.data.items || [];
 }
 
-async function orbitTrafficReport(startDate,endDate){
+async function orbitTrafficReport(startDate,endDate,channelId='UC8C-RJ78JgAYHcNzptz2r7w'){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid Orbit channel scope');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(endDate)||startDate>endDate)throw Error('Invalid Orbit dates');
   if(!await hasAnalyticsReadAccess())throw Error('Analytics authorization required');
   const auth=await oauthClient();
