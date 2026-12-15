@@ -209,6 +209,11 @@ function quotaAdmissionLimit(bucket,priority=false){
  if(!limit)throw new Error('Unknown quota bucket');
  return priority?limit:Math.floor(limit*0.7);
 }
+const PLAYLIST_MUTATIONS=Object.freeze(['playlistItems.insert','playlistItems.update','playlistItems.delete','playlists.insert','playlists.update','playlists.delete']);
+function playlistQuotaLane(method,bucket,limit){
+ if(bucket!=='general'||limit>7000||!PLAYLIST_MUTATIONS.includes(method))return null;
+ return {methods:[...PLAYLIST_MUTATIONS],maxUnits:1200,globalCutoff:4500};
+}
 function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console,priority=false}={}){
  for(const [method,units] of Object.entries(METHOD_COSTS)){
   const [resource,name]=method.split('.'),target=client[resource];
@@ -221,7 +226,9 @@ function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console,prio
     const admission=await store.reserveYoutubeQuotaAttempt(youtubeQuotaDate(now()),method,bucket,units,quotaAdmissionLimit(bucket,priority));
     if(!admission?.admitted){
      const error=new Error('Amaana '+bucket+' quota reserve reached; defer until the next quota window');
-     error.code='AMAANA_LOCAL_QUOTA_RESERVE';error.status=429;throw error;
+     error.code='AMAANA_LOCAL_QUOTA_RESERVE';error.status=429;
+     error.localQuotaLane=admission?.reason==='playlist_lane_reserve'?'playlist':null;
+     error.localQuotaRetryAt=nextYoutubeQuotaReset(now());throw error;
     }
    }else{
     try{await store.recordYoutubeQuotaAttempt?.(youtubeQuotaDate(now()),method,bucket,units);}
@@ -237,5 +244,5 @@ module.exports = {
   youtubeQuotaDate, nextYoutubeQuotaReset,
   isYouTubeDailyQuotaError, isYouTubeQuotaError, youtubeQuotaRetryAt,
   getYouTubeDataApiQuotaBlock, isYouTubeDataApiBlocked,
-  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi, quotaAdmissionLimit
+  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi, quotaAdmissionLimit, playlistQuotaLane
 };

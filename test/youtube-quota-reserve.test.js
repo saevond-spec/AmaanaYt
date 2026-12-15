@@ -36,3 +36,20 @@ test('search and upload charged independently of general',async()=>{
  await c.search.list();await c.videos.insert();await c.videos.update();
  assert.deepEqual(events,[['search.list','search',1,70],['videos.insert','upload',1,70],['videos.update','general',50,7000]]);
 });
+
+test('playlist background lane preserves remaining general budget and excludes read-only and priority work',()=>{
+ const {playlistQuotaLane}=require('../src/youtube-quota');
+ const lane=playlistQuotaLane('playlistItems.insert','general',7000);
+ assert.equal(lane.maxUnits,1200);assert.equal(lane.globalCutoff,4500);
+ assert.equal(lane.methods.length,6);
+ for(const method of ['channels.list','playlistItems.list','videos.update','thumbnails.set'])
+  assert.equal(playlistQuotaLane(method,'general',7000),null);
+ assert.equal(playlistQuotaLane('playlistItems.insert','general',10000),null);
+ assert.equal(playlistQuotaLane('playlistItems.insert','search',70),null);
+});
+test('playlist lane rejection is local and does not block unrelated API calls',async()=>{
+ let calls=0;const store={reserveYoutubeQuotaAttempt:async(date,method)=>method==='playlistItems.insert'?{admitted:false,reason:'playlist_lane_reserve'}:{admitted:true}};
+ const c=instrumentYouTubeDataApi({playlistItems:{insert:async()=>{throw Error('must not run')}},thumbnails:{set:async()=>{calls++}}},store,{now});
+ await assert.rejects(c.playlistItems.insert(),e=>e.code==='AMAANA_LOCAL_QUOTA_RESERVE'&&e.localQuotaLane==='playlist'&&Number.isFinite(e.localQuotaRetryAt)&&!e.youtubeDataApiQuotaBlock);
+ await c.thumbnails.set();assert.equal(calls,1);
+});

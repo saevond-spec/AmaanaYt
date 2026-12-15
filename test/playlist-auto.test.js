@@ -322,3 +322,22 @@ test('Grove audits repeated items inside a single existing game playlist',async(
  assert.equal(report.gameDuplicateCount,1);assert.equal(report.coveredCount,1);
  assert.deepEqual(priority,{ids:[a,b],channel:channelId,priorities:[a]});
 });
+
+test('playlist lane denial stops repeated backlog work until the next Pacific quota day',async()=>{
+ let at=Date.parse('2026-12-15T12:00:00Z'),writes=0,scans=0;
+ const candidate={videoId:'abcdefghijk',source:{title:'ARC Raiders extraction',privacyStatus:'public'}};
+ const assigner=createPlaylistAutoAssigner({now:()=>at,logger:{warn(){}},store:{
+  listSeoNeedsPlaylist:async(_limit,group)=>{scans++;return group==='public'?[candidate]:[];},
+  markSeoPlaylistResult:async()=>{},reservePlaylistAutoSlot:async()=>({allowed:true})
+ },youtube:{
+  listOwnedPlaylists:async()=>[{id:'PL1',title:'ARC Raiders',privacyStatus:'public'}],
+  addVideoToPlaylist:async()=>{writes++;if(writes===1)throw Object.assign(Error('local reserve'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',localQuotaLane:'playlist',localQuotaRetryAt:Date.parse('2026-12-16T08:00:00Z')});return {alreadyAdded:false};}
+ }});
+ await assigner.assignCatalogBacklog();
+ assert.equal(writes,1);assert.equal(scans,2);
+ const held=await assigner.assignCatalogBacklog();
+ assert.equal(held.blocked,'playlist_lane_reserve');assert.equal(scans,2);
+ at=Date.parse('2026-12-16T08:00:00Z');
+ assert.equal((await assigner.assignCatalogBacklog()).assigned,1);
+ assert.equal(writes,2);
+});
