@@ -43,3 +43,35 @@ test('partial scans and duplicate timestamps cannot masquerade as completed cove
 test('rejects entirely incomplete long-source coverage',async()=>{
  await assert.rejects(distributedPlan({duration:600,maxLength:15,sample:async()=>samples(.9).slice(0,3)}),/No motion scan/);
 });
+
+test('Work rejected boat clip: continuous movement cannot certify entertainment',async()=>{
+ // Synthetic motion fixture, not measured pixels from the rejected video.
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async start=>samples(start===0?.8:.1)});
+ assert.equal(r.start,0);
+ assert.equal(r.entertainmentVerified,false);
+ assert.equal(r.creativeReviewRequired,true);
+ assert.equal(r.selectionPurpose,'candidate_discovery_only');
+ assert.equal(r.publication,false);
+ assert.equal(r.reviewCandidates.length,3);
+ assert.ok(r.reviewCandidates.every(c=>c.entertainmentVerified===false));
+ assert.ok(r.reviewCandidates.every((c,i)=>r.reviewCandidates.slice(0,i).every(p=>c.end<=p.start||c.start>=p.end)));
+ assert.equal(r.scannedSeconds,60);
+});
+test('unscored fallback cannot become a creative recommendation',async()=>{
+ const r=await distributedPlan({duration:15,sample:async()=>[]});
+ assert.equal(r.creativeReviewRequired,true);
+ assert.equal(r.entertainmentVerified,false);
+ assert.deepEqual(r.reviewCandidates,[]);
+ assert.equal(r.publication,false);
+});
+
+test('a distinctive burst gets review priority over routine continuous movement',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async start=>
+  start===290?samples(.1).map((s,i)=>({...s,change:i===15?.9:s.change})):samples(start===0?.8:.1)});
+ assert.equal(r.start,0); // legacy unverified preview stays compatible
+ assert.ok(r.reviewCandidates[0].start>=290&&r.reviewCandidates[0].end<=310);
+ assert.ok(r.reviewCandidates[0].start<=298&&r.reviewCandidates[0].end>298);
+ assert.ok(r.reviewCandidates[0].motionContrast>.7);
+ assert.equal(r.reviewCandidates[0].entertainmentVerified,false);
+ assert.equal(r.scannedSeconds,60);
+});
