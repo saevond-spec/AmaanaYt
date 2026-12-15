@@ -32,3 +32,35 @@ test('missing permission or rejected channel scope never yields observed metrics
   assert.equal(report.current,undefined);
  }
 });
+
+
+const {playbackSummary,playbackComparison}=require('../src/orbit-recommendation');
+test('playback comparison separates Shorts and VOD, withholding weak or missing comparisons',()=>{
+ const a=playbackSummary([['SHORTS',200,100,30,45],['VIDEO_ON_DEMAND',50,200,120,30]]);
+ const b=playbackSummary([['SHORTS',200,130,39,60],['LIVE_STREAM',100,200,120,20],['VIDEO_ON_DEMAND',100,300,180,40]]);
+ const rows=playbackComparison(a,b);
+ const shorts=rows.find(r=>r.contentType==='SHORTS');
+ assert.equal(shorts.averageViewPercentagePointChange,-15);
+ assert.equal(shorts.averageViewDurationSecondsChange,-9);
+ assert.equal(shorts.action,'review_opening_and_pacing');
+ assert.equal(rows.find(r=>r.contentType==='VIDEO_ON_DEMAND').averageViewPercentagePointChange,null);
+ assert.equal(rows.find(r=>r.contentType==='LIVE_STREAM').current,null);
+});
+test('invalid playback rows cannot become observations',()=>{
+ for(const rows of [[['SHORTS',null,1,2,3]],[['SHORTS',1,2,3,'']],[['SHORTS',1,2,3,-1]],[['SHORTS',1,2,3,4],['SHORTS',1,2,3,4]]]){
+  assert.throws(()=>playbackSummary(rows));
+ }
+});
+test('Orbit preserves existing traffic when playback API fails and pins all requests to owned channel',async()=>{
+ for(const fail of [false,true]){
+  let report,calls=0;
+  const store={claimOrbitDay:async()=>true,saveOrbitReport:async r=>{report=r;}};
+  const youtube={hasAnalyticsReadAccess:async()=>true,orbitTrafficReport:async()=>[['SHORTS',200]],
+   orbitPlaybackReport:async(start,end,ch)=>{assert.equal(ch,'UC8C-RJ78JgAYHcNzptz2r7w');calls++;
+    if(fail)throw Error('unavailable');return [['SHORTS',200,100,30,60]];}};
+  await createOrbit({store,youtube,logger:{}}).run();
+  assert.equal(report.state,'observed');assert.equal(calls,2);
+  assert.equal(report.playback.state,fail?'analytics_unavailable':'observed');
+  assert.equal(report.dataApiCalls,0);assert.equal(report.attributionVerified,false);
+ }
+});
