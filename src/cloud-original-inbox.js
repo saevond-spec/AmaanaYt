@@ -22,7 +22,16 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
  let busy=false,next=0,report={state:'awaiting_probe',publication:false},access=null;
  async function call(url,options){
   const res=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
-  if(!res.ok)throw Error('Cloud provider request failed');
+  if(!res.ok){
+   let kind='provider_error';
+   if(res.status===401||res.status===403)kind='authorization_rejected';
+   else if(res.status===429)kind='provider_rate_limited';
+   else if(res.status===409&&url==='https://api.dropboxapi.com/2/files/list_folder'){
+    const body=await res.json().catch(()=>null);
+    if(body?.error?.['.tag']==='path'&&body.error.path?.['.tag']==='not_found')kind='originals_folder_missing';
+   }
+   throw Object.assign(Error('Cloud provider request failed'),{cloudKind:kind});
+  }
   return res.json();
  }
  async function token(c){
@@ -34,15 +43,18 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
  async function run(){
   const now=clock();if(busy||now<next)return {state:'not_due'};
   busy=true;next=now+3600000;
+  let stage='configuration',refreshVerified=false;
   try{
    let c=config(env);
    if(!c&&env.AMAANA_CLOUD_ORIGINALS_ENABLED!=='false'&&typeof store.getCloudOwnerGrant==='function'){
     const grant=await store.getCloudOwnerGrant();
     if(grant?.appFolderConfirmed===true&&typeof grant.refresh==='string'&&grant.refresh&&require('./cloud-owner-oauth').validKey(grant.key))c={key:grant.key,refresh:grant.refresh};
    }
-   if(!c){report={state:'disabled',publication:false};return report;}
+   if(!c){next=now+300000;report={state:'disabled',publication:false};return report;}
    if(store.pool&&store.pool.waitingCount>0){next=now+300000;return {state:'storage_busy'};}
+   stage='token_refresh';
    const bearer=await token(c),headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+   refreshVerified=true;stage='folder_listing';
    let entries=[],cursor=null,complete=false;
    for(let i=0;i<MAX_PAGES;i++){
     const r=await call('https://api.dropboxapi.com/2/files/list_folder'+(i?'/continue':''),{method:'POST',headers,body:JSON.stringify(i?{cursor}:{path:'/Originals',recursive:false,limit:100,include_deleted:false})});
@@ -51,13 +63,14 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     if(!r.has_more){complete=true;break;}
     if(typeof r.cursor!=='string'||!r.cursor||r.cursor===cursor)throw Error('Invalid cloud cursor');cursor=r.cursor;
    }
+   stage='candidate_inventory';
    const candidates=complete?selectCandidates(entries):[];
    const scoped=[];
    for(const x of candidates.slice(0,25)){
     const v=await store.getSeoVideo(x.videoId);
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
-   report={state:complete?'inbox_observed':'listing_limit',checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   report={state:complete?'inbox_observed':'listing_limit',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
    // Opt-in transfer probe; no device download, disk file, or publish operation.
    if(env.AMAANA_CLOUD_INTEGRITY_PROBE_ENABLED==='true'&&scoped.length&&typeof store.claimCloudIntegrityProbe==='function'){
     let candidate=scoped[0];
@@ -86,10 +99,17 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
    }
+   stage='receipt_storage';
    await store.saveCloudInboxReport({...report,candidates:scoped});
    logger.info?.(JSON.stringify({event:'amaana_cloud_original_inbox',...report}));
    return report;
-  }catch{access=null;report={state:'unavailable',checkedAt:new Date(clock()).toISOString(),publication:false};logger.warn?.('Amaana cloud original inbox unavailable');return report;}
+  }catch(error){
+   access=null;next=now+300000;
+   const kind=['originals_folder_missing','authorization_rejected','provider_rate_limited','provider_error'].includes(error?.cloudKind)?error.cloudKind:'unavailable';
+   if(kind==='provider_rate_limited')next=now+3600000;
+   report={state:kind,stage,refreshVerified,checkedAt:new Date(clock()).toISOString(),publication:false};
+   logger.info?.(JSON.stringify({event:'amaana_cloud_original_inbox',...report}));return report;
+  }
   finally{busy=false;}
  }
  return {run,status:()=>report};
