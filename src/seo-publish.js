@@ -410,23 +410,30 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     let creative=strictSource&&video.status?.privacyStatus==='public'
       ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
     let gemmaState=null;
-    // Reuse the existing free-model enable switch and shared durable budget.
-    // Public source title must match fresh YouTube metadata before egress.
-    if(creative&&video.snippet?.title===item.source?.title){
-      const result=await require('./lumen-gemma-advisor').adviseCreative({
-        store,source:item.source,videoId,plan:creative,signal:sourceQuality,
-        makeImageSample:()=>createLumenVisionSample(inputPath,path.join(directory,'vision.jpg'))});
-      creative=result.plan;gemmaState=result.state;
-    }
     let japaneseQuality=null,candidateReceipt=null;
-    // Limit three real renders to high-impact, fresh, owned public candidates.
-    // The remaining catalog retains its lightweight single-render lane.
-    if(creative&&video.snippet?.title===item.source?.title&&Number(item.source?.viewCount)>=1000){
+    // Existing low-volume free-model budget only. Do not replace a real
+    // channel thumbnail with a text heuristic or unreviewed color filter.
+    if(strictSource){
+      if(!creative||video.snippet?.title!==item.source?.title||Number(item.source?.viewCount)<1000){
+        return {state:'skipped',reason:'Creative thumbnail held: bounded finished-image review not eligible',selection:choice.selection};
+      }
+      if(process.env.AMAANA_GEMMA_WORKERS!=='true'){
+        return {state:'skipped',reason:'Creative thumbnail held: finished-image review disabled',selection:choice.selection};
+      }
       const result=await require('./lumen-creative-candidates').renderCreativeCandidates({
         plan:creative,headline,language:choice.language,sourceQuality,inputPath,outputPath,
-        renderThumbnail,renderJapanese:createJapaneseThumbnailFromImage});
-      japaneseQuality=choice.language==='ja'?result.selectedQuality:null;
+        renderThumbnail,renderJapanese:createJapaneseThumbnailFromImage,
+        reviewCandidates:(candidates,files)=>require('./lumen-gemma-advisor').reviewRenderedCandidates({
+          store,source:item.source,videoId,plan:creative,signal:sourceQuality,candidates,
+          makeImageSample:index=>createLumenVisionSample(index<0?inputPath:files[index],path.join(directory,'review-'+index+'.jpg'))
+        })});
       candidateReceipt=result.receipt;
+      gemmaState=candidateReceipt.reviewState;
+      if(!result.approved){
+        return {state:'skipped',reason:'Creative thumbnail held: '+gemmaState,selection:choice.selection,
+          quality:{creativeCandidates:candidateReceipt,publicationVerified:false,visualQuality:'unverified'}};
+      }
+      japaneseQuality=choice.language==='ja'?result.selectedQuality:null;
     }else if(choice.language==='ja'){
       japaneseQuality=await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,
         ...(creative?{styleId:creative.selected}:{}),...(sourceQuality?.composition?{placement:sourceQuality.composition.placement}:{})});

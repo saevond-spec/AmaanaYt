@@ -2,25 +2,23 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {verifyThumbnailOutput}=require('./thumbnail-output-verification');
 const {styleRecipe}=require('./thumbnail-creative-styles');
-// Render a bounded set of alternatives. Retain only the selected upload and
-// metadata receipts; these are not live A/B experiments or audience results.
-async function renderCreativeCandidates({plan,headline,language,sourceQuality,inputPath,outputPath,renderThumbnail,renderJapanese}){
+// Bounded candidate renders, not live A/B tests or verified audience results.
+async function renderCreativeCandidates({plan,headline,language,sourceQuality,inputPath,outputPath,renderThumbnail,renderJapanese,reviewCandidates=null}){
  const options=plan?.options;
  if(!Array.isArray(options)||options.length!==3||new Set(options).size!==3||
   !options.every(id=>styleRecipe(id))||!options.includes(plan.selected)||!sourceQuality?.hdSourceGeometryVerified)throw Error('Invalid creative candidate plan');
  const local=sourceQuality.composition?.placement==='top_left'?'top_left':'bottom_left';
- // Never override a strong local signal with unverified model advice.
  const composition=sourceQuality.composition;
  const decisive=composition&&Math.abs(composition.upper?.clutter-composition.lower?.clutter)>=.10;
  const suggested=plan.gemmaAdvice?.placement;
  const primary=!decisive&&['top_left','bottom_left'].includes(suggested)?suggested:local;
  const variants=[plan.selected,...options.filter(id=>id!==plan.selected)];
- const receipts=[];
- let selectedQuality=null;
- for(let i=0;i<variants.length;i++){
-  const styleId=variants[i],placement=i===1?(primary==='top_left'?'bottom_left':'top_left'):primary;
-  const file=i===0?outputPath:path.join(path.dirname(outputPath),'candidate-'+i+'.jpg');
-  try{
+ const receipts=[],files=[],qualities=[];
+ try{
+  for(let i=0;i<variants.length;i++){
+   const styleId=variants[i],placement=i===1?(primary==='top_left'?'bottom_left':'top_left'):primary;
+   const file=path.join(path.dirname(outputPath),'candidate-'+i+'.jpg');
+   files.push(file);
    const quality=language==='ja'?await renderJapanese(inputPath,file,{headline,styleId,placement}):
     await renderThumbnail(inputPath,file,{headline,styleId,placement,maxWidth:1280});
    const bytes=await fs.readFile(file),q=verifyThumbnailOutput(bytes);
@@ -29,11 +27,21 @@ async function renderCreativeCandidates({plan,headline,language,sourceQuality,in
    const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
    if(receipts.some(r=>r.sha256===sha256))throw Error('Duplicate creative candidate');
    receipts.push({styleId,placement,sha256,width:q.width,height:q.height,bytes:q.bytes});
-   if(i===0)selectedQuality=quality||null;
-  }finally{if(i!==0)await fs.rm(file,{force:true}).catch(()=>{});}
- }
- return {selectedQuality,receipt:{version:1,candidates:receipts,selectedIndex:0,
-  alternateImagesRetained:false,visualQualityVerified:false,originalConceptArt:false,
-  abExperimentStarted:false,marketPerformanceVerified:false}};
+   qualities.push(quality||null);
+  }
+  // Legacy direct test callers may render a preview, but production always
+  // supplies a separate reviewer. No accepted review means no output to upload.
+  const result=reviewCandidates?await reviewCandidates(receipts,files):null;
+  const selectedIndex=reviewCandidates?result?.review?.selectedIndex:null;
+  const candidate=selectedIndex==null?null:receipts[selectedIndex];
+  const approval=result?.state==='lumen_advice_ready'&&candidate&&
+   result.review.ratings?.some(r=>r.index===selectedIndex&&r.passed===true&&r.sha256===candidate.sha256);
+  const winner=reviewCandidates?(approval?selectedIndex:null):0;
+  if(winner!==null)await fs.copyFile(files[winner],outputPath);
+  return {selectedQuality:winner===null?null:qualities[winner],approved:Boolean(approval),
+   receipt:{version:2,candidates:receipts,selectedIndex:winner,reviewState:result?.state||'not_reviewed',
+    review:result?.review||null,modelReviewPassed:Boolean(approval),alternateImagesRetained:false,
+    visualQualityVerified:false,originalConceptArt:false,abExperimentStarted:false,marketPerformanceVerified:false}};
+ }finally{for(const file of files)await fs.rm(file,{force:true}).catch(()=>{});}
 }
 module.exports={renderCreativeCandidates};
