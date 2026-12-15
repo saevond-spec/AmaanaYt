@@ -7,7 +7,7 @@ const video={id:VID,snippet:{channelId:CHANNEL},status:{privacyStatus:'public'}}
 function fixture({d=draft,live=video,catalog=null,blocked=false,connected=true,changed=false}={}){
  let calls=0,claims=0,reads=0,report;
  const store={getDraft:async()=>{reads++;return changed&&reads>1?{...d,youtubeVideoId:'12345678901'}:d;},claimPippinDay:async()=>++claims===1,getSeoVideo:async id=>{assert.equal(id,VID);return catalog;},savePippinReport:async r=>{report=r;},getPippinReport:async()=>report};
- const youtube={isConnected:async()=>connected,getVideo:async id=>{assert.equal(id,VID);calls++;return live;}};
+ const youtube={isConnected:async()=>connected,getVideoVisibility:async id=>{assert.equal(id,VID);calls++;return live;}};
  const opts={store,youtube,clock:()=>Date.parse('2026-12-15T09:00:00Z'),quotaBlock:async()=>blocked?{}:null,callApi:async(_s,f)=>f(),logger:{}};
  return {opts,calls:()=>calls,claims:()=>claims,report:()=>report};
 }
@@ -32,4 +32,23 @@ test('ambiguous, excluded, disconnected and quota held receipts never cause prov
  for(const options of [{d:{...draft,youtubeUploadIntentId:'uncertain'}},{d:{...draft,status:'excluded_by_owner'}},{d:{...draft,youtubeVideoId:null}},{blocked:true},{connected:false}]){
   const f=fixture(options);await createPippin(f.opts).run();assert.equal(f.calls(),0);assert.equal(f.claims(),0);
  }
+});
+
+test('missing provider record still yields independent catalog diagnostics without granting public status',async()=>{
+ const f=fixture({live:null,catalog:{source:{channelId:CHANNEL,privacyStatus:'public',publishedAt:'2026-12-14T00:00:00Z'}}});
+ await createPippin(f.opts).run();
+ assert.equal(f.report().state,'video_not_returned');
+ assert.equal(f.report().catalogState,'catalog_public_match');
+ assert.equal(f.report().currentPublicVerified,false);
+ assert.equal(f.report().publicVideoId,null);
+ assert.equal(f.report().receiptVideoId,VID);
+ assert.equal(f.report().readbackMethod,'minimal_snippet_status');
+});
+test('visibility API omits owner-only processing fields',()=>{
+ const s=require('node:fs').readFileSync(require.resolve('../src/youtube'),'utf8');
+ const start=s.indexOf('async function getVideoVisibility('),end=s.indexOf('\nasync function ',start+1);
+ assert.ok(start>=0&&end>start);
+ const method=s.slice(start,end);
+ assert.match(method,/part:\['snippet','status'\]/);
+ assert.doesNotMatch(method,/processingDetails|fileDetails|suggestions/);
 });
