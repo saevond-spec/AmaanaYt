@@ -32,10 +32,21 @@ async function prepare({id,mode,store,video,root,checkOwner,canRender,env=proces
  if(!t.ok)throw fail('Dedicated Dropbox authorization unavailable.',503);
  const bearer=(await t.json()).access_token;
  if(typeof bearer!=='string'||!bearer)throw fail('Dropbox authorization unavailable.',503);
- const response=await fetcher('https://api.dropboxapi.com/2/files/get_metadata',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify({path:'/Originals/'+id+'.mp4'})});
- if(response.status===409)throw fail('Original not found. An individually matched MP4 in the dedicated Originals folder is required.',404);
+ const lookup=folder=>fetcher('https://api.dropboxapi.com/2/files/get_metadata',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify({path:folder+'/'+id+'.mp4'})});
+ let folder='/Originals',response=await lookup(folder);
+ if(response.status===409){
+  const missing=await response.json().catch(()=>null);
+  if(missing?.error?.['.tag']==='path'&&missing.error.path?.['.tag']==='not_found'){
+   folder='';response=await lookup(folder);
+  }else throw fail('Original lookup conflict. No alternate location was searched.',409);
+ }
+ if(response.status===409){
+  const missing=await response.json().catch(()=>null);
+  if(missing?.error?.['.tag']==='path'&&missing.error.path?.['.tag']==='not_found')throw fail('Original not found in the dedicated AmaanaYT media folder.',404);
+  throw fail('Original lookup conflict.',409);
+ }
  if(!response.ok)throw fail('Original lookup unavailable.',503);
- const candidate=selectCandidates([await response.json()])[0];
+ const candidate=selectCandidates([await response.json()],folder)[0];
  if(!candidate||candidate.videoId!==id)throw fail('Original metadata is invalid or exceeds 128 MiB.');
  // Live channel ownership check is quota-gated; the Dropbox name is not proof of YouTube byte identity.
  const owned=await checkOwner(id);
@@ -61,5 +72,5 @@ async function prepare({id,mode,store,video,root,checkOwner,canRender,env=proces
   return {output,cleanup,receipt};
  }catch(e){await cleanup();throw e;}
 }
-const PAGE='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AmaanaYT Quick Remix</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Quick Remix</h1><p>Paste your own YouTube Short link. AmaanaYT prepares a private video from the matching HD original in its dedicated Dropbox folder.</p><form method="post" action="/quick-remix"><p><label>Short link or video ID <input name="link" required maxlength="2048" autocapitalize="none" autocomplete="off" spellcheck="false" style="display:block;width:100%;font-size:16px"></label></p><p><label>Edit <select name="mode"><option value="full">Keep full Short (10–60s)</option><option value="highlight">Motion-ranked highlight (up to 20s)</option></select></label></p><button type="submit">Prepare video</button></form><p>Your result includes copy-ready SEO and a private MP4 link when the matching original is available. Save the MP4 to Photos or Files, then open YouTube, tap +, select the video, and Add sound. Nothing is published automatically. The original gameplay audio is retained.</p><p>Video preparation requires a matching &lt;video ID&gt;.mp4 in the dedicated /Originals folder (128 MiB maximum). A filename and storage hash do not establish identity with the published YouTube bytes. <a href="/cloud-originals/connect">Connect originals</a> · <a href="/">Dashboard</a></p></main></body></html>';
+const PAGE='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AmaanaYT Quick Remix</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Quick Remix</h1><p>Paste your own YouTube Short link. AmaanaYT prepares a private video from the matching HD original in its dedicated Dropbox folder.</p><form method="post" action="/quick-remix"><p><label>Short link or video ID <input name="link" required maxlength="2048" autocapitalize="none" autocomplete="off" spellcheck="false" style="display:block;width:100%;font-size:16px"></label></p><p><label>Edit <select name="mode"><option value="full">Keep full Short (10–60s)</option><option value="highlight">Motion-ranked highlight (up to 20s)</option></select></label></p><button type="submit">Prepare video</button></form><p>Your result includes copy-ready SEO and a private MP4 link when the matching original is available. Save the MP4 to Photos or Files, then open YouTube, tap +, select the video, and Add sound. Nothing is published automatically. The original gameplay audio is retained.</p><p>Video preparation requires a matching &lt;video ID&gt;.mp4 in the dedicated /Originals folder or app-folder root (128 MiB maximum). A filename and storage hash do not establish identity with the published YouTube bytes. <a href="/cloud-originals/connect">Connect originals</a> · <a href="/">Dashboard</a></p></main></body></html>';
 module.exports={parseShort,prepare,PAGE};
