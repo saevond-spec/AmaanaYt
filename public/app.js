@@ -400,9 +400,11 @@ async function refreshConnection() {
   connectButton.textContent = status.connected ? 'Reconnect Main YouTube' : 'Connect Main YouTube';
   const shortStatus=await api('/api/youtube/shorts/status').catch(()=>null);
   const label=document.querySelector('#shortsConnectionText');
-  if(label)label.textContent=shortStatus?.connected ? 'Authorized: '+shortStatus.channel.title+' ('+shortStatus.channel.id+')' : shortStatus ? 'Not connected' : 'Status unavailable';
+  if(label)label.textContent=shortStatus?.pendingVerification ? 'Google grant saved — waiting for quota to verify channel' : shortStatus?.connected ? 'Authorized: '+shortStatus.channel.title+' ('+shortStatus.channel.id+')' : shortStatus ? 'Not connected' : 'Status unavailable';
   const button=document.querySelector('#connectShortsButton');
   if(button)button.textContent=shortStatus?.connected?'Reconnect Shorts Channel':'Connect Shorts Channel';
+  const verify=document.querySelector('#verifyShortsButton');
+  if(verify)verify.hidden=!shortStatus?.pendingVerification;
 }
 
 async function refreshTwitchConnection() {
@@ -1614,6 +1616,13 @@ markRareLootButton.addEventListener('click', () => markLiveMoment('rare_loot', m
 
 connectButton.addEventListener('click', () => window.location.assign('/auth/google'));
 document.querySelector('#connectShortsButton')?.addEventListener('click',()=>window.location.assign('/auth/google/shorts'));
+document.querySelector('#verifyShortsButton')?.addEventListener('click',async()=>{
+  const button=document.querySelector('#verifyShortsButton');button.disabled=true;
+  try{await api('/api/youtube/shorts/verify',{method:'POST'});await refreshConnection();showNotice('Shorts channel verified.');}
+  catch(error){showNotice(error.message,true);}
+  finally{button.disabled=false;}
+});
+if(new URLSearchParams(location.search).get('shorts')==='authorization_failed')showNotice('Shorts authorization could not be verified. Confirm the correct channel or try after the quota resets.',true);
 twitchConnectButton.addEventListener('click', () => window.location.assign('/auth/twitch'));
 twitchBroadcastConsentButton.addEventListener('click',()=>window.location.assign('/auth/twitch?broadcast=1'));
 tiktokConnectButton.addEventListener('click', () => window.location.assign('/auth/tiktok'));
