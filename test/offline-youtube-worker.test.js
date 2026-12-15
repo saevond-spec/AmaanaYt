@@ -28,7 +28,7 @@ test('owner SEO pause is respected',async()=>{
  const {worker,calls}=fixture({paused:true});await worker.run();assert.deepEqual(calls,['monetization','tags']);
 });
 
-test('1000-video simulation survives restart, quota block, live interruption and cap',async()=>{
+test('1000-video simulation survives restart, quota block, quota ledger outage, live interruption and cap',async()=>{
  let clock=Date.parse('2026-12-12T03:10:00Z'),live=false,receipts=new Set(),writes=0,dispatches=0,cycles=0;
  const candidates=Array.from({length:1200},(_,i)=>({videoId:'fixture-'+i,fingerprint:'f'+i,source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay '+i,description:'',tags:[],durationSeconds:30},context:{}}));
  const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:true}),seoQueueEligibility:async()=>({total:1200,runnableNow:1200}),seoCounts:async()=>({appliedTotal:0}),
@@ -39,7 +39,7 @@ test('1000-video simulation survives restart, quota block, live interruption and
  liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:live?'live':'not_live',live}}),
  youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{dispatches++;return true;}},
  monetization:{inventoryStatus:async()=>null,status:()=>({enabled:true}),schedule:()=>dispatches++},channelTags:{enabled:true,schedule:()=>dispatches++},
- quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
+ quotaBlock:async()=>{if(cycles%2===1)throw Error('simulated quota ledger outage');return {blockedUntil:clock+3600000,reason:'daily quota'};},logger:{info:()=>{}}});
  let w=make();
  for(let i=0;i<10;i++){if(i===5)w=make();if(i===2){live=true;await w.run();assert.equal(receipts.size,200);clock+=300000;live=false;}
  const r=await w.run();cycles++;assert.equal(r.campaign.prepared,(i+1)*100);clock+=300000;}
@@ -202,7 +202,7 @@ test('restart receipt measures observed gap but never authorizes work from stale
 test('unknown quota and optional inventory faults do not stop local work or allow API dispatch',async()=>{
  for(const inventoryReadFails of [false,true]){
   const {worker,calls}=fixture({quotaReadFails:true,inventoryReadFails});const r=await worker.run();
-  assert.equal(r.mode,'offline_local_only_quota_unknown');assert.equal(r.quotaStatusKnown,false);assert.equal(r.localSaved,1);assert.equal(r.directYouTubeApiCalls,0);assert.deepEqual(calls,['local:owned']);
+  assert.equal(r.mode,'offline_local_only_quota_unknown');assert.equal(r.quotaStatusKnown,false);assert.equal(Object.hasOwn(r,'quotaBlockedUntil'),false);assert.equal(r.localSaved,1);assert.equal(r.directYouTubeApiCalls,0);assert.deepEqual(calls,['local:owned']);
   if(inventoryReadFails)assert.equal(r.queue.monetizationDiscovered,null);
  }
 });
