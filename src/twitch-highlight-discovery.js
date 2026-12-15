@@ -38,6 +38,29 @@ function clean(value, limit) {
     .replace(/\s+/g, ' ').trim().slice(0, limit);
 }
 
+// Retain only an explicit category observation, not media, markers, or the
+// full live session. The archive reviewer revalidates all identities/times.
+function retainArchiveCategoryEvidence(state,session,stream,timestamp){
+  const streamId=String(session?.streamId||''),vodId=String(session?.vodId||''),owner=String(session?.streamUserId||'');
+  const start=Date.parse(session?.streamStartedAt||'');
+  if(![streamId,vodId,owner].every(v=>/^\d+$/.test(v))||
+      String(stream?.id||'')!==streamId||String(stream?.user_id||'')!==owner||
+      Date.parse(stream?.started_at||'')!==start||!Number.isFinite(start)||
+      !Number.isFinite(timestamp)||timestamp<start||timestamp-start>2*DAY_MS||
+      !stream?.game_name||isPlaceholderTestTitle(stream.title))return false;
+  const category=require('./game-playlist-policy').gamePlaylist(stream.game_name);
+  if(!category?.general)return false;
+  const old=state.archiveCategoryEvidence;
+  const entries=Object.entries(old&&typeof old==='object'&&!Array.isArray(old)?old:{})
+    .filter(([id,v])=>id!==streamId&&/^\d+$/.test(id)&&String(v?.streamUserId||'')===owner&&
+      Date.parse(v.lastSeenAt)<=timestamp&&Date.parse(v.lastSeenAt)>=timestamp-60*DAY_MS);
+  entries.push([streamId,{streamId,vodId,streamUserId:owner,streamStartedAt:new Date(start).toISOString(),
+    lastSeenAt:new Date(timestamp).toISOString(),gameName:category.game,streamTitle:clean(stream.title,100)}]);
+  entries.sort((a,b)=>Date.parse(b[1].lastSeenAt)-Date.parse(a[1].lastSeenAt)||a[0].localeCompare(b[0]));
+  state.archiveCategoryEvidence=Object.fromEntries(entries.slice(0,200));
+  return true;
+}
+
 function selectCommunityHighlights(clips, vod, { limit = MAX_AUTO_HIGHLIGHTS,
   targetDurationSeconds = TARGET_HIGHLIGHT_DURATION_SECONDS } = {}) {
   const eligibleClips = Array.isArray(clips)
@@ -181,6 +204,7 @@ function createTwitchHighlightDiscovery({
     session.streamTitle = clean(stream.title, 100);
     session.gameName = clean(stream.game_name || session.gameName || '', 50);
     session.lastSeenAt = new Date(timestamp).toISOString();
+    retainArchiveCategoryEvidence(state,session,stream,timestamp);
     session.liveAutopilotMode = liveAgentMode;
     if (liveAgentMode) session.shortCandidates = [];
     const marker = {
@@ -864,6 +888,7 @@ function createTwitchHighlightDiscovery({
     session.streamTitle = clean(stream.title, 100);
     session.gameName = clean(stream.game_name || session.gameName || '', 50);
     session.lastSeenAt = new Date(timestamp).toISOString();
+    retainArchiveCategoryEvidence(state,session,stream,timestamp);
     if (!Array.isArray(session.candidates)) session.candidates = [];
     if (!Array.isArray(session.shortCandidates)) session.shortCandidates = [];
     if (!Array.isArray(session.manualMarkers)) session.manualMarkers = [];
@@ -1244,6 +1269,7 @@ module.exports = {
   selectCommunityHighlights,
   scanIntervalForVod,
   archiveShortCapacity,
+  retainArchiveCategoryEvidence,
   DEFAULT_SCAN_INTERVAL_MS,
   DEFAULT_LIVE_SCAN_INTERVAL_MS,
   DEFAULT_LIVE_SCAN_LOG_INTERVAL_MS,
