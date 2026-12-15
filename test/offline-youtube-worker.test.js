@@ -210,3 +210,12 @@ test('known exhausted quota still blocks dispatch even when inventory read fails
  const {worker,calls}=fixture({quota:true,inventoryReadFails:true});const r=await worker.run();
  assert.equal(r.mode,'offline_local_only_quota');assert.equal(r.quotaStatusKnown,true);assert.equal(r.localSaved,1);assert.deepEqual(calls,['local:owned']);
 });
+
+test('independent specialist lane runs during quota exhaustion without dispatch',async()=>{
+ const clock=Date.parse('2026-12-15T08:00:00Z');let saved=0;
+ const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:true}),seoQueueEligibility:async()=>({total:1,runnableNow:1}),seoCounts:async()=>({}),offlineYoutubeProgress:async()=>({prepared:1000,draftsReady:0,noChange:0,held:1000}),
+ listOfflineYoutubeCandidates:async()=>[],listLocalWorkerPreparation:async()=>[{videoId:'abcdefghijk',fingerprint:'a'.repeat(32),source:{channelId:TARGET,privacyStatus:'public',title:'GTA 6',description:'',localizationObservation:{jaLocalization:'not_returned'}}}],
+ saveLocalWorkerPreparation:async(_c,_v,b)=>{saved+=b.length;return b.map(x=>x.videoId);}};
+ const worker=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>assert.fail('quota bypass')},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
+ const r=await worker.run();assert.equal(r.mode,'offline_local_only_quota');assert.equal(saved,1);assert.equal(r.localWorkerPreparation.grovePlans,1);assert.equal(r.localWorkerPreparation.sakuraDrafts,1);assert.deepEqual(r.dispatch,[]);
+});
