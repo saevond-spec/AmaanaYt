@@ -58,10 +58,23 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
      }
     }catch{audience={state:'audience_check_unavailable',checkedAt:new Date(now).toISOString()};}
    }
-   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),audience,
+   let reach=null,reportingApiCalls=0;
+   if(youtube&&typeof youtube.bloomReachReport==='function'&&typeof store.claimBloomReachDay==='function'){
+    try{
+     reach=await store.getBloomReachReport();
+     const sync=await store.getSeoSyncState(),day=new Date(now).toISOString().slice(0,10);
+     if(sync?.channelId===CHANNEL&&await store.claimBloomReachDay(day)){
+      const result=await youtube.bloomReachReport(()=>store.claimBloomReachCreate());
+      reportingApiCalls=Number.isSafeInteger(result.reportingApiCalls)?result.reportingApiCalls:0;
+      reach={...result,checkedAt:new Date(now).toISOString()};
+      await store.saveBloomReachReport(reach);
+     }
+    }catch{reach={state:'reach_check_unavailable',checkedAt:new Date(now).toISOString()};}
+   }
+   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),audience,reach,reportingApiCalls,
     dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
-   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples}));
+   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,reportingApiCalls}));
    return {state};
   }catch{logger.warn?.('Amaana Bloom local growth unavailable');return {state:'unavailable'};}
   finally{busy=false;}
