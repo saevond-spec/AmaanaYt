@@ -145,11 +145,12 @@ function createYouTubePlaylistClient(getService) {
     return playlists;
   }
 
-  async function listPlaylistVideoIds(playlistId) {
+  async function listPlaylistVideoIds(playlistId, {preserveDuplicates=false}={}) {
     const targetPlaylistId = String(playlistId || '').trim();
     if (!targetPlaylistId || targetPlaylistId.length > 255) throw inputError('A valid playlist ID is required');
     const youtube = await getService();
     const videoIds = new Set();
+    const occurrences=[];
     const seenTokens = new Set();
     let pageToken = null;
     do {
@@ -160,7 +161,7 @@ function createYouTubePlaylistClient(getService) {
       });
       for (const item of response.data.items || []) {
         const videoId = item.snippet?.resourceId?.videoId;
-        if (videoId) videoIds.add(videoId);
+        if (videoId) { videoIds.add(videoId); if(preserveDuplicates)occurrences.push(videoId); }
       }
       const nextPageToken = response.data.nextPageToken || null;
       if (nextPageToken && seenTokens.has(nextPageToken)) {
@@ -169,7 +170,7 @@ function createYouTubePlaylistClient(getService) {
       if (nextPageToken) seenTokens.add(nextPageToken);
       pageToken = nextPageToken;
     } while (pageToken);
-    return [...videoIds];
+    return preserveDuplicates?occurrences:[...videoIds];
   }
 
   async function createPlaylist(input) {
