@@ -60,3 +60,31 @@ test('Bloom persists a review-only coaching plan without additional API requests
  assert.equal(report.dataApiCalls+report.analyticsApiCalls,0);
  assert.equal(report.automaticPublication,false);
 });
+
+test('Bloom uses one durable daily admission and retains audience receipt across hourly runs',async()=>{
+ let day,report,audience,calls=0,hour;let now=Date.parse('2026-12-15T10:00:00Z');
+ const store={claimBloomHour:async h=>{if(h===hour)return false;hour=h;return true;},
+  claimBloomAudienceDay:async d=>{if(d===day)return false;day=d;return true;},
+  growthTrackingCoverage:async()=>({freshPublicVideoSamples:0,comparablePublicVideoSamples:0}),
+  getSeoSyncState:async()=>({channelId:CHANNEL}),getBloomAudienceReport:async()=>audience,
+  saveBloomAudienceReport:async r=>{audience=r;},saveBloomReport:async r=>{report=r;}};
+ const youtube={bloomAudienceReport:async()=>{calls++;return {state:'reported',views:200,averageViewPercentage:42,analyticsApiCalls:1};}};
+ const options={store,youtube,clock:()=>now,logger:{}};
+ await createBloom(options).run();assert.equal(report.analyticsApiCalls,1);assert.equal(report.audience.averageViewPercentage,42);
+ now+=3600000;await createBloom(options).run();assert.equal(calls,1);assert.equal(report.analyticsApiCalls,0);assert.equal(report.audience.views,200);
+ now+=86400000;await createBloom(options).run();assert.equal(calls,2);
+});
+test('Bloom refuses audience requests when sync channel is unverified',async()=>{
+ const store={claimBloomHour:async()=>true,claimBloomAudienceDay:async()=>assert.fail('must not claim'),getSeoSyncState:async()=>({channelId:'foreign'}),getBloomAudienceReport:async()=>null,
+ growthTrackingCoverage:async()=>({freshPublicVideoSamples:0,comparablePublicVideoSamples:0}),saveBloomReport:async r=>assert.equal(r.analyticsApiCalls,0)};
+ await createBloom({store,youtube:{bloomAudienceReport:async()=>assert.fail('must not request')},logger:{}}).run();
+});
+test('official audience report parser rejects empty, malformed and mismatched metrics without fabricating reach',()=>{
+ const {audienceQuery,parseAudienceReport}=require('../src/bloom-audience-report');
+ const q=audienceQuery(Date.parse('2026-12-15T18:00:00Z'));
+ assert.equal(q.ids,'channel=='+CHANNEL);assert.equal(q.startDate,'2026-11-15');assert.equal(q.endDate,'2026-12-12');
+ const columnHeaders=q.metrics.split(',').map(name=>({name,columnType:'METRIC'}));
+ const data={columnHeaders,rows:[[100,250,150,45.2]]};
+ const r=parseAudienceReport(data,q);assert.equal(r.averageViewPercentage,45.2);assert.equal(r.ctr,null);assert.equal(r.retentionCurve,null);
+ for(const bad of [{...data,rows:[]},{...data,rows:[[0,0,0,0]]},{...data,rows:[[100,250,150,NaN]]},{...data,columnHeaders:columnHeaders.slice().reverse()}])assert.equal(parseAudienceReport(bad,q),null);
+});
