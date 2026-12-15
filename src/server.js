@@ -819,8 +819,7 @@ app.get('/cloud-originals/connect',(req,res,next)=>{
   res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
   const grant=await store.getCloudOwnerGrant();
   const connected=grant?.appFolderConfirmed===true&&Boolean(grant.refresh);
-  const token=cloudOwnerOAuth.signForm({sessionId:req.sessionID,secret:process.env.SESSION_SECRET});
-  res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT Dropbox</title><link rel="stylesheet" href="/edit-review.css"><main><h1>AmaanaYT · Dedicated Dropbox</h1><p>'+(connected?'A renewable grant is stored. Reconnect only if needed.':'No dedicated grant stored.')+'</p><p>Enable only files.metadata.read and files.content.read. Allow PKCE/public clients in Dropbox if required. Register the redirect URI:</p><p><code>'+cloudOwnerOAuth.REDIRECT+'</code></p><form method="post" action="/cloud-originals/connect"><input type="hidden" name="csrf" value="'+token+'"><label>Dropbox app key <input name="key" required maxlength="80" autocomplete="off"></label><p><label><input type="checkbox" name="folder" value="yes" required> This is my dedicated AmaanaYT App Folder app, not Full Dropbox.</label></p><button type="submit">Connect Dropbox</button></form><p>No app secret or refresh token is requested. Discovery only; no automatic upload is enabled here.</p><p><a href="/">Owner dashboard</a></p></main></html>');
+  res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT Dropbox</title><link rel="stylesheet" href="/edit-review.css"><main><h1>AmaanaYT · Dedicated Dropbox</h1><p>'+(connected?'A renewable grant is stored. Reconnect only if needed.':'No dedicated grant stored.')+'</p><p>Enable only files.metadata.read and files.content.read. Allow PKCE/public clients in Dropbox if required. Register the redirect URI:</p><p><code>'+cloudOwnerOAuth.REDIRECT+'</code></p><form id="cloudConnect" method="post" action="/cloud-originals/connect"><label>Dropbox app key <input name="key" required maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false"></label><p><label><input type="checkbox" name="folder" value="yes" required> This is my dedicated AmaanaYT App Folder app, not Full Dropbox.</label></p><button id="cloudConnectButton" type="button" disabled>Connect Dropbox</button><p id="cloudConnectStatus" role="status">Loading secure connection controls…</p></form><script src="/cloud-owner-connect-v1.js" defer></script><p>No app secret or refresh token is requested. Discovery only; no automatic upload is enabled here.</p><p><a href="/">Owner dashboard</a></p></main></html>');
  }catch(error){next(error);}
 });
 app.post('/cloud-originals/connect',cloudOwnerSession,(req,res)=>{
@@ -833,6 +832,24 @@ app.post('/cloud-originals/connect',cloudOwnerSession,(req,res)=>{
   req.session.save(error=>error?res.status(503).send('Session unavailable.'):res.redirect(303,flow.url));
  }catch{return res.status(400).send('Invalid app key.');}
 });
+app.post('/api/cloud-originals/connect',cloudOwnerSession,async(req,res)=>{
+ res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+ const error=cloudOwnerOAuth.validateJsonConnect({origin:req.get('origin'),fetchSite:req.get('sec-fetch-site'),header:req.get('x-amaana-cloud-connect'),contentType:req.get('content-type'),folder:req.body?.folder,key:req.body?.key});
+ if(error){
+  console.info(JSON.stringify({event:'amaana_cloud_connect',stage:'start',state:error}));
+  return res.status(400).json({error});
+ }
+ try{
+  const flow=cloudOwnerOAuth.begin(req.body.key);
+  req.session.cloudOwnerOAuth=flow.pending;
+  await new Promise((resolve,reject)=>req.session.save(e=>e?reject(e):resolve()));
+  console.info(JSON.stringify({event:'amaana_cloud_connect',stage:'start',state:'authorization_url_ready'}));
+  return res.json({authorizationUrl:flow.url});
+ }catch{
+  console.warn(JSON.stringify({event:'amaana_cloud_connect',stage:'start',state:'session_or_flow_unavailable'}));
+  return res.status(503).json({error:'session_or_flow_unavailable'});
+ }
+});
 app.get('/cloud-originals/callback',cloudOwnerSession,async(req,res)=>{
  res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
  const pending=req.session.cloudOwnerOAuth;
@@ -841,8 +858,9 @@ app.get('/cloud-originals/callback',cloudOwnerSession,async(req,res)=>{
   await new Promise((resolve,reject)=>req.session.save(error=>error?reject(error):resolve()));
   const grant=await cloudOwnerOAuth.exchange({pending,state:req.query.state,code:req.query.code});
   await store.saveCloudOwnerGrant(grant);
+  console.info(JSON.stringify({event:'amaana_cloud_connect',stage:'callback',state:'renewable_grant_saved'}));
   return res.redirect(303,'/cloud-originals/connect');
- }catch{return res.status(400).send('Dropbox connection could not be completed. Return to the connection page and retry.');}
+ }catch{console.warn(JSON.stringify({event:'amaana_cloud_connect',stage:'callback',state:'authorization_exchange_failed'}));return res.status(400).send('Dropbox connection could not be completed. Return to the connection page and retry.');}
 });
 app.get('/api/cloud-originals/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudInbox.status());
