@@ -18,7 +18,7 @@ function selectCandidates(entries){
  }
  return [...seen.values()].filter(Boolean);
 }
-function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console,video,canRender=()=>false}){
+function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console,video,youtube,canRender=()=>false}){
  let busy=false,next=0,report={state:'awaiting_probe',publication:false},access=null;
  async function call(url,options){
   const res=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -58,16 +58,18 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     const candidate=scoped[0];
     const prior=await store.getCloudIntegrityReport();
     const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
+    const uploadRequested=renderRequested&&Boolean(youtube)&&Boolean(require('./cloud-private-upload').approvedSource(env,candidate));
     if(renderRequested&&(!video||!await canRender()))report.integrityProbe='render_resource_gate_closed';
-    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||prior.renderProbe==='decoded_hd_preview')){
+    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||prior.renderProbe==='decoded_hd_preview')&&(!uploadRequested||['verified_private','upload_uncertain','existing_upload_intent'].includes(prior.uploadStage))){
      report.integrityProbe='previously_verified';
     }else if(await store.claimCloudIntegrityProbe(new Date(now).toISOString().slice(0,10))){
      try{
       const result=renderRequested
-       ?await require('./cloud-verified-render-probe').probeCloudRender({candidate,bearer,fetcher,video,canRender})
+       ?await require('./cloud-verified-render-probe').probeCloudRender({candidate,bearer,fetcher,video,canRender,onRendered:uploadRequested?args=>require('./cloud-private-upload').stageCloudUpload({...args,store,youtube,env,canRender,clock}):undefined})
        :await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
       await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
       report.integrityProbe=result.renderProbe||'storage_bytes_verified';
+      report.uploadStage=result.uploadStage||'not_requested';
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
    }
