@@ -27,7 +27,7 @@ function summarizeCampaign(stats,now=Date.now()){
   staleOrMissingSamples:known===null||fresh===null?null:Math.max(0,known-fresh),
   readyNotPublished:ready,ambiguousUploads:ambiguous,
   nextBottleneck:ambiguous>0?'reconcile_ambiguous_uploads':ready>0?'check_existing_publication_gates':published===null?'production_evidence_missing':daily<DAILY_SHORT_TARGET?'verified_gameplay_and_output_throughput':'measure_retention_and_growth',
-  evidenceScope:'owned_public_catalog_join_and_existing_highlight_receipts; view samples are lifetime counters, not incremental channel growth',
+  evidenceScope:'owned_public_catalog_join_and_tracked_short_receipts; includes owner-approved evidence Shorts; not a complete channel-wide Shorts inventory; view samples are lifetime counters, not incremental channel growth',
   additionalApiCalls:0,automaticPublication:false};
 }
 module.exports={summarizeCampaign};
