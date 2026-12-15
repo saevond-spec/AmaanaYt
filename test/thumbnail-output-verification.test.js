@@ -58,7 +58,7 @@ test('Lumen mobile composition chooses bounded one or two lines and preserves th
    assert.ok(r.panelWidth<=Math.floor(width*.78));
    assert.ok(r.panelY>=height*.65);
    assert.ok(r.panelY+r.panelHeight<=height*.96);
-   assert.ok(r.x+Math.max(...r.lines.map(l=>l.length))*6*r.scale<=r.panelWidth);
+   assert.ok(r.x+Math.max(...r.lineWidths)<=r.panelWidth);
    assert.ok(r.y+(r.lines.length*7+(r.lines.length-1)*2)*r.scale<=r.panelY+r.panelHeight);
    assert.ok(r.mobileGlyphHeightAt320>=10);
    checked++;
