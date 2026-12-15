@@ -576,6 +576,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             .catch(()=>({readErrors:1,quotaBlocked:false}));
           const coverage=typeof store.seoReadbackCoverage==='function'?await store.seoReadbackCoverage(channel.id).catch(()=>null):null;
           logger.info?.(JSON.stringify({event:'amaana_seo_publication_readback',...audit,coverage}));
+          if(audit.localQuotaDeferred&&deferLocalGeneralQuota(audit.localQuotaRetryAt))return;
           if(audit.quotaBlocked){await markYouTubeQuotaBlocked(state,audit.quotaRetryAt);return;}
         }
         if (metadataPeerCatalogComplete) {
