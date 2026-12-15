@@ -468,6 +468,24 @@ async function createThumbnail(inputPath, outputPath, { timestampSeconds = 0, he
 }
 
 
+// Verify actual decoded source resolution and reject near-blank images.
+// No upscaled SD source qualifies as native HD; this is not semantic review.
+async function inspectThumbnailSource(inputPath){
+ const source=await inspectImageDimensions(inputPath);
+ if(source.width<1280||source.height<720||source.width>4096||source.height>4096||
+    Math.abs(source.width/source.height-16/9)>.03)throw Object.assign(Error('Native HD landscape thumbnail source required'),{status:422});
+ const path=require('node:path'),os=require('node:os');
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'amaana-lumen-signal-'));
+ try{
+  const sample=path.join(dir,'gray.raw');
+  await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
+   '-vf','scale=64:36:flags=area,format=gray','-frames:v','1','-threads','1','-f','rawvideo',sample],15000);
+  const signal=require('./thumbnail-output-verification').thumbnailSourceSignal(await fs.promises.readFile(sample));
+  if(!signal.nonBlankSignal)throw Object.assign(Error('Thumbnail source is flat or lacks sufficient image detail'),{status:422});
+  return {width:source.width,height:source.height,nativeHdSource:true,...signal};
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
+}
+
 async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
@@ -558,4 +576,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage };
+  thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
