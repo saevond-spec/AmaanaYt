@@ -376,17 +376,26 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     backlogError=true;
     logger.warn?.('Collective backlog persistence unavailable');
    }
+   // Optional diagnostics must not add to an already saturated production pool.
+   // Keep the persisted backlog and all publication/admission gates unchanged.
+   const diagnosticPool=backlogStore.pool;
+   const diagnosticRoom=()=>!diagnosticPool||(Number.isSafeInteger(diagnosticPool.waitingCount)&&
+     Number.isSafeInteger(diagnosticPool.idleCount)&&diagnosticPool.waitingCount===0&&diagnosticPool.idleCount>0);
+   if(!diagnosticRoom()){
+    logger.info?.(JSON.stringify({event:'amaana_optional_diagnostics_deferred',reason:'database_pool_busy',additionalExternalApiCalls:0}));
+    return status();
+   }
    if(typeof backlogStore.localizationReconciliationCoverage==='function'){
     try{
      const evidence=await backlogStore.localizationReconciliationCoverage('UC8C-RJ78JgAYHcNzptz2r7w');
      logger.info?.(JSON.stringify({event:'amaana_work_localization_reconciliation',...evidence}));
     }catch{logger.warn?.('Localization reconciliation unavailable');}
    }
-   if(typeof backlogStore.growthTrackingCoverage==='function'){
+   if(diagnosticRoom()&&typeof backlogStore.growthTrackingCoverage==='function'){
     try{const growth=await backlogStore.growthTrackingCoverage('UC8C-RJ78JgAYHcNzptz2r7w');logger.info?.(JSON.stringify({event:'amaana_bloom_growth_tracking',...growth}));}
     catch{logger.warn?.('Growth tracking unavailable');}
    }
-   if(typeof backlogStore.communityOutreachCandidates==='function'){
+   if(diagnosticRoom()&&typeof backlogStore.communityOutreachCandidates==='function'){
     try{
      const candidates=await backlogStore.communityOutreachCandidates('UC8C-RJ78JgAYHcNzptz2r7w');
      logger.info?.(JSON.stringify({event:'amaana_ribbon_outreach_candidates',state:'destination_permission_required',candidateCount:candidates.length,games:[...new Set(candidates.map(c=>c.game))],postingEnabled:false}));
