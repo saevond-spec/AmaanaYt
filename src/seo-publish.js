@@ -512,6 +512,15 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     if (!metadataDone) {
       try {
         edit = automaticVideoEdit(item);
+        // On the designated creator channel, do not consume video-update quota
+        // for tags or cosmetic whitespace alone. Keep thumbnail work independent.
+        const normalizedText=value=>String(value||'').replace(/\s+/gu,' ').trim();
+        if(item.source?.channelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&
+          normalizedText(edit.title)===normalizedText(item.source.title)&&
+          normalizedText(edit.description)===normalizedText(item.source.description)){
+          edit=null;
+          metadata={state:'skipped',reason:'No substantive title or description change; tag-only cleanup does not qualify'};
+        }
       } catch (error) {
         metadata = { state: 'skipped', reason: publishErrorMessage(error) };
       }
