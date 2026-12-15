@@ -22,17 +22,25 @@ function finalPatch(publishAt, now) {
 }
 
 async function publishApprovedDraft({ draft, publishAt = null, store, youtube, now = Date.now }) {
-  const claim = await store.claimDraftForPublication(draft.id);
+  if(!/^[A-Za-z0-9_-]{11}$/.test(draft?.youtubeVideoId||''))throw Object.assign(new Error('Verified upload identity required before publication.'),{status:409});
+  const claim = await store.claimDraftForPublication(draft.id,draft.youtubeVideoId);
   if (!claim) {
     throw Object.assign(new Error('Draft changed or its highlight group was excluded; refresh before approving.'), {
       status: 409
     });
   }
+  if(claim.youtubeVideoId!==draft.youtubeVideoId){
+    await store.finishDraftPublicationClaim(draft.id,claim.publicationClaimId,{
+      status:'awaiting_owner_approval',publicationStatus:'pending',publicationError:'Upload identity changed before publication'
+    });
+    throw Object.assign(new Error('Upload identity changed before publication.'),{status:409});
+  }
+  const exactIdentity=video=>video?.id===claim.youtubeVideoId;
   const patch = finalPatch(publishAt, now);
   patch.youtubeUrl = `https://youtu.be/${draft.youtubeVideoId}`;
 
   const saveConfirmed = async (video) => {
-    if (!publicationMatches(video, publishAt)) {
+    if (!exactIdentity(video)||!publicationMatches(video, publishAt)) {
       throw Object.assign(new Error('YouTube did not confirm the requested visibility or schedule.'), { status: 502 });
     }
     const updated = await store.finishDraftPublicationClaim(draft.id, claim.publicationClaimId, patch);
@@ -58,9 +66,9 @@ async function publishApprovedDraft({ draft, publishAt = null, store, youtube, n
     } catch (_) {
       // A failed read after an interrupted update leaves the external result unknown.
     }
-    if (publicationMatches(current, publishAt)) return await saveConfirmed(current);
+    if (exactIdentity(current)&&publicationMatches(current, publishAt)) return await saveConfirmed(current);
 
-    const clearlyNotApplied = current?.status?.privacyStatus === 'private' &&
+    const clearlyNotApplied = exactIdentity(current)&&current?.status?.privacyStatus === 'private' &&
       (!publishAt || !publicationMatches(current, publishAt));
     if (clearlyNotApplied) {
       await store.finishDraftPublicationClaim(draft.id, claim.publicationClaimId, {
