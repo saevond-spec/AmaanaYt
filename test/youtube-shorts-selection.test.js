@@ -27,3 +27,19 @@ test('short source may be offered as explicitly unscored if scan unavailable',as
  const r=await distributedPlan({duration:15,sample:async()=>[]});
  assert.equal(r.scannedSeconds,0);assert.equal(r.signal,'full_window_unscored');assert.equal(r.length,15);
 });
+
+
+test('rank the rendered 15-second window rather than truncate a longer winning segment',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async(start)=>
+  Array.from({length:39},(_,i)=>({time:(i+1)/2,change:start===580&&i>=30?.9:.01}))});
+ assert.equal(r.length,15);assert.equal(r.start,585);
+ assert.equal(r.scannedSeconds,60);assert.equal(r.semanticGameplayVerified,false);
+});
+test('partial scans and duplicate timestamps cannot masquerade as completed coverage',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async(start)=>
+  start===0?Array.from({length:39},()=>({time:.5,change:1})):start===290?samples(.1):samples(.2).slice(0,5)});
+ assert.equal(r.windowsScanned,1);assert.equal(r.scannedSeconds,20);assert.equal(r.start,290);
+});
+test('rejects entirely incomplete long-source coverage',async()=>{
+ await assert.rejects(distributedPlan({duration:600,maxLength:15,sample:async()=>samples(.9).slice(0,3)}),/No motion scan/);
+});
