@@ -36,6 +36,11 @@ function createCloudPublication({store,youtube,env=process.env,clock=Date.now,lo
      const live=await youtube.getVideo(id);
      if(!exact(live,id)){held++;continue;}
      if(live.status?.privacyStatus==='public'){
+      // Recover a crashed publication claim only from exact current readback.
+      // Do not overwrite an owner exclusion or a different claim.
+      if(draft.publicationClaimId&&['publishing','ambiguous'].includes(draft.publicationStatus)){
+       await store.finishDraftPublicationClaim(draft.id,draft.publicationClaimId,{status:'published',publicationStatus:'published',youtubePrivacyStatus:'public',youtubeUrl:'https://youtu.be/'+id,publishedAt:new Date(clock()).toISOString(),publicationError:null,publishAt:null});
+      }
       await store.saveCloudUpload(key,{...receipt,state:'public_verified',publication:true,verifiedAt:new Date(clock()).toISOString()});verified++;continue;
      }
      if(receipt.state!=='verified_private'||draft.status!=='awaiting_owner_approval'||draft.publicationStatus==='ambiguous'||live.status?.privacyStatus!=='private'||live.status?.uploadStatus!=='processed'||live.processingDetails?.processingStatus!=='succeeded'){held++;continue;}
