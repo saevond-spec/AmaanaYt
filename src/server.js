@@ -8,6 +8,8 @@ const helmet = require('helmet');
 const multer = require('multer');
 const store = require('./store');
 const youtube = require('./youtube');
+const {scopedYouTubeClient}=require('./youtube-quota');
+const botYoutube=bot=>scopedYouTubeClient(youtube,bot);
 const { google } = require('googleapis');
 const shortsChannel = require('./shorts-channel').createShortsChannel({
   store, clientFactory:()=>new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,new URL('/oauth2/callback',process.env.BASE_URL).toString()),
@@ -63,10 +65,10 @@ const uploadDir = path.resolve(process.env.UPLOAD_DIR || './uploads');
 const publicDir = path.resolve(__dirname, '../public');
 fs.mkdirSync(uploadDir, { recursive: true });
 const nativeClips = createNativeClips({ root: uploadDir, video, binary: require('ffmpeg-static'), verifyExisting: isVerifiedGameplayResult });
-const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube,video,binary:require('ffmpeg-static'),root:uploadDir});
+const approvedPreviewJob=require('./owner-approved-preview').createApprovedPreviewJob({store,twitch,youtube:botYoutube('owner_preview'),video,binary:require('ffmpeg-static'),root:uploadDir});
 const ownerEditReview=require('./owner-edit-review').createEditReview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
 const evidencePreview=require('./evidence-selected-preview').createEvidencePreview({store,twitch,video,binary:require('ffmpeg-static'),root:uploadDir});
-const approvedEvidencePublication=require('./approved-evidence-publication').createApprovedEvidencePublication({store,twitch,youtube,preview:evidencePreview});
+const approvedEvidencePublication=require('./approved-evidence-publication').createApprovedEvidencePublication({store,twitch,youtube:botYoutube('approved_publication'),preview:evidencePreview});
 
 const upload = multer({
   dest: uploadDir,
@@ -179,17 +181,17 @@ const clipQueue = [];
 const queuedClipIds = new Set();
 let clipWorkerRunning = false;
 const tiktokJobs = new Set();
-const market = createSeoMarket({ store, youtube });
+const market = createSeoMarket({ store, youtube:botYoutube('market') });
 const vidiqMarket = createVidIQMarket({ store });
-const playlistAuto = createPlaylistAutoAssigner({ store, youtube });
-const channelTagWorker = createChannelTagWorker({ store, youtube });
+const playlistAuto = createPlaylistAutoAssigner({ store, youtube:botYoutube('grove') });
+const channelTagWorker = createChannelTagWorker({ store, youtube:botYoutube('creator_tags') });
 setInterval(() => channelTagWorker.schedule(), 5 * 60 * 1000).unref?.();
-const japaneseLocalizationWorker = createJapaneseLocalizationWorker({ store, youtube, targetChannelId: 'UC8C-RJ78JgAYHcNzptz2r7w', verifySaved: true });
+const japaneseLocalizationWorker = createJapaneseLocalizationWorker({ store, youtube:botYoutube('sakura'), targetChannelId: 'UC8C-RJ78JgAYHcNzptz2r7w', verifySaved: true });
 japaneseLocalizationWorker.getState().then((state) => {
   if (state.enabled) japaneseLocalizationWorker.schedule(true);
 }).catch((error) => console.error('Japanese localization autopilot startup check failed:', error.message));
-const seo = createSeoWorker({ store, youtube, market, vidiqMarket, playlistAuto });
-const monetization = createMonetizationWorker({ store, youtube });
+const seo = createSeoWorker({ store, youtube:botYoutube('seo'), market, vidiqMarket, playlistAuto });
+const monetization = createMonetizationWorker({ store, youtube:botYoutube('monetization') });
 const twitchVodDiscovery = createTwitchVodDiscovery({ store, twitch });
 const streamMetadataAutopilot=createStreamMetadataAutopilot({store,twitch});
 const optimizeTwitchStream=()=>streamMetadataAutopilot.run().catch(()=>console.warn('Twitch stream metadata worker unavailable'));
@@ -264,7 +266,7 @@ async function queueTikTokShort(draft, automatic = false) {
   return true;
 }
 
-const shortViews = createShortViewMonitor({ store, youtube, onEligible: async (draft) => {
+const shortViews = createShortViewMonitor({ store, youtube:botYoutube('short_views'), onEligible: async (draft) => {
   try { await queueTikTokShort(draft, true); }
   catch (error) { console.error(`TikTok auto delivery ${draft.id} failed:`, error.message); }
 } });
@@ -514,7 +516,7 @@ async function processTwitchClipDraft(id) {
       const claim=await store.claimYoutubeUpload(id,intentId,new Date().toISOString(),
         {title:draft.title,description,duration:draft.duration});
       if(!claim.claimed)return null;
-      return youtube.uploadPrivate({
+      return botYoutube('clip_upload').uploadPrivate({
         filePath:shortPath,title:draft.title,description,
         tags:['@saevond','gaming','livestream highlights','Shorts'],madeForKids:false
       });
@@ -608,7 +610,7 @@ function enqueueClipProcessing(id) {
 const nativeBatchShort = createNativeBatchShort({ video, binary: require('ffmpeg-static'), ready: () => nativeClips.status().ready });
 const processHighlightBatch = createHighlightProcessor({
   nativeBatchShort,
-  uploadDir, store, twitch, video, youtube, seo, autoAssignPlaylist,
+  uploadDir, store, twitch, video, youtube:botYoutube('highlight_batch'), seo, autoAssignPlaylist,
   buildHighlightTimeline, buildHighlightDescription, cleanText,
   maxAutoAttempts: highlightMaxAutoAttempts,
   autoPublish: process.env.HIGHLIGHT_AUTO_PUBLISH === 'true',
@@ -636,12 +638,12 @@ const twitchHighlightDiscovery = createTwitchHighlightDiscovery({
   liveAgentMode: process.env.LIVE_HIGHLIGHT_AGENTS !== 'false',
   visualGameplayVerificationAvailable: () => video.gameplayVisionStatus().enabled
 });
-const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube, seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
+const offlineYoutubeWorker = createOfflineYoutubeWorker({ store, youtube:botYoutube('offline'), seo, monetization, channelTags: channelTagWorker, liveStatus: () => twitchHighlightDiscovery.status() });
 const bottleneckCollective = require('./bottleneck-collective').createBottleneckCollective({ japanese: japaneseLocalizationWorker, monetization, offline: offlineYoutubeWorker, native: nativeClips, seo, shortViewCheck: scheduleShortViewCheck,
   existingTriggers: { 4:()=>nativeClips.probe(), 10:probeTwitchMetadata, 16:()=>twitchHighlightDiscovery.start(), 20:()=>store.ping() },
   backlogStore:store,
   runtimeEvidence:collectiveRuntimeEvidence,
-  accessibility:require('./accessibility-worker').createAccessibilityWorker({store,youtube}),
+  accessibility:require('./accessibility-worker').createAccessibilityWorker({store,youtube:botYoutube('hana')}),
   localReadback:()=>store.seoReadbackCoverage('UC8C-RJ78JgAYHcNzptz2r7w'),
   archiveStatus:()=>twitchHighlightDiscovery.status().lastRunResult
 });
@@ -806,7 +808,7 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
-const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video,youtube,
+const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video,youtube:botYoutube('cloud_intake'),
  canRender:()=>require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0)});
 const cloudOwnerOAuth=require('./cloud-owner-oauth');
 const cloudOwnerSession=(req,res,next)=>req.session?.adminAuthenticated===true?next():res.status(401).send('Sign in to the AmaanaYT owner dashboard first.');
@@ -865,19 +867,19 @@ app.get('/cloud-originals/callback',cloudOwnerSession,async(req,res)=>{
 app.get('/api/cloud-originals/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudInbox.status());
 });
-const cloudPublication=require('./cloud-publication').createCloudPublication({store,youtube});
+const cloudPublication=require('./cloud-publication').createCloudPublication({store,youtube:botYoutube('cloud_publication')});
 app.get('/api/cloud-publication/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudPublication.status());
 });
-const pippin=require('./pippin-publication-readback').createPippin({store,youtube});
+const pippin=require('./pippin-publication-readback').createPippin({store,youtube:botYoutube('pippin')});
 app.get('/api/pippin/status',admin,async(_req,res,next)=>{
  try{res.set('Cache-Control','no-store');res.json(await pippin.status());}catch(error){next(error);}
 });
-const bloom=require('./bloom-local-growth').createBloom({store,youtube});
+const bloom=require('./bloom-local-growth').createBloom({store,youtube:botYoutube('bloom')});
 app.get('/api/bloom/status',admin,async(_req,res,next)=>{
  try{res.set('Cache-Control','no-store');res.json(await bloom.status());}catch(error){next(error);}
 });
-const orbit=require('./orbit-recommendation').createOrbit({store,youtube});
+const orbit=require('./orbit-recommendation').createOrbit({store,youtube:botYoutube('orbit')});
 app.get('/api/orbit/status',admin,async(_req,res,next)=>{
   try{res.set('Cache-Control','no-store');res.json(await orbit.status());}catch(error){next(error);}
 });
