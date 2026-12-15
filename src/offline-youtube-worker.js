@@ -207,6 +207,10 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    if(channelWide&&typeof store.offlineViralBenchmark==='function'){
     try{report.viralBenchmark=await store.offlineViralBenchmark(TARGET);}catch{report.viralBenchmark={state:'audit_failed'};}
    }
+   if(typeof store.youtubeQuotaAttemptSummary==='function'){
+    try{report.quotaAccounting=await store.youtubeQuotaAttemptSummary(require('./youtube-quota').youtubeQuotaDate(now()));}
+    catch{report.quotaAccounting={state:'unavailable'};}
+   }
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
     if(seo.scheduleOfflineBacklog())report.dispatch.push('seo_backlog');
