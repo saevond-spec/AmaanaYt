@@ -2157,7 +2157,7 @@ async function claimGemmaCandidate(item,channelId,cap,modelAttempt) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-gemma-v1:' || $1,0))",[channelId]);
     if(modelAttempt){
       const budget=await client.query(`SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS used,
-        COUNT(*) FILTER(WHERE state IN ('provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
+        COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
           OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')::integer AS cooling
         FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
       if(budget.rows[0].used>=cap||budget.rows[0].cooling>0){await client.query('COMMIT');return false;}
@@ -2179,6 +2179,44 @@ async function finishGemmaCandidate(item,channelId,state,draft) {
     AND p.video_id=g.video_id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
     AND p.status IN ('queued','retry') AND ${localPreflightFingerprint}=$3`,[channelId,item.videoId,item.fingerprint,state,JSON.stringify(draft)]);
   return r.rowCount===1;
+}
+
+// Lumen shares the existing Gemma rolling 24-hour budget and cooldown.
+// The namespace prevents thumbnail advice from being consumed as tag drafts.
+async function claimLumenGemma(item,channelId,cap){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||cap!==2||!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||
+    typeof item.title!=='string'||item.title.length>100)return null;
+ await init();
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-gemma-v1:' || $1,0))",[channelId]);
+  const budget=await client.query(`SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS used,
+   COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
+    OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')::integer AS cooling,
+   COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v1:%' AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS lumen_used
+   FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
+  const b=budget.rows[0];
+  if(b.used>=cap||b.cooling>0||b.lumen_used>=1){await client.query('COMMIT');return null;}
+  const r=await client.query(`INSERT INTO amaana_offline_gemma_jobs(video_id,channel_id,fingerprint,state,model_attempt)
+   SELECT p.video_id,$1,'lumen-v1:'||md5(jsonb_build_array(p.source->'title',p.source->'channelId',p.source->'privacyStatus')::text),'claimed',true
+   FROM amaana_seo_packages p WHERE p.video_id=$2 AND p.source->>'channelId'=$1
+    AND p.source->>'privacyStatus'='public' AND p.source->>'title'=$3
+    AND CASE WHEN p.source->>'viewCount' ~ '^[0-9]{1,16}$' THEN (p.source->>'viewCount')::numeric>=1000 ELSE FALSE END
+   ON CONFLICT DO NOTHING RETURNING video_id AS "videoId",fingerprint`,[channelId,item.videoId,item.title]);
+  await client.query('COMMIT');return r.rows[0]||null;
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+async function finishLumenGemma(claim,channelId,state,advice){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(claim?.videoId||'')||
+   !/^lumen-v1:[a-f0-9]{32}$/.test(claim.fingerprint||'')||
+   !['lumen_advice_ready','held','provider_400','provider_401','provider_403','provider_404','provider_429','provider_503','provider_error'].includes(state))return false;
+ await init();
+ const r=await pool.query(`UPDATE amaana_offline_gemma_jobs g SET state=$4,draft=$5::jsonb,finished_at=NOW()
+  FROM amaana_seo_packages p WHERE g.video_id=$2 AND g.channel_id=$1 AND g.fingerprint=$3 AND g.state='claimed'
+  AND p.video_id=g.video_id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+  AND 'lumen-v1:'||md5(jsonb_build_array(p.source->'title',p.source->'channelId',p.source->'privacyStatus')::text)=$3`,[channelId,claim.videoId,claim.fingerprint,state,JSON.stringify(advice)]);
+ return r.rowCount===1;
 }
 
 // Report actual scheduling eligibility separately from raw historical queue status.
@@ -2805,6 +2843,8 @@ module.exports = {
   nextGemmaCandidate,
   claimGemmaCandidate,
   finishGemmaCandidate,
+  claimLumenGemma,
+  finishLumenGemma,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
   saveOfflinePublicBatch,
