@@ -2,7 +2,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { descriptionChapters } = require('./seo-package');
-const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage } = require('./video');
+const { createThumbnailFromImage, thumbnailHeadline, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource } = require('./video');
 const { verifyThumbnailOutput } = require('./thumbnail-output-verification');
 const { rateThumbnailBriefs } = require('./thumbnail-rating');
 const { ensureCreatorTag, youtubeTagCharacters, isYouTubeAuthorizationError } = require('./channel-tags');
@@ -339,7 +339,8 @@ const YOUTUBE_THUMBNAIL_DIMENSIONS = {
   uhd: { width: 3840, height: 2160 }
 };
 
-async function youtubeThumbnailImage(video, fetchImpl = fetch) {
+async function youtubeThumbnailImage(video, fetchImpl = fetch, {expectedVideoId=null}={}) {
+  const matchesIdentity=url=>!expectedVideoId||(/^[A-Za-z0-9_-]{11}$/.test(expectedVideoId)&&['vi','vi_webp'].includes(url.pathname.split('/')[1])&&url.pathname.split('/')[2]===expectedVideoId);
   const candidates = Object.entries(video?.snippet?.thumbnails || {}).map(([variant, image]) => {
     const fallback = YOUTUBE_THUMBNAIL_DIMENSIONS[variant] || {};
     return { ...image, width: Number(image?.width) || fallback.width,
@@ -352,7 +353,7 @@ async function youtubeThumbnailImage(video, fetchImpl = fetch) {
   for (const image of candidates) {
     try {
       const url = new URL(image.url);
-      if (url.protocol !== 'https:' || !YOUTUBE_THUMBNAIL_HOSTS.has(url.hostname)) {
+      if (url.protocol !== 'https:' || !YOUTUBE_THUMBNAIL_HOSTS.has(url.hostname)||!matchesIdentity(url)) {
         throw problem('Thumbnail URL was not served by YouTube', 400);
       }
       const response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(15000) });
@@ -361,7 +362,7 @@ async function youtubeThumbnailImage(video, fetchImpl = fetch) {
         continue;
       }
       const finalUrl = response.url ? new URL(response.url) : url;
-      if (finalUrl.protocol !== 'https:' || !YOUTUBE_THUMBNAIL_HOSTS.has(finalUrl.hostname)) {
+      if (finalUrl.protocol !== 'https:' || !YOUTUBE_THUMBNAIL_HOSTS.has(finalUrl.hostname)||!matchesIdentity(finalUrl)) {
         throw problem('Thumbnail redirect left YouTube image hosting', 400);
       }
       const contentType = String(response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -396,18 +397,25 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
       typeof store?.claimThumbnailIntent!=='function'||typeof store?.finishThumbnailIntent!=='function')){
     return {state:'skipped',reason:'Japanese thumbnail requires matching owned public Japanese main title and durable write receipt'};
   }
-  const image = await youtubeThumbnailImage(video, fetchImpl);
+  const strictSource=video?.snippet?.channelId==='UC8C-RJ78JgAYHcNzptz2r7w';
+  const image = await youtubeThumbnailImage(video, fetchImpl, {expectedVideoId:strictSource?videoId:null});
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'amaana-seo-thumbnail-'));
   const inputPath = path.join(directory, 'source' + image.extension);
   const outputPath = path.join(directory, 'thumbnail.jpg');
   try {
     await fs.writeFile(inputPath, image.buffer);
+    const sourceQuality=strictSource?await inspectThumbnailSource(inputPath):null;
     const japaneseQuality=choice.language==='ja'
       ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
     if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
       sourceWidth: image.width, sourceHeight: image.height });
     const output = await fs.readFile(outputPath);
     const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
+    if(sourceQuality){
+      if(quality.width<1280||quality.height<720||quality.width>sourceQuality.width||quality.height>sourceQuality.height)
+        throw Error('Thumbnail output does not preserve native HD source bounds');
+      quality.sourceQuality=sourceQuality;
+    }
     if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
       throw Error('Japanese thumbnail render validation failed');
     let intent=null;
