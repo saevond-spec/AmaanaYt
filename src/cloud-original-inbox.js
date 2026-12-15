@@ -53,6 +53,20 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
    report={state:complete?'inbox_observed':'listing_limit',checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   // Opt-in transfer probe; no device download, disk file, or publish operation.
+   if(env.AMAANA_CLOUD_INTEGRITY_PROBE_ENABLED==='true'&&scoped.length&&typeof store.claimCloudIntegrityProbe==='function'){
+    const candidate=scoped[0];
+    const prior=await store.getCloudIntegrityReport();
+    if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash){
+     report.integrityProbe='previously_verified';
+    }else if(await store.claimCloudIntegrityProbe(new Date(now).toISOString().slice(0,10))){
+     try{
+      const result=await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
+      await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
+      report.integrityProbe='storage_bytes_verified';
+     }catch{report.integrityProbe='unavailable_or_mismatch';}
+    }else report.integrityProbe='daily_probe_limit';
+   }
    await store.saveCloudInboxReport({...report,candidates:scoped});
    logger.info?.(JSON.stringify({event:'amaana_cloud_original_inbox',...report}));
    return report;
