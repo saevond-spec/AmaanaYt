@@ -2408,6 +2408,25 @@ async function finishLumenGemma(claim,channelId,state,advice){
 
 // Read-only distinction between an existing per-source review and a temporary
 // shared budget denial. The actual claim remains transactional and authoritative.
+// Advisory only: do not spend model budget or acquire a durable claim before
+// rendering. The transactional claim remains the sole authority.
+async function lumenRenderAdmission(item,channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||typeof item.title!=='string')return 'review_unavailable';
+ await init();
+ const r=await pool.query(`SELECT
+   EXISTS(SELECT 1 FROM amaana_offline_gemma_jobs g WHERE g.channel_id=$1 AND g.video_id=p.video_id
+    AND g.fingerprint='lumen-v2:'||md5(jsonb_build_array(p.source->'title',p.source->'channelId',p.source->'privacyStatus')::text)) AS claimed,
+   (SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')>=2
+     OR COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
+       OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')>0
+     OR COUNT(*) FILTER(WHERE (fingerprint LIKE 'lumen-v1:%' OR fingerprint LIKE 'lumen-v2:%') AND claimed_at>=NOW()-INTERVAL '24 hours')>=1
+    FROM amaana_offline_gemma_jobs WHERE channel_id=$1) AS blocked
+   FROM amaana_seo_packages p WHERE p.video_id=$2 AND p.source->>'channelId'=$1
+   AND p.source->>'privacyStatus'='public' AND p.source->>'title'=$3
+   AND CASE WHEN p.source->>'viewCount' ~ '^[0-9]{1,16}$' THEN (p.source->>'viewCount')::numeric>=1000 ELSE FALSE END`,[channelId,item.videoId,item.title]);
+ const row=r.rows[0];
+ return !row?'review_unavailable':row.claimed?'review_already_claimed':row.blocked===false?'render_eligible':'review_budget_deferred';
+}
 async function lumenReviewClaimState(item,channelId){
  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||typeof item.title!=='string')return 'review_unavailable';
  await init();
@@ -3085,6 +3104,7 @@ module.exports = {
   claimLumenGemma,
   finishLumenGemma,
   lumenReviewClaimState,
+  lumenRenderAdmission,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
   saveOfflinePublicBatch,
