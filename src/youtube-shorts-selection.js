@@ -33,7 +33,11 @@ function rankWindows(scans,duration,maxLength=60){
    const peak=inside.reduce((a,s)=>Math.max(a,s.change),0);
    const hook=inside.filter(s=>s.time<c.start+4).reduce((a,s)=>Math.max(a,s.change),0);
    const score=.45*average+.35*peak+.2*hook;
-   candidates.push({start:scan.start+c.start,end:scan.start+c.end,score,signal:inside.length?'distributed_pixel_motion':'unscored_window'});
+   // A burst relative to local baseline is a second discovery signal, not proof of a funny event.
+   const ordered=inside.map(s=>s.change).sort((a,b)=>a-b);
+   const baseline=ordered.length?ordered[Math.floor(ordered.length/2)]:0;
+   const contrast=Math.max(0,peak-baseline);
+   candidates.push({start:scan.start+c.start,end:scan.start+c.end,score,contrast,signal:inside.length?'distributed_pixel_motion':'unscored_window'});
   }
  }
  return candidates.sort((a,b)=>b.score-a.score||a.start-b.start);
@@ -52,9 +56,10 @@ async function distributedPlan({duration,sample,maxLength=60}){
  const shortlist=[];
  // Work benchmark: the rejected boat clip demonstrates why motion alone is not creative approval.
  // Provide up to three disjoint hypotheses for later review, without extra decoding or API calls.
- for(const c of ranked){
+ const contrastRanked=[...ranked].sort((a,b)=>b.contrast-a.contrast||b.score-a.score||a.start-b.start);
+ for(const c of contrastRanked){
   if(shortlist.some(p=>c.start<p.end&&c.end>p.start))continue;
-  shortlist.push({start:c.start,end:c.end,signal:c.signal,motionScore:c.score,entertainmentVerified:false});
+  shortlist.push({start:c.start,end:c.end,signal:c.signal,motionScore:c.score,motionContrast:c.contrast,entertainmentVerified:false});
   if(shortlist.length===3)break;
  }
  return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds:scans.reduce((n,w)=>n+w.length,0),windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,semanticGameplayVerified:false,entertainmentVerified:false,creativeReviewRequired:true,selectionPurpose:'candidate_discovery_only',reviewCandidates:shortlist,publication:false};
