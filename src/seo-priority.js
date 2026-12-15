@@ -60,4 +60,29 @@ function prioritizeSeoAutoCandidates(candidates, limit = 20, now = Date.now()) {
     .map(({ videoId }) => ({ videoId }));
 }
 
-module.exports = { prioritizeSeoAutoCandidates, isFreshUpload };
+// Reserve at most one slot when the durable store reports a usable review
+// budget. This is a bounded two-lane scheduler, not an audience forecast.
+// The existing metadata ordering is unchanged for every other slot.
+function prioritizeWithCreativeSlot(candidates,limit=20,now=Date.now()){
+ const baseline=prioritizeSeoAutoCandidates(candidates,limit,now);
+ if(baseline.length<2)return baseline;
+ const {creativePlan}=require('./thumbnail-creative-styles');
+ const eligible=(Array.isArray(candidates)?candidates:[]).filter(c=>
+  c.thumbnailReviewEligible===true&&c.status==='ready'&&
+  c.channelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&
+  viewCount(c)!==null&&viewCount(c)>=1000n&&
+  creativePlan({title:c.title,privacyStatus:'public'},c.videoId));
+ const score=c=>{
+  const views=Math.min(1e12,Number(viewCount(c)));
+  const generated=generatedTime(c);
+  const age=Number.isFinite(generated)&&generated<=now?Math.min(90,(now-generated)/86400000):0;
+  return Math.log1p(views)+age/15;
+ };
+ eligible.sort((a,b)=>score(b)-score(a)||generatedTime(a)-generatedTime(b)||
+  String(a.videoId).localeCompare(String(b.videoId)));
+ if(!eligible.length)return baseline;
+ const first={videoId:eligible[0].videoId};
+ return [first,...baseline.filter(c=>c.videoId!==first.videoId)].slice(0,baseline.length);
+}
+
+module.exports = { prioritizeSeoAutoCandidates, isFreshUpload, prioritizeWithCreativeSlot };
