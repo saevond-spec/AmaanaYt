@@ -423,6 +423,7 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
       const result=await require('./lumen-creative-candidates').renderCreativeCandidates({
         plan:creative,headline,language:choice.language,sourceQuality,inputPath,outputPath,
         renderThumbnail,renderJapanese:createJapaneseThumbnailFromImage,
+        screenSample:require('./video').thumbnailReadbackSample,
         reviewCandidates:(candidates,files)=>require('./lumen-gemma-advisor').reviewRenderedCandidates({
           store,source:item.source,videoId,plan:creative,signal:sourceQuality,candidates,
           makeImageSample:index=>createLumenVisionSample(index<0?inputPath:files[index],path.join(directory,'review-'+index+'.jpg'))
