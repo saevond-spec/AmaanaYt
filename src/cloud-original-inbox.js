@@ -71,6 +71,18 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
    report={state:complete?'inbox_observed':'listing_limit',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   // Only inspect archives explicitly placed in the dedicated AmaanaYT folder.
+   // No cross-app listing, extraction, or automatic upload.
+   if(complete){
+    const zip=require('./cloud-takeout-archive'),archives=zip.selectArchives(entries);
+    report.takeout={archives:archives.length,state:archives.length?'awaiting_index':'awaiting_archive'};
+    if(archives.length){
+     try{
+      const index=await zip.inspectArchive({archive:archives[0],bearer,fetcher});
+      report.takeout={archives:archives.length,state:'directory_observed',...index};
+     }catch{report.takeout.state='archive_index_unavailable';}
+    }
+   }
    // Opt-in transfer probe; no device download, disk file, or publish operation.
    if(env.AMAANA_CLOUD_INTEGRITY_PROBE_ENABLED==='true'&&scoped.length&&typeof store.claimCloudIntegrityProbe==='function'){
     let candidate=scoped[0];
