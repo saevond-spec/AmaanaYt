@@ -1210,3 +1210,13 @@ test('local reserve denied at metadata write stops the batch without recording a
  assert.equal(r.processed,1);assert.equal(r.localQuotaDeferred,true);assert.equal(r.quotaBlocked,false);
  assert.equal(applied,0);assert.equal(writes,1);assert.equal(attempts,1);
 });
+
+
+test('SEO local general reserve denial pauses repeated live requests without persisting provider quota errors',async()=>{
+ let reads=0,saves=0;
+ const reserve=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:Date.now()+3600000});
+ const worker=createSeoWorker({store:{getSeoSyncState:async()=>({channelId:'channel-1'}),saveSeoSyncState:async()=>{saves++;}},
+ youtube:{isConnected:async()=>true,ownedChannel:async()=>{reads++;throw reserve;}},env:{},logger:{info(){},warn(){},error(){}}});
+ await worker.run();await worker.run();await worker.run();
+ assert.equal(reads,1);assert.equal(saves,0);assert.equal(worker.scheduleOfflineBacklog(),false);
+});
