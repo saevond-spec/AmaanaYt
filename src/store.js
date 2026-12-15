@@ -291,6 +291,8 @@ async function claimPippinLocalHour(hour){
 }
 const getPippinLocalReport=()=>getEncryptedState('amaana_pippin_local_report_v1');
 const saveCloudInboxReport=value=>saveEncryptedState('amaana_cloud_original_inbox_v1',value);
+const getCloudOwnerGrant=()=>getEncryptedState('amaana_cloud_owner_grant_v1');
+const saveCloudOwnerGrant=value=>saveEncryptedState('amaana_cloud_owner_grant_v1',value);
 const getCloudIntegrityReport=()=>getEncryptedState('amaana_cloud_integrity_v1');
 async function claimCloudUpload(hash,value){
  if(!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid cloud upload hash');
@@ -2948,7 +2950,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
-  saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
+  getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,

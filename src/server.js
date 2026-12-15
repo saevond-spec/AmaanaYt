@@ -808,6 +808,36 @@ app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Co
 
 const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video,youtube,
  canRender:()=>require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0)});
+const cloudOwnerOAuth=require('./cloud-owner-oauth');
+const cloudOwnerSession=(req,res,next)=>req.session?.adminAuthenticated===true?next():res.status(401).send('Sign in to the AmaanaYT owner dashboard first.');
+app.get('/cloud-originals/connect',cloudOwnerSession,async(req,res,next)=>{
+ try{
+  res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+  const grant=await store.getCloudOwnerGrant();
+  const connected=grant?.appFolderConfirmed===true&&Boolean(grant.refresh);
+  res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT Dropbox</title><link rel="stylesheet" href="/edit-review.css"><main><h1>AmaanaYT · Dedicated Dropbox</h1><p>'+(connected?'A renewable grant is stored. Reconnect only if needed.':'No dedicated grant stored.')+'</p><p>Enable only files.metadata.read and files.content.read. Allow PKCE/public clients in Dropbox if required. Register the redirect URI:</p><p><code>'+cloudOwnerOAuth.REDIRECT+'</code></p><form method="post" action="/cloud-originals/connect"><label>Dropbox app key <input name="key" required maxlength="80" autocomplete="off"></label><p><label><input type="checkbox" name="folder" value="yes" required> This is my dedicated AmaanaYT App Folder app, not Full Dropbox.</label></p><button type="submit">Connect Dropbox</button></form><p>No app secret or refresh token is requested. Discovery only; no automatic upload is enabled here.</p><p><a href="/">Owner dashboard</a></p></main></html>');
+ }catch(error){next(error);}
+});
+app.post('/cloud-originals/connect',cloudOwnerSession,(req,res)=>{
+ res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+ if(req.get('origin')!=='https://amaana-yt.onrender.com'||req.body.folder!=='yes')return res.status(403).send('Dedicated owner confirmation required.');
+ try{
+  const flow=cloudOwnerOAuth.begin(req.body.key);
+  req.session.cloudOwnerOAuth=flow.pending;
+  req.session.save(error=>error?res.status(503).send('Session unavailable.'):res.redirect(303,flow.url));
+ }catch{return res.status(400).send('Invalid app key.');}
+});
+app.get('/cloud-originals/callback',cloudOwnerSession,async(req,res)=>{
+ res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+ const pending=req.session.cloudOwnerOAuth;
+ delete req.session.cloudOwnerOAuth;
+ try{
+  await new Promise((resolve,reject)=>req.session.save(error=>error?reject(error):resolve()));
+  const grant=await cloudOwnerOAuth.exchange({pending,state:req.query.state,code:req.query.code});
+  await store.saveCloudOwnerGrant(grant);
+  return res.redirect(303,'/cloud-originals/connect');
+ }catch{return res.status(400).send('Dropbox connection could not be completed. Return to the connection page and retry.');}
+});
 app.get('/api/cloud-originals/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudInbox.status());
 });
