@@ -222,8 +222,43 @@ function summarizeMarketSamples(samples, { now = Date.now(), game = '', duration
       phraseSuggestionReason: marketPhraseReason
     },
     terms: marketPhraseEligible ? terms : [],
-    samples: ranked
+    samples: ranked,
+    competitorInsights: summarizeCompetitorOutliers(smoothed, targetDurationBand)
   };
+}
+
+// Research-only ranking from an already validated public search cohort.
+// A selected search sample is not the creator's full upload history.
+function summarizeCompetitorOutliers(samples, targetDurationBand) {
+  if (!targetDurationBand) return { basis: 'same_channel_selected_search_cohort', eligible: 0, outliers: [] };
+  const groups = new Map();
+  for (const row of samples) {
+    const channel = String(row.channelId || '').trim();
+    if (!channel || row.ageDays < 1 || durationBand(row.durationSeconds) !== targetDurationBand) continue;
+    const group = groups.get(channel) || [];
+    group.push(row);
+    groups.set(channel, group);
+  }
+  const scored = [];
+  for (const [channelId, group] of groups) {
+    for (const row of group) {
+      const peers = group.filter(peer => peer.id !== row.id &&
+        peer.ageDays >= row.ageDays / 2 && peer.ageDays <= row.ageDays * 2);
+      if (peers.length < 3 || peers.filter(peer => peer.viewCount > 0).length < 3) continue;
+      const baseline = median(peers.map(peer => peer.rawViewsPerDay));
+      if (baseline < 1) continue;
+      const ratio = row.rawViewsPerDay / baseline;
+      if (!Number.isFinite(ratio)) continue;
+      scored.push({ id: row.id, channelId, title: row.title,
+        peerCount: peers.length, relativeVelocity: Number(ratio.toFixed(3)),
+        lifetimeAverageViewsPerHour: Number((row.rawViewsPerDay / 24).toFixed(2)) });
+    }
+  }
+  return { basis: 'same_channel_selected_search_cohort',
+    semantics: 'lifetime_average_velocity_not_current_vph_or_channel_wide_outlier_score',
+    eligible: scored.length,
+    outliers: scored.filter(row => row.relativeVelocity >= 2)
+      .sort((a,b) => b.relativeVelocity-a.relativeVelocity || a.id.localeCompare(b.id)).slice(0,10) };
 }
 
 function createSeoMarket({ store, youtube, env = process.env, logger = console, now = Date.now }) {
@@ -259,22 +294,27 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
 
   async function research(source) {
     if (!enabled || !hasStore ||
-        typeof youtube.recentGameVideos !== 'function' || now() < retryAfter) return null;
+        typeof youtube.recentGameVideos !== 'function') return null;
     const game = detectGame(source);
     const targetDurationBand = durationBand(source?.durationSeconds);
     if (!game || !targetDurationBand) return null;
+    // Quota and transport backoff stop new API calls, not fresh local evidence.
+    const cached = await store.getSeoMarketSnapshot(game);
+    const observedAt = Date.parse(cached?.observedAt || '');
+    const age = now() - observedAt;
+    if (Number.isFinite(age) && age >= 0 && age < DAY_MS) {
+      if (!Array.isArray(cached.rawSamples)) return null;
+      const summary = summarizeMarketSamples(cached.rawSamples.filter(item =>
+        item?.channelId !== source.channelId), { now: observedAt, game,
+        durationSeconds: source.durationSeconds });
+      return summary.metrics.sampleCount ? { ...cached, ...summary } : null;
+    }
+    if (now() < retryAfter) return null;
     const quotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
     if (quotaBlock) {
       dailyQuotaBlockedUntil = quotaBlock.blockedUntil;
       retryAfter = quotaBlock.blockedUntil;
       return null;
-    }
-    const cached = await store.getSeoMarketSnapshot(game);
-    if (cached && now() - Date.parse(cached.observedAt) < 24 * 60 * 60 * 1000) {
-      if (!Array.isArray(cached.rawSamples)) return null;
-      const summary = summarizeMarketSamples(cached.rawSamples, { now: now(), game,
-        durationSeconds: source.durationSeconds });
-      return summary.metrics.sampleCount ? { ...cached, ...summary } : null;
     }
     const today = youtubeQuotaDate(now());
     const budget = await store.getSeoMarketBudget();
