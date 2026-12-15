@@ -42,6 +42,12 @@ async function initializeSchema() {
         value JSONB NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS amaana_local_worker_preparation (
+        channel_id TEXT NOT NULL, video_id TEXT NOT NULL, version INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL, receipt JSONB NOT NULL,
+        prepared_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(channel_id,video_id)
+      );
       CREATE TABLE IF NOT EXISTS amaana_private_review (
         channel_id TEXT NOT NULL, video_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
         receipt JSONB NOT NULL, reviewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -1410,6 +1416,52 @@ async function listSeoNeedsPlaylist(limit = 20, privacyGroup = 'all') {
 
 // Prioritize explicit recognized games across the full eligible catalog,
  // not just the first few old generic records. No provider calls in selection.
+// Local plans use cached public catalog only; never change publication or playlist receipts.
+const LOCAL_WORKER_INPUT_SQL=`
+ SELECT p.video_id AS "videoId",
+ jsonb_build_object('channelId',p.source->>'channelId','privacyStatus',p.source->>'privacyStatus',
+ 'title',p.source->>'title','description',p.source->>'description',
+ 'localizationObservation',p.source->'localizationObservation') AS source,
+ CASE WHEN a.state='observed' AND octet_length(COALESCE(a.evidence->'translationPreparation'->>'srt',''))<=262144
+ THEN a.evidence->'translationPreparation' ELSE NULL END AS caption
+ FROM amaana_seo_packages p LEFT JOIN amaana_accessibility_audits a
+ ON a.channel_id=$1 AND a.video_id=p.video_id
+ WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+ AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
+ AND jsonb_typeof(p.source->'title')='string' AND jsonb_typeof(p.source->'description')='string'`;
+function assertLocalWorkerScope(channelId,version){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||version!==1)throw Error('Invalid local preparation scope');
+}
+async function listLocalWorkerPreparation(channelId,version,limit=25){
+ assertLocalWorkerScope(channelId,version);
+ if(!Number.isSafeInteger(limit)||limit<1||limit>25)throw Error('Invalid local preparation limit');
+ await init();
+ const r=await pool.query(`WITH inputs AS (${LOCAL_WORKER_INPUT_SQL}),
+ candidates AS (SELECT *,md5(jsonb_build_array(source,caption)::text) AS fingerprint FROM inputs)
+ SELECT c.* FROM candidates c LEFT JOIN amaana_local_worker_preparation r
+ ON r.channel_id=$1 AND r.video_id=c."videoId"
+ WHERE r.video_id IS NULL OR r.version<>$2 OR r.fingerprint<>c.fingerprint
+ ORDER BY c."videoId" LIMIT $3`,[channelId,version,limit]);
+ return r.rows;
+}
+async function saveLocalWorkerPreparation(channelId,version,batch){
+ assertLocalWorkerScope(channelId,version);
+ if(!Array.isArray(batch)||batch.length>25||batch.some(x=>!x||!/^[A-Za-z0-9_-]{11}$/.test(x.videoId||'')||!/^[a-f0-9]{32}$/.test(x.fingerprint||'')||x.result?.version!==version||x.result?.automaticPublication!==false||x.result?.additionalYoutubeApiCalls!==0)||new Set(batch.map(x=>x.videoId)).size!==batch.length)throw Error('Invalid local preparation receipt');
+ if(!batch.length)return [];
+ await init();
+ const r=await pool.query(`WITH inputs AS (${LOCAL_WORKER_INPUT_SQL}),
+ candidates AS (SELECT "videoId",md5(jsonb_build_array(source,caption)::text) AS fingerprint FROM inputs WHERE "videoId" IN (SELECT x."videoId" FROM jsonb_to_recordset($3::jsonb) AS x("videoId" text))),
+ incoming AS (SELECT * FROM jsonb_to_recordset($3::jsonb) AS x("videoId" text,fingerprint text,result jsonb))
+ INSERT INTO amaana_local_worker_preparation(channel_id,video_id,version,fingerprint,receipt)
+ SELECT $1,i."videoId",$2,i.fingerprint,i.result FROM incoming i JOIN candidates c
+ ON c."videoId"=i."videoId" AND c.fingerprint=i.fingerprint
+ ON CONFLICT(channel_id,video_id) DO UPDATE SET version=EXCLUDED.version,fingerprint=EXCLUDED.fingerprint,
+ receipt=EXCLUDED.receipt,prepared_at=NOW()
+ WHERE amaana_local_worker_preparation.version<>EXCLUDED.version OR amaana_local_worker_preparation.fingerprint<>EXCLUDED.fingerprint
+ RETURNING video_id`,[channelId,version,JSON.stringify(batch)]);
+ return r.rows.map(row=>row.video_id);
+}
+
 async function listRecognizedGamePlaylistCandidates(limit,privacyGroup,channelId){
  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!['public','nonpublic'].includes(privacyGroup))throw Error('Invalid game playlist queue scope');
  await init();
@@ -2860,6 +2912,7 @@ module.exports = {
   saveGoogleSearchSnapshots,
   listSeoChannelCandidates,
   listSeoNeedsPlaylist,
+  listLocalWorkerPreparation, saveLocalWorkerPreparation,
   listRecognizedGamePlaylistCandidates,
   listPublicGta6Candidates,
   markSeoPlaylistResult,

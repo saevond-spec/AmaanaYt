@@ -71,6 +71,13 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
      }
     }catch{report.privateReview={...report.privateReview,state:'audit_failed',publication:false,automaticMetadataWrite:false,additionalYoutubeApiCalls:0,additionalAiCalls:0};}
    }
+   // Independent, bounded local work remains admitted even during quota holds.
+   if(state.enabled!==false&&channelWide&&typeof store.listLocalWorkerPreparation==='function'&&typeof store.saveLocalWorkerPreparation==='function'){
+    const deadline=now()+10000;
+    try{report.localWorkerPreparation=await require('./local-worker-preparation').runLocalPreparation({store,
+     canWork:()=>now()<deadline&&offlineMode(liveStatus(),now())==='offline'});}
+    catch{report.localWorkerPreparation={state:'unavailable',automaticPublication:false,additionalYoutubeApiCalls:0};}
+   }
    const localDeadline=now()+LOCAL_BUDGET_MS;
    let progress=await store.offlineYoutubeProgress(TARGET);
    const summarize=p=>({target:CAMPAIGN_TARGET,prepared:p.prepared,draftsReady:p.draftsReady,noChange:p.noChange,held:p.held,remaining:Math.max(0,CAMPAIGN_TARGET-p.prepared)});
