@@ -83,7 +83,7 @@ async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,r
  // All managed memberships must be readable before any mutation.
  const current=new Map();
  for(const p of managed){
-  const entries=await callApi(()=>youtube.listPlaylistItemsForVideo(p.id,videoId));
+  const entries=await callApi(()=>youtube.listPlaylistItemsForVideo(p.id,videoId,{verifyEmpty:p.id===canonical.id}));
   if(!Array.isArray(entries)||entries.some(e=>e.videoId!==videoId||e.playlistId!==p.id||!e.id))throw Error('Incomplete game membership evidence');
   current.set(p.id,entries);
  }
@@ -94,7 +94,7 @@ async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,r
   if(!await reserve(bucket))return {state:'daily_limit',privacyStatus:bucket};
   await callApi(()=>youtube.addVideoToPlaylist({playlistId:canonical.id,videoId}));
   inserted=true;
-  keep=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+  keep=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId,{verifyEmpty:true}));
   if(!keep.length)return {state:'retry',reason:'destination_membership_unverified'};
  }
  if(keep.some(e=>e.videoId!==videoId||e.playlistId!==canonical.id||!e.id))throw Error('Destination identity unverified');
@@ -102,7 +102,7 @@ async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,r
  const extras=[...keep.slice(1).map(e=>({p:canonical,e})),...managed.filter(p=>p.id!==canonical.id).flatMap(p=>current.get(p.id).map(e=>({p,e})))];
  for(const {p,e} of extras){
   // Keep at least one confirmed destination entry; never remove the video itself.
-  const dest=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+  const dest=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId,{verifyEmpty:true}));
   if(!dest.some(x=>x.id===retained&&x.videoId===videoId&&x.playlistId===canonical.id))return {state:'retry',reason:'destination_changed'};
   const removalBucket=p.privacyStatus==='public'?'public':'private';
   if(!await reserve(removalBucket))return {state:'daily_limit',privacyStatus:removalBucket,removed};
@@ -112,7 +112,7 @@ async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,r
   removed++;
  }
  // Fresh canonical read; other managed entries were independently verified removed.
- const final=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId));
+ const final=await callApi(()=>youtube.listPlaylistItemsForVideo(canonical.id,videoId,{verifyEmpty:true}));
  if(final.length!==1||final[0].id!==retained)return {state:'retry',reason:'canonical_membership_not_unique'};
  return {state:inserted?'added':'already_added',playlistId:canonical.id,playlistTitle:canonical.title,privacyStatus:canonical.privacyStatus,removed,gameMembershipVerified:true};
 }
