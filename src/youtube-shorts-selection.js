@@ -45,10 +45,18 @@ async function distributedPlan({duration,sample,maxLength=60}){
   try{const samples=await sample(w.start,w.length);if(!coveredSamples(samples,w.length))continue;scans.push({...w,samples});}
   catch{/* skip failed window, never pretend it was scanned */}
  }
- if(duration<=20&&!scans.length)return {start:0,length:Math.min(duration,maxLength),signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,semanticGameplayVerified:false,publication:false};
+ if(duration<=20&&!scans.length)return {start:0,length:Math.min(duration,maxLength),signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,semanticGameplayVerified:false,entertainmentVerified:false,creativeReviewRequired:true,selectionPurpose:'candidate_discovery_only',reviewCandidates:[],publication:false};
  if(!scans.length)throw Error('No motion scan completed');
  const ranked=rankWindows(scans,duration,maxLength),best=ranked[0];
  if(!best)throw Error('No suitable preview window');
- return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds:scans.reduce((n,w)=>n+w.length,0),windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,semanticGameplayVerified:false,publication:false};
+ const shortlist=[];
+ // Work benchmark: the rejected boat clip demonstrates why motion alone is not creative approval.
+ // Provide up to three disjoint hypotheses for later review, without extra decoding or API calls.
+ for(const c of ranked){
+  if(shortlist.some(p=>c.start<p.end&&c.end>p.start))continue;
+  shortlist.push({start:c.start,end:c.end,signal:c.signal,motionScore:c.score,entertainmentVerified:false});
+  if(shortlist.length===3)break;
+ }
+ return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds:scans.reduce((n,w)=>n+w.length,0),windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,semanticGameplayVerified:false,entertainmentVerified:false,creativeReviewRequired:true,selectionPurpose:'candidate_discovery_only',reviewCandidates:shortlist,publication:false};
 }
 module.exports={scanWindows,rankWindows,distributedPlan};
