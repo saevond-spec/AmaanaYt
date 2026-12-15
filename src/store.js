@@ -1920,9 +1920,23 @@ async function saveRecentPublicReview(entries,channelId,allPublic=false,preserve
     JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND ${recentReviewFingerprint}=i.fingerprint
-    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=EXCLUDED.result,reviewed_at=NOW()
+    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=CASE WHEN amaana_recent_public_review.fingerprint=EXCLUDED.fingerprint
+          AND amaana_recent_public_review.result->>'state'='draft_ready'
+          AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
+          AND amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1'
+          AND EXCLUDED.result->>'titleRefinementVersion'='1'
+          AND EXCLUDED.result->>'automaticPublication'='false'
+          AND EXCLUDED.result->>'state' IS DISTINCT FROM 'draft_ready'
+          THEN amaana_recent_public_review.result || jsonb_build_object('titleRefinementVersion',1)
+          ELSE EXCLUDED.result END,reviewed_at=NOW()
       WHERE amaana_recent_public_review.channel_id=EXCLUDED.channel_id AND ($3::boolean IS FALSE OR amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true') AND (
-        amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint OR
+        amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint OR (amaana_recent_public_review.fingerprint=EXCLUDED.fingerprint
+          AND amaana_recent_public_review.result->>'state'='draft_ready'
+          AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
+          AND amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1'
+          AND EXCLUDED.result->>'titleRefinementVersion'='1'
+          AND EXCLUDED.result->>'automaticPublication'='false'
+          AND EXCLUDED.result->>'state' IS DISTINCT FROM 'draft_ready') OR
         (amaana_recent_public_review.result->>'state'='draft_ready'
           AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
           AND (COALESCE(amaana_recent_public_review.result->>'version','') IN ('','1','2','3','4','5','6') OR (amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1' AND EXCLUDED.result->>'titleRefinementVersion'='1')
