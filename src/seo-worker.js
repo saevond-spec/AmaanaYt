@@ -357,6 +357,14 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         return;
       }
       stateForQuota = await store.getSeoSyncState();
+      // Cached source-only preparation remains available before any API
+      // admission. Actual publication still requires fresh channel proof.
+      let cachedStaging=null;
+      if(publisher&&autoPublishEnabled){
+        cachedStaging=await require('./seo-cached-staging').stageCachedDescriptions({
+          store,state:stateForQuota,env,logger
+        });
+      }
       const globalQuotaBlock = await getYouTubeDataApiQuotaBlock(store);
       const globalBlockUntil = Number(globalQuotaBlock?.blockedUntil) || 0;
       const parsedLegacyBlockUntil = Date.parse(stateForQuota.youtubeDataApiBlockedUntil || '');
@@ -492,39 +500,12 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           logger.warn?.('YouTube video quality autopilot failed:', error.message);
         }
       }
-      // Existing owner-approved public SEO lane, independent of the AI provider.
-      // Stage at most three independently verified source-only packages, even
-      // when the model provider is healthy; conserve generation quota for footage.
-      // The normal publisher enforces
-      // ownership, complete catalog, duplicate checks, live freshness and daily budget.
-      if (publisher && autoPublishEnabled && metadataPeerCatalogComplete &&
-          env.AMAANA_FULL_PUBLIC_DRAIN==='true' && state.enabled!==false &&
-          typeof store.listLocalDescriptionCandidates==='function' &&
-          typeof store.stageLocalDescriptionPackage==='function') {
-        try {
-        const {localDescriptionPackage}=require('./local-description-fallback');
-        const {findMetadataConflicts}=require('./metadata-uniqueness');
-        const specialists=require('./local-seo-specialists');
-        let staged=0,inspected=0,held=0,verified=0,marketRanked=0;
-        const rejectedByReason={};const noteReject=reason=>{rejectedByReason[reason]=(rejectedByReason[reason]||0)+1;};
-        const candidates=await store.listLocalDescriptionCandidates(channel.id,500);
-        const ordered=env.AMAANA_VIDIQ_TREND_PRIORITY==='true'?specialists.rankCandidates(candidates):candidates;
-        for(const candidate of ordered){
-          if(staged>=3)break;
-          inspected++;
-          if(candidate.source?.channelId!==channel.id)continue;
-          const pkg=localDescriptionPackage(candidate.source,noteReject);
-          if(!pkg){held++;continue;}
-          if(!specialists.verifyDescriptionSwap(candidate.source,pkg,channel.id)){held++;noteReject('independent_verifier_rejected');continue;}
-          verified++;
-          if(env.AMAANA_VIDIQ_TREND_PRIORITY==='true'&&specialists.marketRank(candidate.source)>0)marketRanked++;
-          if(findMetadataConflicts({title:pkg.titles.search[0],description:pkg.description,videoId:candidate.videoId,peers:metadataPeers}).length){held++;continue;}
-          if(await store.stageLocalDescriptionPackage(candidate,channel.id,pkg))staged++;
-        }
-        logger.info?.(JSON.stringify({event:'amaana_local_description_fallback',inspected,staged,held,verified,marketRanked,aiCalls:0,rejectedByReason}));
-        } catch(error) {
-          logger.warn?.('Local description fallback deferred: '+String(error.message).slice(0,160));
-        }
+      // A newly completed inventory can stage immediately, but never stage
+      // twice in a single run. All live publication guards remain unchanged.
+      if(publisher&&autoPublishEnabled&&metadataPeerCatalogComplete&&cachedStaging?.state!=='checked'){
+        await require('./seo-cached-staging').stageCachedDescriptions({
+          store,state,env,logger,peers:metadataPeers.slice()
+        });
       }
       if (typeof store.recoverStaleSeoClaims === 'function') {
         const recovered = await collectiveSeoTasks.run(17, async()=>({recovered:await store.recoverStaleSeoClaims(channel.id)})).then(result=>result.recovered);
