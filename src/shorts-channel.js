@@ -91,6 +91,9 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     const id=r.data?.id;
     if(!id)throw fail('Upload result uncertain; do not retry.');
     await store.saveShortsUpload(requestId,{state:'uploaded_unverified',channelId:expectedId,videoId:id});
+    return verifyUploadReadback(service,requestId,expectedId,id);
+  }
+  async function verifyUploadReadback(service,requestId,expectedId,id){
     const read=await service.videos.list({part:['snippet','status'],id:[id],fields:'items(id,snippet(channelId),status(privacyStatus))'});
     const v=read.data.items?.[0];
     if(v?.id!==id||v.snippet?.channelId!==expectedId||v.status?.privacyStatus!=='private')throw fail('Upload readback did not verify destination and privacy.');
@@ -98,6 +101,17 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     await store.saveShortsUpload(requestId,receipt);
     return receipt;
   }
-  return {authorizationUrl,exchangeCode,status,verifyPending,uploadPrivate};
+  // Recover a known video ID after an interrupted readback. Never insert a video
+  // or search by title. An intent without a video ID needs independent evidence.
+  async function reconcileUpload(requestId){
+    if(!/^[a-f0-9-]{36}$/i.test(String(requestId||'')))throw fail('Invalid request ID',400);
+    const receipt=await store.getShortsUpload(requestId);
+    if(!receipt)throw fail('No upload receipt',404);
+    if(receipt.state==='verified_private')return receipt;
+    if(receipt.state!=='uploaded_unverified'||!receipt.videoId)return {state:'manual_review',reason:'unknown_video_id'};
+    const service=await verifiedService(receipt.channelId);
+    return verifyUploadReadback(service,requestId,receipt.channelId,receipt.videoId);
+  }
+  return {authorizationUrl,exchangeCode,status,verifyPending,uploadPrivate,reconcileUpload};
 }
 module.exports={createShortsChannel};
