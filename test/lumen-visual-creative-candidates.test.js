@@ -32,6 +32,7 @@ test('Lumen renders three real HD candidates with distinct hashes and tests boun
   assert.equal(result.plan.gemmaAdvice.subjectRecognitionVerified,false);
   const rendered=await renderCreativeCandidates({plan:result.plan,headline:'FINAL EXTRACTION',language:'en',sourceQuality:signal,inputPath,outputPath,renderThumbnail:createThumbnailFromImage});
   assert.equal(rendered.receipt.candidates.length,3);
+  assert.deepEqual(rendered.receipt.candidates.map(c=>c.compositionId),['edge_gradient','floating_hook','image_only']);
   assert.equal(new Set(rendered.receipt.candidates.map(c=>c.sha256)).size,3);
   assert.ok(rendered.receipt.candidates.every(c=>c.width===1280&&c.height===720));
   assert.equal(rendered.receipt.abExperimentStarted,false);
@@ -71,4 +72,17 @@ test('reviewed candidates select the approved hash, and missing approval produce
   assert.equal(ok.receipt.selectedIndex,2);
   assert.equal(require('node:crypto').createHash('sha256').update(await fs.readFile(outputPath)).digest('hex'),ok.receipt.candidates[2].sha256);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('creative overlay variants have distinct structure and image-only is fully transparent',()=>{
+ const {creativeThumbnailOverlay}=require('../src/video');
+ const opts={styleId:'scifi',placement:'top_left'};
+ const gradient=creativeThumbnailOverlay('FINAL EXTRACTION',1280,720,{...opts,compositionId:'edge_gradient'});
+ const floating=creativeThumbnailOverlay('FINAL EXTRACTION',1280,720,{...opts,compositionId:'floating_hook'});
+ const clean=creativeThumbnailOverlay('FINAL EXTRACTION',1280,720,{...opts,compositionId:'image_only'});
+ const cleanOther=creativeThumbnailOverlay('OTHER TEXT',1280,720,{...opts,compositionId:'image_only'});
+ assert.notDeepEqual(gradient,floating);
+ assert.notDeepEqual(floating,clean);
+ assert.deepEqual(clean,cleanOther);
+ assert.throws(()=>creativeThumbnailOverlay('FINAL EXTRACTION',1280,720,{...opts,compositionId:'unknown'}),/Unsupported creative composition/);
 });
