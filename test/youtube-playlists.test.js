@@ -213,3 +213,12 @@ test('Grove rejects ambiguous destination inventory rather than trusting absence
  }}));
  await assert.rejects(client.listPlaylistItemsForVideo('PL1','abcdefghijk',{verifyEmpty:true}),/inventory identity mismatch/);
 });
+
+test('inventory audit can retain duplicate video occurrences without changing ordinary reads',async()=>{
+ const videoId='abcdefghijk';
+ const client=createYouTubePlaylistClient(async()=>({playlistItems:{list:async()=>({data:{items:[
+ {snippet:{resourceId:{videoId}}},{snippet:{resourceId:{videoId}}}
+ ]}})}}));
+ assert.deepEqual(await client.listPlaylistVideoIds('PL1'),[videoId]);
+ assert.deepEqual(await client.listPlaylistVideoIds('PL1',{preserveDuplicates:true}),[videoId,videoId]);
+});
