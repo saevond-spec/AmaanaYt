@@ -416,3 +416,29 @@ test('private uploads skip YouTube URL analysis', async () => {
   assert.equal(nativeCalls, 0);
   assert.equal(generated.evidence.videoAnalysis, false);
 });
+
+
+test('YouTube video analysis recovers from transport timeout without bypassing admission', async () => {
+  const calls = [];
+  const options = {
+    apiKey: 'test-key', model: 'gemini-3.8-flash', fallbackModels: ['gemini-3.5-flash-lite'],
+    circuitBreaker: createModelCircuitBreaker(), sleep: async () => {}, random: () => 0,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (calls.length === 1) throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+      return { ok: true, status: 200, json: async () => ({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(rawAnalysis) }] } }]
+      }) };
+    }
+  };
+  const result = await analyzeVideo(videoUrl, options);
+  assert.equal(result.model, 'gemini-3.5-flash-lite');
+  assert.equal(calls.length, 2);
+  await assert.rejects(analyzeVideo('https://www.twitch.tv/videos/123', {
+    ...options, beforeRequest: async () => { throw new Error('unexpected admission'); }
+  }), /YouTube watch URL/);
+  await assert.rejects(analyzeVideo(videoUrl, {
+    ...options, beforeRequest: async () => { throw new Error('quota admission denied'); }
+  }), /quota admission denied/);
+  assert.equal(calls.length, 2);
+});
