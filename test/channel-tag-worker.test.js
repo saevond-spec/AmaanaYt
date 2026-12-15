@@ -159,3 +159,28 @@ test('creator-tag reserve denial during update preserves pending identity and st
  assert.equal(r.blocked,true);assert.equal(next.localQuotaDeferred,true);assert.equal(attempts,1);
  assert.equal(state.creatorTagSync.tagged,0);assert.deepEqual(state.creatorTagSync.pendingIds,[v.id]);
 });
+
+
+test('current-day pinned creator-tag budget stops direct and scheduled identity reads until reset',async()=>{
+ let clock=Date.parse('2026-12-15T19:00:00Z'),reads=0,assertions=0;
+ const target='UC8C-RJ78JgAYHcNzptz2r7w';
+ const state={creatorTagSync:{channelId:target,quotaDate:'2026-12-15',writesToday:20,complete:true,pendingIds:[]}};
+ const store={getSeoSyncState:async()=>state,saveCreatorTagSyncState:async()=>{}};
+ const youtube={isConnected:async()=>true,ownedChannel:async()=>{reads++;return {id:target,uploads:'uploads'};},assertTargetChannel:async()=>{assertions++;},updateVideoTags:async()=>assert.fail('no write needed')};
+ const worker=createChannelTagWorker({store,youtube,now:()=>clock,logger:{}});
+ const r=await worker.run(undefined,state);
+ assert.equal(r.reason,'daily_write_budget');worker.schedule(true);await new Promise(setImmediate);
+ assert.equal(reads,0);assert.equal(assertions,0);
+ clock=Date.parse('2026-12-16T08:00:00Z');
+ worker.schedule(true);await new Promise(setImmediate);
+ assert.equal(reads,1);assert.equal(assertions,1);
+ assert.equal(state.creatorTagSync.writesToday,0);
+});
+test('creator-tag budget from another channel cannot suppress fresh live identity validation',async()=>{
+ let reads=0;const target='UC8C-RJ78JgAYHcNzptz2r7w';
+ const state={creatorTagSync:{channelId:'unrelated',quotaDate:'2026-12-15',writesToday:100}};
+ const worker=createChannelTagWorker({store:{getSeoSyncState:async()=>state,saveCreatorTagSyncState:async()=>{}},
+ youtube:{ownedChannel:async()=>{reads++;return {id:target,uploads:'uploads'};},assertTargetChannel:async()=>{},uploadsPage:async()=>({ids:[]}),updateVideoTags:async()=>{}},
+ now:()=>Date.parse('2026-12-15T19:00:00Z'),logger:{}});
+ await worker.run(undefined,state);assert.equal(reads,1);assert.equal(state.creatorTagSync.channelId,target);
+});
