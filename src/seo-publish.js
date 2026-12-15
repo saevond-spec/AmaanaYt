@@ -407,8 +407,16 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
     const sourceQuality=strictSource?await inspectThumbnailSource(inputPath):null;
     // Only the owned public lane may select an automatic art direction. This
     // does not manufacture new scenes or change the existing language policy.
-    const creative=strictSource&&video.status?.privacyStatus==='public'&&choice.language!=='ja'
+    let creative=strictSource&&video.status?.privacyStatus==='public'&&choice.language!=='ja'
       ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
+    let gemmaState=null;
+    // Reuse the existing free-model enable switch and shared durable budget.
+    // Public source title must match fresh YouTube metadata before egress.
+    if(creative&&video.snippet?.title===item.source?.title){
+      const result=await require('./lumen-gemma-advisor').adviseCreative({
+        store,source:item.source,videoId,plan:creative,signal:sourceQuality});
+      creative=result.plan;gemmaState=result.state;
+    }
     const japaneseQuality=choice.language==='ja'
       ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
     if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
@@ -420,6 +428,7 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
         throw Error('Thumbnail output does not preserve decoded HD source bounds');
       quality.sourceQuality=sourceQuality;
       if(creative)quality.creativePlan=creative;
+      if(gemmaState)quality.gemmaAdvisoryState=gemmaState;
     }
     if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
       throw Error('Japanese thumbnail render validation failed');
