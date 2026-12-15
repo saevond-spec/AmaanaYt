@@ -101,4 +101,11 @@ test('database queues put fresh uploads first and keep automatic publishing publ
   assert.ok(analysis?.includes('a.analyzed_at > p.generated_at'));
   assert.ok(analysis?.includes('f.retry_after <= NOW()'));
   assert.ok(analysis?.includes('Script or key takeaways needed'));
+  // Cached evidence wins, then empty/short descriptions independent of game.
+  const gapOrder=analysis.slice(analysis.indexOf('ORDER BY CASE WHEN a.video_id IS NOT NULL'));
+  assert.match(gapOrder,/length\(btrim\(COALESCE\(p\.source->>'description',''\)\)\) = 0 THEN 1/);
+  assert.match(gapOrder,/length\(btrim\(COALESCE\(p\.source->>'description',''\)\)\) < 100 THEN 2/);
+  assert.ok(gapOrder.indexOf('= 0 THEN 1')<gapOrder.indexOf('< 100 THEN 2'));
+  assert.ok(gapOrder.indexOf('< 100 THEN 2')<gapOrder.indexOf('durationSeconds'));
+  assert.doesNotMatch(gapOrder,/p\.source->>'title' ~\* '\(gta\|grand/);
 });

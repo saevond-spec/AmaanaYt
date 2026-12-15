@@ -2617,10 +2617,13 @@ async function listSeoNeedsAnalysis(limit = 20) {
       )
     ORDER BY CASE WHEN a.video_id IS NOT NULL THEN 0
       WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
-        AND p.source->>'title' ~* '(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)' THEN 1
-      WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN 2 ELSE 3 END,
-      -- Prefer short, known-duration uncached narrow videos over multi-hour
-      -- recordings within the same topic priority; existing cached handoffs stay first.
+        AND length(btrim(COALESCE(p.source->>'description',''))) = 0 THEN 1
+      WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
+        AND length(btrim(COALESCE(p.source->>'description',''))) < 100 THEN 2
+      WHEN r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN 3 ELSE 4 END,
+      -- Recover existing evidence first, then prioritize missing/short descriptions
+      -- across all games. Favor short known-duration footage within each gap tier.
+      -- Market data remains a tie-breaker, not an assertion about video contents.
       CASE WHEN a.video_id IS NULL AND r.result->>'state'='draft_ready'
         AND r.result->>'substantive' IS DISTINCT FROM 'true' THEN
         CASE WHEN p.source->>'durationSeconds' ~ '^[0-9]+([.][0-9]+)?$'
