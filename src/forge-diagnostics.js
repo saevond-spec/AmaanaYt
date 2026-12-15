@@ -8,6 +8,14 @@ function forgeDiagnostics(snap,stamp){
  if(!fresh)push('evidence_stale','evidence','refresh_existing_worker_snapshot');
  else{
   if(Date.parse(off.quotaBlockedUntil)>stamp)push('quota_hold','external_dependency','respect_quota_reset');
+  // The application reserve is not proof of a Google provider quota error.
+  // Only accept a fresh, internally consistent local accounting receipt.
+  const local=off.localQuotaAdmission;
+  if(local?.scope==='application_attempts_only'&&local.blocked===true&&
+     Number.isSafeInteger(local.generalEstimatedUnits)&&Number.isSafeInteger(local.limit)&&
+     local.limit>0&&local.generalEstimatedUnits>=local.limit&&Date.parse(local.retryAt)>stamp)
+   push('local_quota_hold','local_resource_limit','respect_local_reserve_reset');
+  if(off.mode==='stream_status_unverified')push('stream_evidence_unverified','evidence','refresh_existing_stream_status');
   if(off.uploadReconciliation?.ambiguous>0||off.uploadReconciliation?.missingTimestampNoMatch>0)push('uncertain_uploads','reconciliation','reconcile_receipts_never_retry');
   if(off.privateReview?.descriptionMissing>0)push('missing_descriptions','content_evidence','obtain_corroborated_source');
  }
