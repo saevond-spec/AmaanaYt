@@ -15,7 +15,7 @@ async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,
    }});
   }finally{await handle.close();}
   if(!await canRender())throw Error('Render resource gate closed');
-  const plan=await video.planOwnedHdShort(input);
+  const plan=await video.planOwnedHdShort(input,{maxLength:15});
   if(!Number.isFinite(plan?.start)||plan.start<0||!Number.isFinite(plan.length)||plan.length<10)throw Error('Invalid clip plan');
   if(!await canRender())throw Error('Render resource gate closed');
   const length=Math.min(15,plan.length);
