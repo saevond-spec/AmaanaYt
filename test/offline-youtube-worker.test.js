@@ -1,12 +1,12 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createOfflineYoutubeWorker,TARGET}=require('../src/offline-youtube-worker');
-function fixture({mode='offline',quota=false,quotaReadFails=false,inventoryReadFails=false,paused=false,channelId=TARGET}={}){
+function fixture({mode='offline',quota=false,quotaReadFails=false,inventoryReadFails=false,paused=false,channelId=TARGET,quotaSummary}={}){
  const clock=Date.parse('2026-12-12T03:10:00Z'),calls=[],logs=[];
  const state={lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:mode==='offline'?'not_live':'live',live:mode==='live'}};
  if(mode==='unknown')state.lastLiveRunError='network';
  const worker=createOfflineYoutubeWorker({env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true'},now:()=>clock,liveStatus:()=>state,logger:{info:x=>logs.push(JSON.parse(x))},
- store:{getSeoSyncState:async()=>({channelId,enabled:!paused,completed:true}),seoQueueEligibility:async()=>({total:12,runnableNow:7,retryDeferred:3,generating:1,excluded:1}),
+ store:{...(quotaSummary===undefined?{}:{youtubeQuotaAttemptSummary:async()=>quotaSummary}),getSeoSyncState:async()=>({channelId,enabled:!paused,completed:true}),seoQueueEligibility:async()=>({total:12,runnableNow:7,retryDeferred:3,generating:1,excluded:1}),
  seoCounts:async()=>({appliedTotal:42}),offlineYoutubeProgress:async()=>({prepared:calls.filter(x=>x.startsWith('local:')).length,draftsReady:0,noChange:0,held:calls.filter(x=>x.startsWith('local:')).length}),listOfflineYoutubeCandidates:async()=>[{source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay',description:'',durationSeconds:30,tags:[]},context:{},videoId:'owned',fingerprint:'x'},{source:{channelId:'foreign',privacyStatus:'public'},videoId:'foreign'}],
  saveOfflineYoutubePreparation:async(c)=>{calls.push('local:'+c.videoId);return true;}},
  youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{calls.push('seo');return true;}},
@@ -218,4 +218,21 @@ test('independent specialist lane runs during quota exhaustion without dispatch'
  saveLocalWorkerPreparation:async(_c,_v,b)=>{saved+=b.length;return b.map(x=>x.videoId);}};
  const worker=createOfflineYoutubeWorker({store,env:{AMAANA_OFFLINE_YOUTUBE_WORKER:'true',AMAANA_CHANNEL_WIDE_COVERAGE:'true'},now:()=>clock,liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}}),youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>assert.fail('quota bypass')},monetization:{inventoryStatus:async()=>null},channelTags:{},quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
  const r=await worker.run();assert.equal(r.mode,'offline_local_only_quota');assert.equal(saved,1);assert.equal(r.localWorkerPreparation.grovePlans,1);assert.equal(r.localWorkerPreparation.sakuraDrafts,1);assert.deepEqual(r.dispatch,[]);
+});
+
+
+test('local general quota reserve stops scheduler dispatch but preserves local preparation',async()=>{
+ const date='2026-12-11';
+ for(const [units,expected] of [[6999,'offline_queue_checked'],[7000,'offline_local_only_reserve'],[10000,'offline_local_only_reserve']]){
+  const {worker,calls}=fixture({quotaSummary:{date,methods:[{bucket:'general',estimatedUnits:units},{bucket:'search',estimatedUnits:100},{bucket:'upload',estimatedUnits:100}]}});
+  const r=await worker.run();assert.equal(r.mode,expected);assert.equal(r.localSaved,1);
+  assert.equal(r.localQuotaAdmission.generalEstimatedUnits,units);
+  if(units>=7000){assert.deepEqual(calls,['local:owned']);assert.equal(r.localQuotaAdmission.retryAt,'2026-12-12T08:00:00.000Z');}
+ }
+});
+test('stale or malformed application quota accounting fails closed for dispatch',async()=>{
+ for(const quotaSummary of [{date:'2026-12-10',methods:[]},{date:'2026-12-11',methods:[{bucket:'general',estimatedUnits:-1}]}]){
+  const {worker,calls}=fixture({quotaSummary});const r=await worker.run();
+  assert.equal(r.mode,'offline_local_only_quota_unknown');assert.deepEqual(calls,['local:owned']);
+ }
 });
