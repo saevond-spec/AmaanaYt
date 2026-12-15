@@ -28,3 +28,22 @@ test('1000 synthetic candidate sets distinguish measurable defects from review e
  }
  assert.equal(eligible,400);assert.equal(held,600);
 });
+
+
+test('a failed alternative cannot make a single valid thumbnail comparison eligible',()=>{
+ const src=pattern(),out=screenCandidates(src,[pattern(1),Buffer.alloc(src.length,0),Buffer.alloc(src.length,255)]);
+ assert.equal(out.ratings[0].passed,true);
+ assert.equal(out.ratings[0].comparisonEligible,false);
+ assert.equal(out.reviewEligible,false);
+});
+test('visually duplicate valid candidates cannot borrow diversity from failed candidates',()=>{
+ const src=pattern(),out=screenCandidates(src,[pattern(1),pattern(1),Buffer.alloc(src.length,255)]);
+ assert.equal(out.reviewEligible,false);
+ assert.ok(out.ratings.every(r=>!r.comparisonEligible));
+});
+test('two distinct valid edits qualify even when the third is defective',()=>{
+ const src=pattern(),out=screenCandidates(src,[pattern(1),pattern(2),Buffer.alloc(src.length,255)]);
+ assert.equal(out.reviewEligible,true);
+ assert.deepEqual(out.ratings.map(r=>r.comparisonEligible),[true,true,false]);
+ assert.deepEqual(out.ratings[0].distinctPassedPeers,[1]);
+});
