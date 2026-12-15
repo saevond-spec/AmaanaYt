@@ -111,6 +111,10 @@ function showLogin() {
 }
 
 function showDashboard() {
+  if (new URLSearchParams(window.location.search).get('connect') === 'dropbox') {
+    window.location.replace('/cloud-originals/connect');
+    return;
+  }
   loginView.classList.add('hidden');
   dashboardView.classList.remove('hidden');
   refreshDashboard();
@@ -1475,7 +1479,15 @@ async function refreshDashboard() {
     await loadChannelSeo();
     await loadJapaneseAutopilotStatus();
   } catch (error) {
-    if (error.status === 401) return showLogin();
+    if (error.status === 401) {
+      try {
+        const session = await api('/api/admin/session');
+        if (!session.authenticated) return showLogin();
+        return showNotice('Owner login is active, but a connected service needs authorization. ' + error.message, true);
+      } catch (sessionError) {
+        return showNotice('Could not verify the owner session. ' + sessionError.message, true);
+      }
+    }
     showNotice(error.message, true);
   }
 }
@@ -1493,6 +1505,8 @@ loginForm.addEventListener('submit', async (event) => {
       body: JSON.stringify({ key: document.querySelector('#adminKey').value })
     });
     loginForm.reset();
+    const confirmedSession = await api('/api/admin/session');
+    if (!confirmedSession.authenticated) throw new Error('Login was accepted, but the browser session was not retained. Open AmaanaYT directly in Safari with cookies enabled and try again.');
     showDashboard();
   } catch (error) {
     showNotice(error.message, true);

@@ -810,7 +810,11 @@ const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video
  canRender:()=>require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0)});
 const cloudOwnerOAuth=require('./cloud-owner-oauth');
 const cloudOwnerSession=(req,res,next)=>req.session?.adminAuthenticated===true?next():res.status(401).send('Sign in to the AmaanaYT owner dashboard first.');
-app.get('/cloud-originals/connect',cloudOwnerSession,async(req,res,next)=>{
+app.get('/cloud-originals/connect',(req,res,next)=>{
+ res.set('Cache-Control','no-store');
+ if(req.session?.adminAuthenticated!==true)return res.redirect(303,'/?connect=dropbox');
+ next();
+},async(req,res,next)=>{
  try{
   res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
   const grant=await store.getCloudOwnerGrant();
