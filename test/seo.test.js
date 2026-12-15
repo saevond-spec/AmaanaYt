@@ -1378,3 +1378,29 @@ test('outlier audit preserves quantitative provenance without competitor title o
   assert.doesNotMatch(JSON.stringify(pkg.evidence.competitorResearch),/unverified boss victory/);
   assert.equal(validatePackage(generated,source,context,null,{competitorInsights:{basis:'fake'}}).evidence.competitorResearch,null);
 });
+
+
+test('content blueprint offers only bounded owned public source ideas without claiming footage verification',()=>{
+ const owned={...source,channelId:'UC8C-RJ78JgAYHcNzptz2r7w',privacyStatus:'public'};
+ const pkg=validatePackage(generated,owned,context);
+ assert.equal(pkg.contentBlueprint.state,'review_candidates_available');
+ assert.deepEqual(pkg.contentBlueprint.ideas.map(x=>x.format),['short','short','follow_up']);
+ assert.ok(pkg.contentBlueprint.ideas.every(x=>x.reviewRequired&&!x.footageVerified));
+ assert.equal(pkg.contentBlueprint.automaticPublication,false);
+ assert.equal(validatePackage(generated,source,context).contentBlueprint.state,'ineligible_source');
+ assert.equal(validatePackage(generated,{...owned,channelId:'foreign'},context).contentBlueprint.ideas.length,0);
+});
+test('content blueprint rejects overlapping, invalid and non-owner clip windows',()=>{
+ const owned={...source,channelId:'UC8C-RJ78JgAYHcNzptz2r7w',privacyStatus:'public'};
+ const ctx={...context,markers:[
+  ...context.markers,
+  {kind:'clip',startSeconds:100,endSeconds:125,title:'Overlap',provenance:'owner'},
+  {kind:'clip',startSeconds:10,endSeconds:12,title:'Too short',provenance:'owner'},
+  {kind:'clip',startSeconds:50,endSeconds:70,title:'Foreign clip',provenance:'twitch_highlight'}
+ ]};
+ // Limit the legacy clip strategy to its existing three hook slots.
+ const raw={...generated,clipHooks:['A','B','C']};
+ const plan=validatePackage(raw,owned,ctx).contentBlueprint;
+ assert.deepEqual(plan.ideas.filter(x=>x.format==='short').map(x=>x.startSeconds),[96,145]);
+ assert.equal(plan.automaticPublication,false);
+});
