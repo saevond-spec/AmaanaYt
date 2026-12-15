@@ -172,7 +172,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     const gameMemberships=new Map();
     for (const playlist of playlists) {
       try {
-        const ids = await callYouTubeDataApi(store, () => youtube.listPlaylistVideoIds(playlist.id), now());
+        const ids = await callYouTubeDataApi(store, () => youtube.listPlaylistVideoIds(playlist.id,{preserveDuplicates:singleGameMode&&channel.id===GAME_POLICY_CHANNEL&&playlist.channelId===channel.id&&Boolean(gamePlaylist(playlist.title))}), now());
         const videoIds = Array.isArray(ids) ? ids : [];
         membershipCount += videoIds.length;
         for (const videoId of videoIds) {
@@ -230,7 +230,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
     const reviewIds=[...new Set([...report.gameReviewVideoIds,...report.missingVideoIds])];
     if (report.complete && report.catalogScanComplete && reviewIds.length &&
         typeof store.requeueSeoPlaylistResults === 'function') {
-      requeuedCount = await store.requeueSeoPlaylistResults(reviewIds.slice(0,5000),report.channelId);
+      requeuedCount = await store.requeueSeoPlaylistResults(reviewIds.slice(0,5000),report.channelId,report.gameReviewVideoIds);
     }
     if(report.complete&&report.catalogScanComplete&&report.gamePolicyVersion===3&&reviewIds.length&&typeof store.requeueRecognizedGamePlaylistResults==='function'){
       requeuedCount+=await store.requeueRecognizedGamePlaylistResults(reviewIds.slice(0,5000),report.channelId,3);
