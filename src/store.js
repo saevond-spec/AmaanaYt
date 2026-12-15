@@ -704,7 +704,7 @@ async function excludeTestVodGroup(id, reason = 'non_gameplay_test_stream') {
   }
 }
 
-async function claimDraftForPublication(id) {
+async function claimDraftForPublication(id, expectedVideoId) {
   await init();
   const client = await pool.connect();
   try {
@@ -740,7 +740,7 @@ async function claimDraftForPublication(id) {
       'SELECT payload FROM amaana_drafts WHERE id = $1 FOR UPDATE', [id]
     );
     const current = currentResult.rows[0]?.payload;
-    if (!current || current.status !== 'awaiting_owner_approval' ||
+    if (!current || (expectedVideoId!==undefined&&current.youtubeVideoId!==expectedVideoId) || current.status !== 'awaiting_owner_approval' ||
         current.publicationStatus === 'publishing' || current.publicationStatus === 'ambiguous' ||
         current.publicationStatus === 'excluded' ||
         current.publicationStatus === 'published' || current.publicationStatus === 'scheduled' ||
