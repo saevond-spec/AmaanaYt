@@ -45,3 +45,10 @@ test('rejects unreadable and ungrounded overlays without making a recommendation
   assert.equal(result.ratings[0].eligible, false);
   assert.equal(result.ratings[1].eligible, false);
 });
+
+test('Lumen rejects tag-only claims and phrases assembled across evidence fields',()=>{
+ const input={source:{title:'ARC Raiders extraction',description:'Vault exploration',tags:['RAREST BLUEPRINT','EXTRACTION VAULT']},analysis:{keywords:['FREE WIN']}};
+ const r=rateThumbnailBriefs([{overlay:'RAREST BLUEPRINT'},{overlay:'EXTRACTION VAULT'},{overlay:'FREE WIN'},{overlay:'ARC RAIDERS'}],input);
+ assert.deepEqual(r.ratings.map(x=>x.eligible),[false,false,false,true]);
+ assert.equal(r.selectedIndex,3);
+});

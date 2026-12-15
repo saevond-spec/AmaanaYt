@@ -31,4 +31,23 @@ function verifyThumbnailOutput(bytes){
  if(width<640||width>3840||height<360||height>2160||Math.abs(height-width*9/16)>1)throw Error('Thumbnail output dimensions are outside landscape quality bounds');
  return {width,height,bytes:bytes.length,geometryVerified:true,visualQuality:'unverified',publicationVerified:false};
 }
-module.exports={jpegGeometry,verifyThumbnailOutput};
+// Low-cost decoded-image screen, not a gameplay or aesthetic classifier.
+// Reject flat/near-blank inputs before adding text or reserving upload quota.
+function thumbnailSourceSignal(gray,width=64,height=36){
+ if(!Buffer.isBuffer(gray)||!Number.isInteger(width)||!Number.isInteger(height)||
+    width<2||height<2||gray.length!==width*height)throw Error('Invalid thumbnail signal sample');
+ const histogram=new Uint32Array(256);
+ let edges=0,pairs=0;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const i=y*width+x,v=gray[i];histogram[v]++;
+  if(x){pairs++;if(Math.abs(v-gray[i-1])>=18)edges++;}
+  if(y){pairs++;if(Math.abs(v-gray[i-width])>=18)edges++;}
+ }
+ const quantile=q=>{let sum=0;const threshold=Math.ceil(gray.length*q);
+  for(let i=0;i<256;i++){sum+=histogram[i];if(sum>=threshold)return i;}return 255;};
+ const luminanceSpread=quantile(.95)-quantile(.05);
+ const edgeFraction=edges/pairs;
+ return {luminanceSpread,edgeFraction,nonBlankSignal:luminanceSpread>=32&&edgeFraction>=.015,
+  semanticGameplayVerified:false,visualQualityVerified:false};
+}
+module.exports={jpegGeometry,verifyThumbnailOutput,thumbnailSourceSignal};
