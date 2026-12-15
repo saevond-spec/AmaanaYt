@@ -27,6 +27,31 @@ function compare(current,previous){
    state:a+b<100?'insufficient_volume':a===b?'unchanged':a>b?'increased':'decreased'}];
  }));
 }
+// Compare the same reported content type in matched time windows only.
+function playbackSummary(rows){
+ if(!Array.isArray(rows)||rows.length>25)throw Error('Invalid playback report');
+ const result={},allowed=new Set(['VIDEO_ON_DEMAND','SHORTS','LIVE_STREAM','STORY','UNSPECIFIED']);
+ const number=v=>typeof v==='number'?v:typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v)?Number(v):NaN;
+ for(const row of rows){
+  if(!Array.isArray(row)||row.length!==5||!allowed.has(row[0])||Object.hasOwn(result,row[0]))throw Error('Invalid playback row');
+  const [views,minutes,duration,percentage]=row.slice(1).map(number);
+  if(!Number.isSafeInteger(views)||views<0||![minutes,duration,percentage].every(x=>Number.isFinite(x)&&x>=0))throw Error('Invalid playback metrics');
+  result[row[0]]={views,estimatedMinutesWatched:minutes,averageViewDurationSeconds:duration,averageViewPercentage:percentage};
+ }
+ return result;
+}
+function playbackComparison(current,previous){
+ const types=[...new Set([...Object.keys(current),...Object.keys(previous)])];
+ return types.map(type=>{
+  const a=current[type]||null,b=previous[type]||null;
+  const comparable=Boolean(a&&b&&a.views>=100&&b.views>=100);
+  return {contentType:type,current:a,previous:b,comparable,
+   averageViewPercentagePointChange:comparable?Number((a.averageViewPercentage-b.averageViewPercentage).toFixed(2)):null,
+   averageViewDurationSecondsChange:comparable?Number((a.averageViewDurationSeconds-b.averageViewDurationSeconds).toFixed(2)):null,
+   watchMinutesChange:a&&b?Number((a.estimatedMinutesWatched-b.estimatedMinutesWatched).toFixed(2)):null,
+   action:comparable&&a.averageViewPercentage+5<=b.averageViewPercentage?'review_opening_and_pacing':null};
+ });
+}
 function createOrbit({store,youtube,clock=Date.now,logger=console}){
  let busy=false,next=0;
  async function run(){
@@ -52,6 +77,16 @@ function createOrbit({store,youtube,clock=Date.now,logger=console}){
        reviewQueue:changes?Object.entries(changes).filter(([,v])=>v.state==='decreased').map(([source])=>({source,action:source==='shortsFeed'?'review_opening_hook_and_retention':'review_audience_fit_and_packaging',mode:'review_only'})):[],
        missingMetrics:['impressions','ctr','retention','pure_homepage','per_video_recommendation_attribution']};
      }
+     // Keep traffic evidence even if this independent optional report is unavailable.
+     if(typeof youtube.orbitPlaybackReport==='function'){
+      try{
+       const [a,b]=await Promise.all([windows.current,windows.previous].map(w=>youtube.orbitPlaybackReport(w.startDate,w.endDate,CHANNEL)));
+       const currentPlayback=playbackSummary(a),previousPlayback=playbackSummary(b);
+       report.playback={state:Object.keys(currentPlayback).length&&Object.keys(previousPlayback).length?'observed':'insufficient_data',
+        comparisons:playbackComparison(currentPlayback,previousPlayback),attributionVerified:false,
+        semantics:'content_type_aggregate_not_retention_curve_or_thumbnail_ctr'};
+      }catch{report.playback={state:'analytics_unavailable',comparisons:[]};}
+     }
     }
    }catch{report.state='analytics_unavailable';}
    await store.saveOrbitReport(report);
@@ -62,4 +97,4 @@ function createOrbit({store,youtube,clock=Date.now,logger=console}){
  }
  return {run,status:async()=>await store.getOrbitReport()||{name:'Orbit',state:'awaiting_first_check',automaticEdits:false}};
 }
-module.exports={createOrbit,summarize,compare};
+module.exports={createOrbit,summarize,compare,playbackSummary,playbackComparison};
