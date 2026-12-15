@@ -290,6 +290,7 @@ async function claimPippinLocalHour(hour){
  return r.rowCount===1;
 }
 const getPippinLocalReport=()=>getEncryptedState('amaana_pippin_local_report_v1');
+const saveCloudInboxReport=value=>saveEncryptedState('amaana_cloud_original_inbox_v1',value);
 const savePippinLocalReport=value=>saveEncryptedState('amaana_pippin_local_report_v1',value);
 const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
 const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
@@ -2876,6 +2877,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
+  saveCloudInboxReport,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
