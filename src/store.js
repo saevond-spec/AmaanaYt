@@ -277,6 +277,14 @@ async function claimBloomHour(hour){
  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_bloom_hourly_admission_v1',jsonb_build_object('hour',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'hour' < $1 RETURNING key",[hour]);
  return r.rowCount===1;
 }
+async function claimPippinDay(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Pippin day');
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_pippin_daily_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+ return r.rowCount===1;
+}
+const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
+const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
 const getBloomReport=()=>getEncryptedState('amaana_bloom_report_v1');
 const saveBloomReport=value=>saveEncryptedState('amaana_bloom_report_v1',value);
 const getOrbitReport=()=>getEncryptedState('amaana_orbit_report_v1');
@@ -2858,6 +2866,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 module.exports = {
   claimOrbitDay, getOrbitReport, saveOrbitReport,
   claimBloomHour, getBloomReport, saveBloomReport,
+  claimPippinDay, getPippinReport, savePippinReport,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
