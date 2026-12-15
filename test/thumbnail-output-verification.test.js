@@ -46,3 +46,26 @@ test('Lumen rejects decoded SD images despite advertised high resolution and acc
   assert.equal(checked.semanticGameplayVerified,false);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('Lumen mobile composition chooses bounded one or two lines and preserves the duration badge area',()=>{
+ const {thumbnailTextLayout,thumbnailHeadline}=require('../src/video');
+ let checked=0;
+ for(const [width,height] of [[640,360],[1280,720],[1920,1080],[2560,1440],[3840,2160]]){
+  for(const title of ['GTA 6','ARC RAIDERS','APEX LEGENDS','NARAKA BLADEPOINT','FINAL EXTRACTION FIGHT','BATTLE ROYALE MATCH','ABCDEFGHIJKLMNOPQRSTUV','GTA ONLINE NIGHT RACE']){
+   const r=thumbnailTextLayout(title,width,height);
+   assert.equal(r.lines.join(' '),thumbnailHeadline(title));
+   assert.ok(r.lines.length>=1&&r.lines.length<=2);
+   assert.ok(r.panelWidth<=Math.floor(width*.78));
+   assert.ok(r.panelY>=height*.65);
+   assert.ok(r.panelY+r.panelHeight<=height*.96);
+   assert.ok(r.x+Math.max(...r.lines.map(l=>l.length))*6*r.scale<=r.panelWidth);
+   assert.ok(r.y+(r.lines.length*7+(r.lines.length-1)*2)*r.scale<=r.panelY+r.panelHeight);
+   assert.ok(r.mobileGlyphHeightAt320>=10);
+   checked++;
+  }
+ }
+ assert.equal(checked,40);
+ const r=thumbnailTextLayout('FINAL EXTRACTION FIGHT',1280,720);
+ assert.equal(r.lines.length,2);
+ assert.ok(r.mobileGlyphHeightAt320>=17);
+});
