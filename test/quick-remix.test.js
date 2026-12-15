@@ -23,3 +23,10 @@ test('missing original does not spend YouTube quota',async()=>{
 test('invalid input is rejected before provider work',async()=>{
  await assert.rejects(prepare({id:'../invalid',mode:'full',canRender:()=>assert.fail('resource checked')}),{quickRemixStatus:400});
 });
+
+test('Quick Remix is registered in the per-bot quota limiter',()=>{
+ const {validateBotQuotaScope,botQuotaLimit,scopedYouTubeClient}=require('../src/youtube-quota');
+ assert.equal(validateBotQuotaScope('quick_remix'),'quick_remix');
+ assert.equal(botQuotaLimit('general'),3000);
+ assert.equal(typeof scopedYouTubeClient({getVideo(){}},'quick_remix').getVideo,'function');
+});
