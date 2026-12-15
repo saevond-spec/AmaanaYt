@@ -42,6 +42,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   let playlistsCache = null;
   let playlistsCacheAt = 0;
   let authorizationBlocked = false;
+  let localPlaylistHoldUntil=0;
   let gameAssignmentRunning=false;
   const singleGameMode=['ownedChannel','assertTargetChannel','videoMetadata','listPlaylistItemsForVideo','removeVerifiedPlaylistItem'].every(name=>typeof youtube[name]==='function');
   const gta6 = typeof store.listPublicGta6Candidates === 'function' &&
@@ -60,6 +61,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
 
   async function assign(video = {}) {
     if (!enabled) return { state: 'disabled' };
+    if(localPlaylistHoldUntil>now())return {state:'daily_limit',reason:'playlist_lane_reserve',localRetryAt:new Date(localPlaylistHoldUntil).toISOString()};
     const videoId = String(video.id || video.videoId || '').trim();
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return { state: 'ineligible', reason: 'invalid_video_id' };
     const privacyStatus = video.privacyStatus || video.status?.privacyStatus || video.source?.privacyStatus;
@@ -111,6 +113,10 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         score: selected.score
       };
     } catch (error) {
+      if(error?.localQuotaLane==='playlist'){
+        localPlaylistHoldUntil=Number(error.localQuotaRetryAt)||nextYoutubeQuotaReset(now());
+        return {state:'daily_limit',reason:'playlist_lane_reserve',localRetryAt:new Date(localPlaylistHoldUntil).toISOString()};
+      }
       const state = playlistErrorState(error);
       const quotaBlock = error?.youtubeDataApiQuotaBlock || null;
       if (state === 'authorization_required') {
@@ -239,6 +245,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
   }
 
   async function assignCatalogBacklog() {
+    if(localPlaylistHoldUntil>now())return {attempted:0,assigned:0,blocked:'playlist_lane_reserve',localRetryAt:new Date(localPlaylistHoldUntil).toISOString()};
     const quotaBlock = await getYouTubeDataApiQuotaBlock(store, now());
     if (quotaBlock) return { attempted: 0, assigned: 0,
       quotaBlockedUntil: new Date(quotaBlock.blockedUntil).toISOString() };
@@ -306,7 +313,7 @@ function createPlaylistAutoAssigner({ store, youtube, env = process.env, logger 
         if(result.state==='already_added'&&result.gameMembershipVerified===true)alreadyPresent++;
         if(Number.isSafeInteger(result.removed)&&result.removed>0)verifiedRemovals+=result.removed;
       }
-      if (result.state === 'daily_limit') continue;
+      if (result.state === 'daily_limit') {if(result.reason==='playlist_lane_reserve')break;continue;}
       attempted += 1;
       if (['added', 'already_added'].includes(result.state)) assigned += 1;
       await store.markSeoPlaylistResult(candidate.videoId,singleGameMode?{...result,gamePolicyVersion:3}:result);
