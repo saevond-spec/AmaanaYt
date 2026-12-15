@@ -1,4 +1,5 @@
 const fs = require('fs');
+const {isYouTubeQuotaError}=require('./youtube-quota');
 const MAIN = 'UC8C-RJ78JgAYHcNzptz2r7w';
 const SCOPES = ['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly'];
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -18,6 +19,16 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
   async function exchangeCode(code){
     const client=clientFactory();
     const {tokens}=await client.getToken(code);
+    if(store.savePendingShortsGrant)await store.savePendingShortsGrant(null);
+    try{return await verifyGrant(tokens);}
+    catch(error){
+      if(!isYouTubeQuotaError(error)||!tokens.refresh_token||!store.savePendingShortsGrant)throw error;
+      await store.savePendingShortsGrant({tokens,createdAt:Date.now()});
+      return {pending:true};
+    }
+  }
+  async function verifyGrant(tokens){
+    const client=clientFactory();
     client.setCredentials(tokens);
     const channel=await identity(serviceFactory(client));
     const old=await store.getShortsConnection();
@@ -30,9 +41,23 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     await store.saveShortsConnection({channel,tokens:{...tokens,refresh_token,scope}});
     return channel;
   }
+  async function verifyPending(){
+    const pending=await store.getPendingShortsGrant();
+    if(!pending?.tokens?.refresh_token)throw fail('No pending Shorts authorization. Connect the channel first.');
+    if(Date.now()-pending.createdAt>86400000){await store.savePendingShortsGrant(null);throw fail('Pending authorization expired. Connect again.');}
+    try{
+      const channel=await verifyGrant(pending.tokens);
+      await store.savePendingShortsGrant(null);
+      return {connected:true,channel};
+    }catch(error){
+      if(!isYouTubeQuotaError(error))await store.savePendingShortsGrant(null);
+      throw error;
+    }
+  }
   async function status(){
     const c=await store.getShortsConnection();
-    return {connected:Boolean(c?.tokens?.refresh_token && c?.channel?.id),channel:c?.channel || null};
+    const p=store.getPendingShortsGrant ? await store.getPendingShortsGrant() : null;
+    return {connected:Boolean(c?.tokens?.refresh_token && c?.channel?.id),channel:c?.channel || null,pendingVerification:Boolean(p?.tokens?.refresh_token && Date.now()-p.createdAt<=86400000)};
   }
   async function verifiedService(expectedId){
     const c=await store.getShortsConnection();
@@ -60,6 +85,6 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     await store.saveShortsUpload(requestId,receipt);
     return receipt;
   }
-  return {authorizationUrl,exchangeCode,status,uploadPrivate};
+  return {authorizationUrl,exchangeCode,status,verifyPending,uploadPrivate};
 }
 module.exports={createShortsChannel};
