@@ -1,0 +1,64 @@
+'use strict';
+const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w',MAX_BYTES=128*1024*1024,MAX_PAGES=4;
+function config(env){
+ if(env.AMAANA_CLOUD_ORIGINALS_ENABLED!=='true')return null;
+ const key=env.AMAANA_DROPBOX_APP_KEY,secret=env.AMAANA_DROPBOX_APP_SECRET,refresh=env.AMAANA_DROPBOX_REFRESH_TOKEN;
+ if(!key||!secret||!refresh||env.AMAANA_DROPBOX_APP_FOLDER_CONFIRMED!=='true')throw Error('Dedicated app folder authorization required');
+ return {key,secret,refresh};
+}
+function selectCandidates(entries){
+ const seen=new Map();
+ for(const x of entries){
+  if(x?.['.tag']!=='file'||typeof x.name!=='string')continue;
+  const m=/^([A-Za-z0-9_-]{11})\.mp4$/.exec(x.name);
+  if(!m||x.path_lower!=='/originals/'+x.name.toLowerCase()||!/^id:[A-Za-z0-9_-]+$/.test(x.id||'')||!/^[a-f0-9]{64}$/.test(x.content_hash||'')||!Number.isSafeInteger(x.size)||x.size<=0||x.size>MAX_BYTES||typeof x.rev!=='string'||!x.rev)continue;
+  const id=m[1];
+  if(seen.has(id)){seen.set(id,null);continue;}
+  seen.set(id,{videoId:id,fileId:x.id,revision:x.rev,bytes:x.size,contentHash:x.content_hash});
+ }
+ return [...seen.values()].filter(Boolean);
+}
+function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console}){
+ let busy=false,next=0,report={state:'awaiting_probe',publication:false},access=null;
+ async function call(url,options){
+  const res=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(!res.ok)throw Error('Cloud provider request failed');
+  return res.json();
+ }
+ async function token(c){
+  if(access&&clock()<access.expires)return access.value;
+  const r=await call('https://api.dropboxapi.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:c.refresh,client_id:c.key,client_secret:c.secret})});
+  if(typeof r.access_token!=='string'||!r.access_token||!Number.isFinite(r.expires_in)||r.expires_in<60)throw Error('Invalid cloud token response');
+  access={value:r.access_token,expires:clock()+Math.min(r.expires_in-30,14400)*1000};return access.value;
+ }
+ async function run(){
+  const now=clock();if(busy||now<next)return {state:'not_due'};
+  busy=true;next=now+3600000;
+  try{
+   const c=config(env);if(!c){report={state:'disabled',publication:false};return report;}
+   if(store.pool&&store.pool.waitingCount>0){next=now+300000;return {state:'storage_busy'};}
+   const bearer=await token(c),headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
+   let entries=[],cursor=null,complete=false;
+   for(let i=0;i<MAX_PAGES;i++){
+    const r=await call('https://api.dropboxapi.com/2/files/list_folder'+(i?'/continue':''),{method:'POST',headers,body:JSON.stringify(i?{cursor}:{path:'/Originals',recursive:false,limit:100,include_deleted:false})});
+    if(!Array.isArray(r.entries)||typeof r.has_more!=='boolean'||r.entries.length>100)throw Error('Invalid cloud listing');
+    entries.push(...r.entries);
+    if(!r.has_more){complete=true;break;}
+    if(typeof r.cursor!=='string'||!r.cursor||r.cursor===cursor)throw Error('Invalid cloud cursor');cursor=r.cursor;
+   }
+   const candidates=complete?selectCandidates(entries):[];
+   const scoped=[];
+   for(const x of candidates.slice(0,25)){
+    const v=await store.getSeoVideo(x.videoId);
+    if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
+   }
+   report={state:complete?'inbox_observed':'listing_limit',checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   await store.saveCloudInboxReport({...report,candidates:scoped});
+   logger.info?.(JSON.stringify({event:'amaana_cloud_original_inbox',...report}));
+   return report;
+  }catch{access=null;report={state:'unavailable',checkedAt:new Date(clock()).toISOString(),publication:false};logger.warn?.('Amaana cloud original inbox unavailable');return report;}
+  finally{busy=false;}
+ }
+ return {run,status:()=>report};
+}
+module.exports={createCloudInbox,selectCandidates,config};
