@@ -106,3 +106,18 @@ test('missing receipt lifecycle: persist uncertainty, wait, recover and verify w
  assert.equal(third.verified,1);assert.equal(a.applied.readback.state,'verified');
  assert.equal(calls,2);assert.equal(writes,0);
 });
+
+
+test('local quota hold on independent readback stops both read paths without recording false evidence',async()=>{
+ const clock=Date.parse('2026-12-15T19:00:00Z'),retryAt=clock+3600000;
+ const error=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:retryAt});
+ for(const batched of [false,true]){
+  let reads=0,saved=0;
+  const read=async()=>{reads++;throw error;};
+  const store={listSeoReadbackCandidates:async()=>[{...item,videoId:'abcdefghijk'},{...item,videoId:'abcdefghij2'}],saveSeoReadback:async()=>{saved++;return true;}};
+  const result=await auditPublishedMetadata({store,youtube:batched?{videoMetadata:read}:{getVideo:read},channelId,now:()=>clock});
+  assert.equal(result.localQuotaDeferred,true);assert.equal(result.localQuotaRetryAt,retryAt);
+  assert.equal(result.quotaBlocked,false);assert.equal(result.verified,0);
+  assert.equal(reads,1);assert.equal(saved,0);
+ }
+});
