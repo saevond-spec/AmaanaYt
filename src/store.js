@@ -865,6 +865,21 @@ async function saveCreatorTagSyncState(progress) {
       '{creatorTagSync}', $1::jsonb, true), updated_at = NOW()`, [JSON.stringify(progress)]);
 }
 
+// Counts application-level method attempts, not Google's authoritative quota usage.
+async function recordYoutubeQuotaAttempt(date,method,bucket,units){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\w+\.\w+$/.test(method)||!['general','search','upload'].includes(bucket)||!Number.isInteger(units)||units<1||units>500)throw Error('Invalid quota accounting');
+ await init();
+ const key='youtube_quota_attempt:'+date+':'+method;
+ await pool.query(`INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'attempts',1,'estimatedUnits',$3::int))
+ ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()`,[key,bucket,units]);
+}
+async function youtubeQuotaAttemptSummary(date){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid quota date');
+ await init();
+ const r=await pool.query(`SELECT split_part(key,':',3) AS method,value->>'bucket' AS bucket,(value->>'attempts')::integer AS attempts,(value->>'estimatedUnits')::integer AS "estimatedUnits" FROM amaana_state WHERE key LIKE $1 ORDER BY (value->>'estimatedUnits')::integer DESC`,['youtube_quota_attempt:'+date+':%']);
+ return {date,methods:r.rows,scope:'application_attempts_only',authoritativeGoogleUsage:false};
+}
+
 async function getYoutubeDataApiQuotaBlock() {
   await init();
   const result = await pool.query("SELECT value FROM amaana_state WHERE key = 'youtube_data_api_quota'");
@@ -2700,6 +2715,8 @@ module.exports = {
   saveCreatorTagSyncState,
   getSeoSyncState,
   getYoutubeDataApiQuotaBlock,
+  recordYoutubeQuotaAttempt,
+  youtubeQuotaAttemptSummary,
   saveYoutubeDataApiQuotaBlock,
   getSeoMarketSnapshot,
   saveSeoMarketSnapshot,
