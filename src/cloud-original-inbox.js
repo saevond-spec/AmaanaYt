@@ -78,8 +78,9 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     report.takeout={archives:archives.length,state:archives.length?'awaiting_index':'awaiting_archive'};
     if(archives.length){
      try{
-      const index=await zip.inspectArchive({archive:archives[0],bearer,fetcher});
-      report.takeout={archives:archives.length,state:'directory_observed',...index};
+      const selected=zip.chooseArchive(archives,now);
+      const index=await zip.inspectArchive({archive:selected.archive,bearer,fetcher});
+      report.takeout={archives:archives.length,archiveIndex:selected.index,state:'directory_observed',...index};
      }catch{report.takeout.state='archive_index_unavailable';}
     }
    }
