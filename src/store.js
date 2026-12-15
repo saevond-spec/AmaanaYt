@@ -2387,10 +2387,11 @@ async function claimGemmaCandidate(item,channelId,cap,modelAttempt) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('amaana-gemma-v1:' || $1,0))",[channelId]);
     if(modelAttempt){
       const budget=await client.query(`SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS used,
+        COUNT(*) FILTER(WHERE model_attempt AND fingerprint NOT LIKE 'lumen-v1:%' AND fingerprint NOT LIKE 'lumen-v2:%' AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS non_lumen_used,
         COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
           OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')::integer AS cooling
         FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
-      if(budget.rows[0].used>=cap||budget.rows[0].cooling>0){await client.query('COMMIT');return false;}
+      if(budget.rows[0].used>=cap||budget.rows[0].non_lumen_used>=1||budget.rows[0].cooling>0){await client.query('COMMIT');return false;}
     }
     const r=await client.query(`INSERT INTO amaana_offline_gemma_jobs(video_id,channel_id,fingerprint,state,model_attempt)
       SELECT p.video_id,$1,$3,'claimed',$4 FROM amaana_seo_packages p
@@ -2428,7 +2429,7 @@ async function claimLumenGemma(item,channelId,cap){
    COUNT(*) FILTER(WHERE (fingerprint LIKE 'lumen-v1:%' OR fingerprint LIKE 'lumen-v2:%') AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS lumen_used
    FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
   const b=budget.rows[0];
-  if(b.used>=cap||b.cooling>0||b.lumen_used>=1){await client.query('COMMIT');return null;}
+  if(b.used>=cap||b.cooling>0||b.lumen_used>=cap){await client.query('COMMIT');return null;}
   const r=await client.query(`INSERT INTO amaana_offline_gemma_jobs(video_id,channel_id,fingerprint,state,model_attempt)
    SELECT p.video_id,$1,$4::text||md5(jsonb_build_array(p.source->'title',p.source->'channelId',p.source->'privacyStatus')::text),'claimed',true
    FROM amaana_seo_packages p WHERE p.video_id=$2 AND p.source->>'channelId'=$1
@@ -2463,7 +2464,7 @@ async function lumenRenderAdmission(item,channelId){
    (SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')>=2
      OR COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
        OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')>0
-     OR COUNT(*) FILTER(WHERE (fingerprint LIKE 'lumen-v1:%' OR fingerprint LIKE 'lumen-v2:%') AND claimed_at>=NOW()-INTERVAL '24 hours')>=1
+     OR COUNT(*) FILTER(WHERE (fingerprint LIKE 'lumen-v1:%' OR fingerprint LIKE 'lumen-v2:%') AND claimed_at>=NOW()-INTERVAL '24 hours')>=2
     FROM amaana_offline_gemma_jobs WHERE channel_id=$1) AS blocked
    FROM amaana_seo_packages p WHERE p.video_id=$2 AND p.source->>'channelId'=$1
    AND p.source->>'privacyStatus'='public' AND p.source->>'title'=$3
