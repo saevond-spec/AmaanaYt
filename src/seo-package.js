@@ -17,6 +17,53 @@ function selectVidIQPromptRows(rows) {
     .slice(0, 12);
 }
 
+// Independent public-market signals are research hints, never search volume,
+// keyword difficulty, or proof about the owner's footage.
+function selectIndependentKeywordSignals(marketEvidence, source, context) {
+  if (marketEvidence?.metrics?.phraseSuggestionsEligible !== true) return [];
+  const norm = value => String(value || '').normalize('NFKC').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const fields = [source?.title, source?.description, context?.primaryKeyword, context?.topic, context?.takeaways]
+    .map(value => ' ' + norm(value) + ' ');
+  const seen = new Set();
+  const rows = [];
+  for (const term of (Array.isArray(marketEvidence.terms) ? marketEvidence.terms : []).slice(0, 50)) {
+    if (typeof term?.phrase !== 'string' || term.phrase.length > 100) continue;
+    const phrase = norm(term.phrase);
+    if (!phrase || seen.has(phrase) || !fields.some(field => field.includes(' ' + phrase + ' '))) continue;
+    if (!Number.isFinite(term.score) || term.score < 0 ||
+        !Number.isSafeInteger(term.channelCount) || term.channelCount < 3 ||
+        !Number.isSafeInteger(term.sampleCount) || term.sampleCount < term.channelCount ||
+        !Number.isSafeInteger(term.positiveChannelCount) || term.positiveChannelCount < 2 ||
+        term.positiveChannelCount > term.channelCount) continue;
+    seen.add(phrase);
+    rows.push({ phrase, recurrenceScore: term.score, channelCount: term.channelCount,
+      sampleCount: term.sampleCount, positiveChannelCount: term.positiveChannelCount });
+  }
+  return rows.sort((a,b) => b.recurrenceScore-a.recurrenceScore || a.phrase.localeCompare(b.phrase)).slice(0,8);
+}
+
+function competitorResearchReceipt(marketEvidence) {
+  const evidence = marketEvidence?.competitorInsights;
+  if (evidence?.basis !== 'same_channel_selected_search_cohort' ||
+      evidence.semantics !== 'lifetime_average_velocity_not_current_vph_or_channel_wide_outlier_score' ||
+      !Number.isSafeInteger(evidence.eligible) || evidence.eligible < 0) return null;
+  const seen = new Set();
+  const outliers = [];
+  for (const row of (Array.isArray(evidence.outliers) ? evidence.outliers : []).slice(0,10)) {
+    if (typeof row?.id !== 'string' || !row.id || row.id.length > 100 || seen.has(row.id) ||
+        !Number.isFinite(row.relativeVelocity) || row.relativeVelocity < 2 ||
+        !Number.isSafeInteger(row.peerCount) || row.peerCount < 3 ||
+        !Number.isFinite(row.lifetimeAverageViewsPerHour) || row.lifetimeAverageViewsPerHour < 0) continue;
+    seen.add(row.id);
+    outliers.push({ id: row.id, relativeVelocity: row.relativeVelocity, peerCount: row.peerCount,
+      lifetimeAverageViewsPerHour: row.lifetimeAverageViewsPerHour });
+  }
+  return { basis: evidence.basis, semantics: evidence.semantics, eligible: evidence.eligible,
+    observedAt: marketEvidence.observedAt || null, outliers: outliers.slice(0,evidence.eligible),
+    policy: 'research_only_not_publication_evidence' };
+}
+
 function clean(value, max = 5000) {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
@@ -241,6 +288,8 @@ function validatePackage(raw, source, context, analysis = null, marketEvidence =
         ? 'directional_repeated_phrase_evidence'
         : marketEvidence?.metrics?.phraseSuggestionReason || 'unavailable',
       marketMetrics: marketEvidence?.metrics || null,
+      independentKeywordSignals: selectIndependentKeywordSignals(marketEvidence, source, context),
+      competitorResearch: competitorResearchReceipt(marketEvidence),
       marketTerms: marketEvidence?.metrics?.phraseSuggestionsEligible === true
         ? marketEvidence.terms?.slice(0, 8) || [] : [],
       vidiqObservedAt: marketEvidence?.vidiq?.observedAt || null,
@@ -316,6 +365,9 @@ async function generatePackage(source, context, { apiKey, model, baseUrl, fallba
       game: marketEvidence.game, query: marketEvidence.query,
       observedAt: marketEvidence.observedAt, windowDays: marketEvidence.windowDays,
       metrics: marketEvidence.metrics || null,
+      independentKeywordSignals: selectIndependentKeywordSignals(marketEvidence, source, context)
+        .map((row,index)=>({ phrase:row.phrase, recurrencePriority:index+1 })),
+      independentKeywordPolicy: 'Source-supported recurrence hints only; not search volume, difficulty, or footage proof.',
       phraseSignal: marketEvidence.metrics?.phraseSuggestionsEligible === true
         ? 'directional repeated phrase evidence' : marketEvidence.metrics?.phraseSuggestionReason || 'unavailable',
       terms: marketEvidence.metrics?.phraseSuggestionsEligible === true
