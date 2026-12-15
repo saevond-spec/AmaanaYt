@@ -137,3 +137,25 @@ test('tag worker persists only its own progress when atomic store API exists',as
  assert.equal('creatorTagSync' in saved.at(-1),false);
  assert.equal('enabled' in saved.at(-1),false);
 });
+
+
+test('creator-tag scheduler stops repeated owner lookups after explicit local reserve denial',async()=>{
+ let clock=Date.parse('2026-12-15T19:00:00Z'),reads=0;
+ const error=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:clock+3600000});
+ const worker=createChannelTagWorker({store:{},youtube:{isConnected:async()=>true,ownedChannel:async()=>{reads++;throw error;},updateVideoTags:async()=>assert.fail('no write permitted')},now:()=>clock,logger:{}});
+ worker.schedule(true);await new Promise(setImmediate);
+ worker.schedule(true);await new Promise(setImmediate);
+ assert.equal(reads,1);
+ clock+=3600001;worker.schedule(true);await new Promise(setImmediate);
+ assert.equal(reads,2);
+});
+test('creator-tag reserve denial during update preserves pending identity and stops repeated direct runs',async()=>{
+ const clock=Date.parse('2026-12-15T19:00:00Z'),v=makeVideo('publicvid01','public');let attempts=0;
+ const error=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:clock+3600000});
+ const store={saveCreatorTagSyncState:async()=>{}};
+ const youtube={assertTargetChannel:async()=>{},uploadsPage:async()=>({ids:[v.id],nextPageToken:null}),videoMetadata:async()=>[v],updateVideoTags:async()=>{attempts++;throw error;}};
+ const worker=createChannelTagWorker({store,youtube,now:()=>clock,logger:{}}),state={};
+ const r=await worker.run(channel,state);const next=await worker.run(channel,state);
+ assert.equal(r.blocked,true);assert.equal(next.localQuotaDeferred,true);assert.equal(attempts,1);
+ assert.equal(state.creatorTagSync.tagged,0);assert.deepEqual(state.creatorTagSync.pendingIds,[v.id]);
+});
