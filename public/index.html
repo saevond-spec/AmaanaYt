@@ -96,6 +96,10 @@
         <p id="monetizationSummary" class="draft-meta" role="status" aria-live="polite">Checking inventory…</p>
         <p class="muted">Goal: monetize every eligible video. Unknown status is not counted as eligible or monetized. Use the Studio action queue for regular uploads and archives; confirm the Shorts revenue module in Earn. Automatic Studio writes are not connected.</p>
         <p><a href="https://studio.youtube.com/channel/UC8C-RJ78JgAYHcNzptz2r7w/monetization" target="_blank" rel="noopener noreferrer">Open Earn / Shorts revenue settings</a></p>
+        <p><a href="/monetization/evidence">Private monetary analytics</a></p>
+        <p>In Studio, open the Videos tab, filter monetization Off, select eligible videos, then Edit → Monetization → On and confirm. Verify the result in Studio. Shorts use the Earn module separately. AmaanaYT does not send Studio writes.</p>
+        <label for="monetizationQueueGroup">Studio action group</label>
+        <select id="monetizationQueueGroup"><option value="all">All pending</option><option value="nonbroadcast" selected>Nonbroadcast uploads (including possible Shorts)</option><option value="verified_off">Verified eligible off</option><option value="broadcast">Broadcasts</option><option value="unknown">Unclassified</option></select>
         <p id="monetizationQueueSummary" role="status" class="draft-meta">Loading Studio action queue…</p>
         <ul id="monetizationQueue"></ul>
         <button id="monetizationQueueNext" type="button" class="ghost" hidden>Next page</button>
