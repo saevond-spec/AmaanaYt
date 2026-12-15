@@ -192,15 +192,16 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   if(allowCatalog){lastLocalExecution=stamp;
   try{
    const {rows}=await backlogStore.pool.query(`SELECT p.video_id AS "videoId",
-    CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments
+    CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments,
+    CASE WHEN jsonb_typeof(a.analysis->'gameplayHighlights')='array' THEN jsonb_array_length(a.analysis->'gameplayHighlights') ELSE 0 END AS highlights
     FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
     WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
     AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
-    ORDER BY moments DESC,a.analyzed_at DESC,p.video_id LIMIT 10`,
+    ORDER BY highlights DESC,moments DESC,a.analyzed_at DESC,p.video_id LIMIT 10`,
     ['UC8C-RJ78JgAYHcNzptz2r7w']);
    const candidates=rows.filter(r=>/^[A-Za-z0-9_-]{11}$/.test(r.videoId||'')&&Number.isSafeInteger(r.moments)&&r.moments>=0);
    note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
-   note(14,'worker_returned',{sourcePlatform:'youtube',scope:'owned_public_cached_analysis_sample',sampleLimit:10,candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
+   note(14,'worker_returned',{sourcePlatform:'youtube',scope:'owned_public_cached_analysis_sample',sampleLimit:10,candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,candidatesWithGameplayHighlights:candidates.filter(r=>Number.isSafeInteger(r.highlights)&&r.highlights>0).length,approximateGameplayHighlightCount:candidates.reduce((sum,r)=>sum+(Number.isSafeInteger(r.highlights)&&r.highlights>=0?r.highlights:0),0),videoIds:candidates.filter(r=>r.moments>0||(Number.isSafeInteger(r.highlights)&&r.highlights>0)).map(r=>r.videoId),clipTimestampsVerified:false,sourceMediaVerified:false});
   }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
   // Only query the already configured AmaanaYT pool; never log identity strings.
   try{
