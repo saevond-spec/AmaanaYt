@@ -806,6 +806,10 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
+const bloom=require('./bloom-local-growth').createBloom({store});
+app.get('/api/bloom/status',admin,async(_req,res,next)=>{
+ try{res.set('Cache-Control','no-store');res.json(await bloom.status());}catch(error){next(error);}
+});
 const orbit=require('./orbit-recommendation').createOrbit({store,youtube});
 app.get('/api/orbit/status',admin,async(_req,res,next)=>{
   try{res.set('Cache-Control','no-store');res.json(await orbit.status());}catch(error){next(error);}
@@ -1934,7 +1938,7 @@ store.init()
       void recoverShorts();
       void sentinel.run();
       void orbit.run();
-      setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();},5*60*1000).unref();
+      setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();void bloom.run();},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
