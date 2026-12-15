@@ -56,6 +56,10 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    const resumeAt=block?block.blockedUntil+(/daily quota/i.test(block.reason||'')?60000:0):0;
    // Omit the timestamp when unknown: existing consumers treat null as confirmed clear.
    if(quotaEvidence.known)report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
+   if(state.enabled!==false&&channelWide&&typeof store.listCachedRolePreparation==='function'){
+    try{report.cachedRolePreparation=await require('./cached-role-preparation').runCachedPreparation({store,env,now:now()});}
+    catch{report.cachedRolePreparation={state:'unavailable',additionalYouTubeApiCalls:0,automaticPublication:false};}
+   }
    // Private metadata preparation is local-only, bounded and separate from
    // public dispatch. Respect pause, offline state and the existing full-drain mode.
    if(state.enabled!==false&&channelWide&&typeof store.reviewPrivateCatalog==='function'){
