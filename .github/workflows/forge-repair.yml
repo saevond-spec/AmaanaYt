@@ -1,0 +1,79 @@
+name: Forge repair bot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amaana-forge-repair
+  cancel-in-progress: false
+
+jobs:
+  simulate:
+    if: github.repository == 'saevond-spec/AmaanaYt' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      digest: ${{ steps.repair.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - id: repair
+        run: |
+          node scripts/forge-repair.js --apply
+          if git diff --quiet -- package.json; then exit 0; fi
+          test "$(git diff --name-only)" = package.json
+          echo "digest=$(sha256sum package.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - if: steps.repair.outputs.digest != ''
+        run: npm ci
+      - if: steps.repair.outputs.digest != ''
+        run: npm audit --omit=dev --audit-level=moderate
+      - if: steps.repair.outputs.digest != ''
+        run: npm run check && npm test
+
+  propose:
+    needs: simulate
+    if: needs.simulate.outputs.digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Reproduce validated patch
+        env:
+          EXPECTED: ${{ needs.simulate.outputs.digest }}
+        run: |
+          node scripts/forge-repair.js --apply
+          test "$(git diff --name-only)" = package.json
+          test "$(sha256sum package.json | cut -d ' ' -f 1)" = "$EXPECTED"
+      - name: Propose repair; never merge or deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/saevond-spec/AmaanaYt/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          BRANCH="forge/syntax-coverage-${GITHUB_SHA:0:12}"
+          if gh api "repos/saevond-spec/AmaanaYt/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            echo "Existing repair branch; no duplicate write."
+            exit 0
+          fi
+          git config user.name "Amaana Forge"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -- package.json
+          git commit -m "Forge: repair missing JavaScript validation coverage"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh pr create --repo saevond-spec/AmaanaYt --head "$BRANCH" --base main --title "Forge: repair missing JavaScript validation coverage" --body "Deterministic patch; syntax checks, security audit and full regression suite passed in this workflow. No auto-merge."
