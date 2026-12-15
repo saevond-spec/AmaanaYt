@@ -262,17 +262,17 @@ async function channelSeo() {
   };
 }
 
+const handleVerifier=require('./channel-handle-verifier').createHandleVerifier({
+ resolve:async handle=>{
+  const youtube=await service();
+  const response=await youtube.channels.list({part:['snippet'],forHandle:handle,fields:'items(id)'});
+  return response.data.items;
+ }
+});
 async function assertTargetChannel(channelId) {
-  const handle = process.env.YOUTUBE_CHANNEL_HANDLE || '@saevond';
-  const youtube = await service();
-  const response = await youtube.channels.list({
-    part: ['snippet'], forHandle: handle, fields: 'items(id)'
-  });
-  if (!response.data.items?.some((channel) => channel.id === channelId)) {
-    const error = new Error(`Connected YouTube channel does not match ${handle}`);
-    error.status = 403;
-    throw error;
-  }
+  // This is a public handle-to-ID check, not proof of the OAuth account.
+  // All existing live ownership, ETag and write authorization checks remain.
+  await handleVerifier.verify(channelId,process.env.YOUTUBE_CHANNEL_HANDLE||'@saevond');
 }
 
 async function updateChannelSeo(expected, edit) {
