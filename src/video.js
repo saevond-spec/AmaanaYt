@@ -403,46 +403,53 @@ function thumbnailDimensions(sourceWidth, sourceHeight) {
   return { width: outputWidth, height: Math.round(outputWidth * 9 / 16) };
 }
 
-function thumbnailOverlay(headline, width = 1280, height = 720) {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
-    throw new Error('Thumbnail overlay dimensions must be positive integers');
+// Keep headline text away from the bottom-right duration badge. Use the
+// largest feasible one- or two-line layout in a bounded left-aligned panel.
+// This is geometric readability, not a prediction of clicks or visual appeal.
+function thumbnailTextLayout(headline,width=1280,height=720){
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<120||height<90)throw Error('Invalid thumbnail layout dimensions');
+ const text=thumbnailHeadline(headline),words=text.split(' ');
+ const margin=Math.ceil(width*.05),right=Math.floor(width*.78),available=right-margin;
+ const maxPanel=Math.floor(height*.30),pad=Math.max(2,Math.round(height*.025));
+ const lineUnits=line=>[...line].reduce((n,ch)=>n+(ch===' '?3:6),0);
+ const options=[[text]];
+ for(let i=1;i<words.length;i++)options.push([words.slice(0,i).join(' '),words.slice(i).join(' ')]);
+ const layouts=options.map(lines=>{
+  const maxUnits=Math.max(...lines.map(lineUnits));
+  const scale=Math.floor(Math.min(available/maxUnits,
+    (maxPanel-pad*2)/(lines.length*7+(lines.length-1)*2),width/100));
+  return {lines,scale};
+ }).filter(x=>x.scale>=1).sort((a,b)=>b.scale-a.scale||a.lines.length-b.lines.length);
+ if(!layouts.length)throw Error('Thumbnail headline does not fit safe area');
+ const {lines,scale}=layouts[0],textHeight=(lines.length*7+(lines.length-1)*2)*scale;
+ const panelHeight=textHeight+pad*2,panelY=height-panelHeight-Math.ceil(height*.045);
+ return {lines,scale,x:margin,y:panelY+pad,panelY,panelHeight,
+  panelWidth:right,margin,available,lineWidths:lines.map(l=>lineUnits(l)*scale),glyphHeight:7*scale,
+  mobileGlyphHeightAt320:7*scale*320/width,compositionVersion:2};
+}
+function thumbnailOverlay(headline,width=1280,height=720,{styleId=null}={}){
+ const layout=thumbnailTextLayout(headline,width,height);
+ const pixels=Buffer.alloc(width*height*4);
+ const {lines,scale,x,y,panelY,panelHeight,panelWidth}=layout;
+ const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
+ if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
+ fillRect(pixels,width,height,0,panelY,panelWidth,panelHeight,[0,0,0,210]);
+ fillRect(pixels,width,height,0,panelY,Math.max(1,Math.round(width*.009)),panelHeight,recipe?.accent||[255,214,0,255]);
+ const outlineWidth=Math.max(1,Math.round(scale*.15));
+ for(let i=0;i<lines.length;i++){
+  let left=x;
+  for(const character of lines[i]){
+   const glyph=THUMBNAIL_GLYPHS[character];
+   if(glyph)for(let row=0;row<glyph.length;row++)for(let col=0;col<glyph[row].length;col++){
+    if(glyph[row][col]!=='1')continue;
+    const gx=left+col*scale,gy=y+i*9*scale+row*scale;
+    fillRect(pixels,width,height,gx-outlineWidth,gy-outlineWidth,scale+2*outlineWidth,scale+2*outlineWidth,[0,0,0,255]);
+    fillRect(pixels,width,height,gx,gy,scale,scale,[255,255,255,255]);
+   }
+   left+=(character===' '?3:6)*scale;
   }
-  const pixels = Buffer.alloc(width * height * 4);
-  const bandHeight = Math.round(height * 170 / 720);
-  const bandY = height - bandHeight;
-  const accentWidth = Math.max(1, Math.round(width * 18 / 1280));
-  fillRect(pixels, width, height, 0, bandY, width, bandHeight, [0, 0, 0, 210]);
-  fillRect(pixels, width, height, 0, bandY, accentWidth, bandHeight, [255, 214, 0, 255]);
-
-  const text = thumbnailHeadline(headline);
-  const widthScale = width / 1280;
-  const minScale = Math.max(1, Math.round(8 * widthScale));
-  const maxScale = Math.max(minScale, Math.round(10 * widthScale));
-  const scale = Math.max(minScale, Math.min(maxScale,
-    Math.floor(width * 0.875 / (Math.max(1, text.length) * 6))));
-  const textWidth = text.length * 6 * scale;
-  let x = Math.floor((width - textWidth) / 2);
-  const y = bandY + Math.floor((bandHeight - 7 * scale) / 2);
-  const outlineWidth = Math.max(1, Math.round(2 * widthScale));
-  const white = [255, 255, 255, 255];
-  const outline = [0, 0, 0, 255];
-  for (const character of text) {
-    const glyph = THUMBNAIL_GLYPHS[character];
-    if (glyph) {
-      for (let row = 0; row < glyph.length; row += 1) {
-        for (let column = 0; column < glyph[row].length; column += 1) {
-          if (glyph[row][column] !== '1') continue;
-          const left = x + column * scale;
-          const top = y + row * scale;
-          fillRect(pixels, width, height, left - outlineWidth, top - outlineWidth,
-            scale + 2 * outlineWidth, scale + 2 * outlineWidth, outline);
-          fillRect(pixels, width, height, left, top, scale, scale, white);
-        }
-      }
-    }
-    x += 6 * scale;
-  }
-  return pngImage(width, height, pixels);
+ }
+ return pngImage(width,height,pixels);
 }
 
 async function createThumbnail(inputPath, outputPath, { timestampSeconds = 0, headline } = {}) {
@@ -486,7 +493,7 @@ async function inspectThumbnailSource(inputPath){
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
-async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight } = {}) {
+async function createThumbnailFromImage(inputPath, outputPath, { headline, sourceWidth, sourceHeight, styleId=null } = {}) {
   if (!inputPath || !outputPath || !String(headline || '').trim()) {
     throw new Error('A source thumbnail, output path, and headline are required');
   }
@@ -497,14 +504,16 @@ async function createThumbnailFromImage(inputPath, outputPath, { headline, sourc
     throw new Error('Thumbnail source geometry is outside supported bounds');
   }
   const size = thumbnailDimensions(source.width, source.height);
+  const recipe=styleId?require('./thumbnail-creative-styles').styleRecipe(styleId):null;
+  if(styleId&&!recipe)throw Error('Unsupported thumbnail art direction');
   const overlayPath = outputPath.replace(/\.[^.]+$/, '') + '-overlay.png';
-  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height));
+  await fs.promises.writeFile(overlayPath, thumbnailOverlay(headline, size.width, size.height,{styleId}));
   try {
     await runFfmpeg([
       '-filter_complex_threads', '1', '-threads', '1', '-y', '-i', inputPath, '-i', overlayPath,
       '-filter_complex',
       `[0:v]scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,` +
-        `crop=${size.width}:${size.height}[base];` +
+        `crop=${size.width}:${size.height}${recipe?','+recipe.filter:''}[base];` +
         '[base][1:v]overlay=0:0:format=auto,format=yuv420p[out]',
       '-map', '[out]', '-frames:v', '1', '-q:v', '2', outputPath
     ], 2 * 60 * 1000);
@@ -546,16 +555,16 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
   const {createCanvas,GlobalFonts}=require(path.join(rasterDir,'node_modules','@napi-rs','canvas'));
   if(!GlobalFonts.has('AmaanaNotoJP')&&!GlobalFonts.registerFromPath(pinned.fontPath,'AmaanaNotoJP'))throw Error('Japanese font registration failed');
   const canvas=createCanvas(width,height),ctx=canvas.getContext('2d');
-  const band=Math.round(height*0.25);
-  let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(width*0.86/[...text].length)));
+  const band=Math.round(height*0.25),panelWidth=Math.floor(width*.78),panelY=height-band-Math.ceil(height*.045);
+  let fontsize=Math.max(16,Math.min(Math.floor(height*0.102),Math.floor(panelWidth*0.86/[...text].length)));
   ctx.font=fontsize+'px AmaanaNotoJP';
-  while(ctx.measureText(text).width>width*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
-  if(ctx.measureText(text).width>width*0.86)throw Error('Japanese headline exceeds readable area');
-  ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,height-band,width,band);
-  ctx.fillStyle='#ffd600';ctx.fillRect(0,height-band,Math.max(4,Math.round(width/72)),band);
+  while(ctx.measureText(text).width>panelWidth*0.86&&fontsize>16){fontsize--;ctx.font=fontsize+'px AmaanaNotoJP';}
+  if(ctx.measureText(text).width>panelWidth*0.86)throw Error('Japanese headline exceeds readable area');
+  ctx.fillStyle='rgba(0,0,0,0.80)';ctx.fillRect(0,panelY,panelWidth,band);
+  ctx.fillStyle='#ffd600';ctx.fillRect(0,panelY,Math.max(4,Math.round(width/100)),band);
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#ffffff';
-  ctx.fillText(text,width/2,height-band/2);
-  const raster=ctx.getImageData(0,height-band,width,band).data;
+  ctx.fillText(text,panelWidth/2,panelY+band/2);
+  const raster=ctx.getImageData(0,panelY,panelWidth,band).data;
   let lightPixels=0;
   for(let i=0;i<raster.length;i+=4)if(raster[i]>230&&raster[i+1]>230&&raster[i+2]>230&&raster[i+3]>240)lightPixels++;
   if(lightPixels<100)throw Error('Japanese overlay lacks visible text');
@@ -576,4 +585,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
