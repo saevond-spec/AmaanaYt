@@ -64,3 +64,13 @@ test('unscored fallback cannot become a creative recommendation',async()=>{
  assert.deepEqual(r.reviewCandidates,[]);
  assert.equal(r.publication,false);
 });
+
+test('a distinctive burst gets review priority over routine continuous movement',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async start=>
+  start===290?samples(.1).map((s,i)=>({...s,change:i===15?.9:s.change})):samples(start===0?.8:.1)});
+ assert.equal(r.start,0); // legacy unverified preview stays compatible
+ assert.equal(r.reviewCandidates[0].start,290);
+ assert.ok(r.reviewCandidates[0].motionContrast>.7);
+ assert.equal(r.reviewCandidates[0].entertainmentVerified,false);
+ assert.equal(r.scannedSeconds,60);
+});
