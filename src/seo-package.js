@@ -167,6 +167,39 @@ function evidenceFor(source, context) {
   return { chapters, clips };
 }
 
+// Local content-idea/blueprint planner. Owner-provided markers are leads,
+// not independently verified footage. Never grant publication authority.
+function buildContentBlueprint(source, context, marketEvidence) {
+  if (source?.channelId !== 'UC8C-RJ78JgAYHcNzptz2r7w' ||
+      source.privacyStatus !== 'public') return { state:'ineligible_source', ideas:[], automaticPublication:false };
+  const duration=source.durationSeconds;
+  const ideas=[], seen=new Set();
+  const safeLabel=value=>typeof value==='string' ? clean(value,100) : '';
+  const markers=Array.isArray(context?.markers)?context.markers.slice(0,100):[];
+  if(Number.isFinite(duration)&&duration>0) {
+    for(const m of markers) {
+      if(m?.kind!=='clip'||m.provenance!=='owner'||!Number.isFinite(m.startSeconds)||
+        !Number.isFinite(m.endSeconds)||m.startSeconds<0||m.endSeconds>duration||
+        m.endSeconds-m.startSeconds<8||m.endSeconds-m.startSeconds>60) continue;
+      const label=safeLabel(m.title),key=m.startSeconds+':'+m.endSeconds;
+      if(!label||seen.has(key)||ideas.some(x=>m.startSeconds<x.endSeconds&&m.endSeconds>x.startSeconds))continue;
+      seen.add(key);
+      ideas.push({format:'short',topic:label,startSeconds:m.startSeconds,endSeconds:m.endSeconds,
+        evidence:'owner_marker',footageVerified:false,steps:['review opening frame and context','verify event and outcome in footage',
+        'crop for vertical while preserving gameplay','review caption timing and original audio'],reviewRequired:true});
+      if(ideas.length>=3)break;
+    }
+  }
+  const title=safeLabel(source.title);
+  if(title)ideas.push({format:'follow_up',topic:title,evidence:'owned_public_title',
+    footageVerified:false,steps:['identify a distinct gameplay topic or event','verify footage and audience relevance',
+      'develop an original title and thumbnail concept'],reviewRequired:true});
+  const signals=selectIndependentKeywordSignals(marketEvidence,source,context).slice(0,3);
+  return {state:ideas.length?'review_candidates_available':'insufficient_source_evidence',
+    scope:'owned_public_metadata_and_owner_markers',ideas,
+    marketHints:signals.map(row=>row.phrase),marketHintsAreProof:false,automaticPublication:false};
+}
+
 function nonempty(value, name, max = 1000) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`Invalid ${name}`);
   return value.trim();
@@ -280,6 +313,7 @@ function validatePackage(raw, source, context, analysis = null, marketEvidence =
     pinnedComment: nonempty(raw.pinnedComment, 'pinned comment', 500),
     communityPost: nonempty(raw.communityPost, 'community post', 600),
     shorts, missingEvidence,
+    contentBlueprint: buildContentBlueprint(source, context, marketEvidence),
     evidence: { chapterSource: markers[0]?.provenance || null, clipSource: clipMarkers[0]?.provenance || null,
       videoAnalysis: Boolean(analysis),
       marketObservedAt: marketEvidence?.observedAt || null,
