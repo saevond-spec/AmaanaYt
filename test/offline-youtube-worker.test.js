@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createOfflineYoutubeWorker,TARGET}=require('../src/offline-youtube-worker');
-function fixture({mode='offline',quota=false,paused=false,channelId=TARGET}={}){
+function fixture({mode='offline',quota=false,quotaReadFails=false,inventoryReadFails=false,paused=false,channelId=TARGET}={}){
  const clock=Date.parse('2026-12-12T03:10:00Z'),calls=[],logs=[];
  const state={lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:mode==='offline'?'not_live':'live',live:mode==='live'}};
  if(mode==='unknown')state.lastLiveRunError='network';
@@ -10,8 +10,8 @@ function fixture({mode='offline',quota=false,paused=false,channelId=TARGET}={}){
  seoCounts:async()=>({appliedTotal:42}),offlineYoutubeProgress:async()=>({prepared:calls.filter(x=>x.startsWith('local:')).length,draftsReady:0,noChange:0,held:calls.filter(x=>x.startsWith('local:')).length}),listOfflineYoutubeCandidates:async()=>[{source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay',description:'',durationSeconds:30,tags:[]},context:{},videoId:'owned',fingerprint:'x'},{source:{channelId:'foreign',privacyStatus:'public'},videoId:'foreign'}],
  saveOfflineYoutubePreparation:async(c)=>{calls.push('local:'+c.videoId);return true;}},
  youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{calls.push('seo');return true;}},
- monetization:{inventoryStatus:async()=>({totalDiscovered:20,monetized:3,eligibleOff:1,unverified:16,inventoryComplete:false}),status:()=>({enabled:true,authorizationBlocked:false}),schedule:()=>calls.push('monetization')},
- channelTags:{enabled:true,schedule:()=>calls.push('tags')},quotaBlock:async()=>quota?{blockedUntil:clock+60000,reason:'daily quota'}:null});
+ monetization:{inventoryStatus:async()=>{if(inventoryReadFails)throw Error('inventory unavailable');return {totalDiscovered:20,monetized:3,eligibleOff:1,unverified:16,inventoryComplete:false};},status:()=>({enabled:true,authorizationBlocked:false}),schedule:()=>calls.push('monetization')},
+ channelTags:{enabled:true,schedule:()=>calls.push('tags')},quotaBlock:async()=>{if(quotaReadFails)throw Error('quota ledger unavailable');return quota?{blockedUntil:clock+60000,reason:'daily quota'}:null;}});
  return {worker,calls,logs};
 }
 test('offline queue performs local preparation during API quota exhaustion and dispatches no API worker',async()=>{
@@ -28,7 +28,7 @@ test('owner SEO pause is respected',async()=>{
  const {worker,calls}=fixture({paused:true});await worker.run();assert.deepEqual(calls,['monetization','tags']);
 });
 
-test('1000-video simulation survives restart, quota block, live interruption and cap',async()=>{
+test('1000-video simulation survives restart, quota block, quota ledger outage, live interruption and cap',async()=>{
  let clock=Date.parse('2026-12-12T03:10:00Z'),live=false,receipts=new Set(),writes=0,dispatches=0,cycles=0;
  const candidates=Array.from({length:1200},(_,i)=>({videoId:'fixture-'+i,fingerprint:'f'+i,source:{channelId:TARGET,privacyStatus:'public',title:'Gameplay '+i,description:'',tags:[],durationSeconds:30},context:{}}));
  const store={getSeoSyncState:async()=>({channelId:TARGET,enabled:true,completed:true}),seoQueueEligibility:async()=>({total:1200,runnableNow:1200}),seoCounts:async()=>({appliedTotal:0}),
@@ -39,7 +39,7 @@ test('1000-video simulation survives restart, quota block, live interruption and
  liveStatus:()=>({lastLiveRunAt:new Date(clock-1000).toISOString(),lastLiveRunResult:{status:live?'live':'not_live',live}}),
  youtube:{isConnected:async()=>true},seo:{scheduleOfflineBacklog:()=>{dispatches++;return true;}},
  monetization:{inventoryStatus:async()=>null,status:()=>({enabled:true}),schedule:()=>dispatches++},channelTags:{enabled:true,schedule:()=>dispatches++},
- quotaBlock:async()=>({blockedUntil:clock+3600000,reason:'daily quota'}),logger:{info:()=>{}}});
+ quotaBlock:async()=>{if(cycles%2===1)throw Error('simulated quota ledger outage');return {blockedUntil:clock+3600000,reason:'daily quota'};},logger:{info:()=>{}}});
  let w=make();
  for(let i=0;i<10;i++){if(i===5)w=make();if(i===2){live=true;await w.run();assert.equal(receipts.size,200);clock+=300000;live=false;}
  const r=await w.run();cycles++;assert.equal(r.campaign.prepared,(i+1)*100);clock+=300000;}
@@ -197,4 +197,16 @@ test('restart receipt measures observed gap but never authorizes work from stale
  assert.equal(second.mode,'stream_status_unverified');assert.equal(second.continuityReceiptSaved,true);assert.deepEqual(second.dispatch,[]);
  assert.equal(reads,2);const gap=logs.find(r=>r.event==='amaana_offline_continuity');
  assert.equal(gap.observedGapMs,10800000);assert.equal(gap.continuousExecutionVerified,false);assert.equal(gap.publication,false);
+});
+
+test('unknown quota and optional inventory faults do not stop local work or allow API dispatch',async()=>{
+ for(const inventoryReadFails of [false,true]){
+  const {worker,calls}=fixture({quotaReadFails:true,inventoryReadFails});const r=await worker.run();
+  assert.equal(r.mode,'offline_local_only_quota_unknown');assert.equal(r.quotaStatusKnown,false);assert.equal(Object.hasOwn(r,'quotaBlockedUntil'),false);assert.equal(r.localSaved,1);assert.equal(r.directYouTubeApiCalls,0);assert.deepEqual(calls,['local:owned']);
+  if(inventoryReadFails)assert.equal(r.queue.monetizationDiscovered,null);
+ }
+});
+test('known exhausted quota still blocks dispatch even when inventory read fails',async()=>{
+ const {worker,calls}=fixture({quota:true,inventoryReadFails:true});const r=await worker.run();
+ assert.equal(r.mode,'offline_local_only_quota');assert.equal(r.quotaStatusKnown,true);assert.equal(r.localSaved,1);assert.deepEqual(calls,['local:owned']);
 });
