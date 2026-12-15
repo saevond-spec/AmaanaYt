@@ -79,3 +79,24 @@ test('local audit runs after daily provider admission is used, preserving prior 
  assert.deepEqual(f.report(),original);
  assert.equal(f.calls(),1);
 });
+
+
+test('Pippin local reserve preflight preserves daily live verification allowance and evidence',async()=>{
+ const f=fixture();let clock=Date.parse('2026-12-16T07:55:00Z'),used=7000;
+ f.opts.clock=()=>clock;
+ f.opts.store.youtubeQuotaAttemptSummary=async date=>({date,scope:'application_attempts_only',methods:[{bucket:'general',estimatedUnits:used}]});
+ const p=createPippin(f.opts);
+ const held=await p.run();assert.equal(held.state,'local_quota_hold');
+ assert.equal(held.retryAt,'2026-12-16T08:00:00.000Z');
+ assert.equal(f.claims(),0);assert.equal(f.calls(),0);assert.equal(f.report(),undefined);
+ clock+=300000;used=0;
+ assert.equal((await p.run()).state,'public_verified');
+ assert.equal(f.claims(),1);assert.equal(f.calls(),1);
+});
+test('unknown or invalid local accounting cannot consume the daily Pippin claim',async()=>{
+ for(const value of [null,{date:'stale',scope:'application_attempts_only',methods:[]},{date:'2026-12-15',scope:'application_attempts_only',methods:[{bucket:'general',estimatedUnits:-1}]}]){
+  const f=fixture();f.opts.store.youtubeQuotaAttemptSummary=async()=>value;
+  assert.equal((await createPippin(f.opts).run()).state,'local_quota_unknown');
+  assert.equal(f.claims(),0);assert.equal(f.calls(),0);
+ }
+});
