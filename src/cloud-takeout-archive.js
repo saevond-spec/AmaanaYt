@@ -4,6 +4,14 @@ const MAX_ARCHIVE=2*1024*1024*1024,MAX_DIRECTORY=4*1024*1024,MAX_ENTRIES=10000;
 function selectArchives(entries){
  return entries.filter(x=>x?.['.tag']==='file'&&typeof x.name==='string'&&/^takeout-[A-Za-z0-9_-]{1,100}\.zip$/i.test(x.name)&&x.path_lower==='/originals/'+x.name.toLowerCase()&&/^id:[A-Za-z0-9_-]+$/.test(x.id||'')&&typeof x.rev==='string'&&x.rev&&/^[a-f0-9]{64}$/.test(x.content_hash||'')&&Number.isSafeInteger(x.size)&&x.size>=22&&x.size<=MAX_ARCHIVE).sort((a,b)=>a.name.localeCompare(b.name));
 }
+// Deterministic hourly rotation across the sorted dedicated archive inventory.
+// Keeps one archive per cycle, including across process restarts.
+function chooseArchive(archives,now){
+ if(!Array.isArray(archives)||!archives.length)return null;
+ if(!Number.isFinite(now)||now<0)throw Error('Invalid archive clock');
+ const index=Math.floor(now/3600000)%archives.length;
+ return {archive:archives[index],index};
+}
 function directoryLocation(tail,size){
  for(let p=tail.length-22;p>=0;p--){
   if(tail.readUInt32LE(p)!==0x06054b50||p+22+tail.readUInt16LE(p+20)!==tail.length)continue;
@@ -49,4 +57,4 @@ async function inspectArchive({archive,bearer,fetcher=fetch}){
  const buf=loc.length===0?Buffer.alloc(0):loc.offset>=start?tail.subarray(loc.offset-start,loc.offset-start+loc.length):await readRange({archive,bearer,fetcher,start:loc.offset,end:loc.offset+loc.length-1});
  return {...summarizeDirectory(buf,loc.count),archiveBytes:archive.size,archiveDirectoryVerified:true,sourceBytesVerified:false,publication:false};
 }
-module.exports={selectArchives,directoryLocation,summarizeDirectory,inspectArchive};
+module.exports={selectArchives,chooseArchive,directoryLocation,summarizeDirectory,inspectArchive};
