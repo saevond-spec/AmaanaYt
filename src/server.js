@@ -11,7 +11,7 @@ const youtube = require('./youtube');
 const { google } = require('googleapis');
 const shortsChannel = require('./shorts-channel').createShortsChannel({
   store, clientFactory:()=>new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,new URL('/oauth2/callback',process.env.BASE_URL).toString()),
-  serviceFactory:client=>require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store)
+  serviceFactory:client=>require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store,{priority:true})
 });
 const twitch = require('./twitch');
 const { createTwitchVodDiscovery } = require('./twitch-vod-discovery');

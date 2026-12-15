@@ -64,7 +64,7 @@ async function exchangeCode(code) {
   const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID,process.env.GOOGLE_CLIENT_SECRET,new URL('/oauth2/callback',process.env.BASE_URL).toString());
   const { tokens } = await client.getToken(code);
   client.setCredentials(tokens);
-  const identity = await require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store).channels.list({part:['id'],mine:true,fields:'items(id)'});
+  const identity = await require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({version:'v3',auth:client}),store,{priority:true}).channels.list({part:['id'],mine:true,fields:'items(id)'});
   if(identity.data.items?.length!==1 || identity.data.items[0].id!=='UC8C-RJ78JgAYHcNzptz2r7w') throw Object.assign(new Error('Select the main Saevond channel. Use Connect Shorts Channel for the second channel.'),{status:409});
   const savedTokens = mergeYouTubeOAuthTokens(await store.getTokens(), tokens, SCOPES);
   await store.saveTokens(savedTokens);

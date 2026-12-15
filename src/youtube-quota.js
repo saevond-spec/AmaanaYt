@@ -202,15 +202,31 @@ const METHOD_COSTS=Object.freeze({
  'liveBroadcasts.insert':1,'liveBroadcasts.bind':1,'liveBroadcasts.transition':1,
  'liveStreams.list':1,'liveStreams.insert':1,'liveStreams.update':1,'liveStreams.delete':1
 });
-function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console}={}){
+// Local ceiling is not a Google quota guarantee. Retain any actual global pause.
+const QUOTA_LIMITS=Object.freeze({general:10000,search:100,upload:100});
+function quotaAdmissionLimit(bucket,priority=false){
+ const limit=QUOTA_LIMITS[bucket];
+ if(!limit)throw new Error('Unknown quota bucket');
+ return priority?limit:Math.floor(limit*0.7);
+}
+function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console,priority=false}={}){
  for(const [method,units] of Object.entries(METHOD_COSTS)){
   const [resource,name]=method.split('.'),target=client[resource];
   if(typeof target?.[name]!=='function')continue;
   const original=target[name].bind(target);
   target[name]=async(...args)=>callYouTubeDataApi(store,async()=>{
    const bucket=method==='search.list'?'search':method==='videos.insert'?'upload':'general';
-   try{await store.recordYoutubeQuotaAttempt?.(youtubeQuotaDate(now()),method,bucket,units);}
-   catch{logger.warn?.('YouTube quota attempt accounting unavailable');}
+   if(typeof store.reserveYoutubeQuotaAttempt==='function'){
+    // Reject on persistence errors rather than consume untracked quota.
+    const admission=await store.reserveYoutubeQuotaAttempt(youtubeQuotaDate(now()),method,bucket,units,quotaAdmissionLimit(bucket,priority));
+    if(!admission?.admitted){
+     const error=new Error('Amaana '+bucket+' quota reserve reached; defer until the next quota window');
+     error.code='AMAANA_LOCAL_QUOTA_RESERVE';error.status=429;throw error;
+    }
+   }else{
+    try{await store.recordYoutubeQuotaAttempt?.(youtubeQuotaDate(now()),method,bucket,units);}
+    catch{logger.warn?.('YouTube quota attempt accounting unavailable');}
+   }
    return original(...args);
   },now());
  }
@@ -221,5 +237,5 @@ module.exports = {
   youtubeQuotaDate, nextYoutubeQuotaReset,
   isYouTubeDailyQuotaError, isYouTubeQuotaError, youtubeQuotaRetryAt,
   getYouTubeDataApiQuotaBlock, isYouTubeDataApiBlocked,
-  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi
+  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi, quotaAdmissionLimit
 };

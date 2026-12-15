@@ -6,10 +6,17 @@ const store = require('../src/store');
 const youtube = require('../src/youtube');
  // Mocked API tests must also isolate the shared persistent quota guard.
  test.beforeEach(t=>{
-  const get=store.getYoutubeDataApiQuotaBlock,record=store.recordYoutubeQuotaAttempt;
+  const get=store.getYoutubeDataApiQuotaBlock,record=store.recordYoutubeQuotaAttempt,reserve=store.reserveYoutubeQuotaAttempt;
   store.getYoutubeDataApiQuotaBlock=async()=>null;
   store.recordYoutubeQuotaAttempt=async()=>{};
-  t.after(()=>{store.getYoutubeDataApiQuotaBlock=get;store.recordYoutubeQuotaAttempt=record;});
+  let usedByBucket={};
+  store.reserveYoutubeQuotaAttempt=async(_date,_method,bucket,units,limit)=>{
+    const used=usedByBucket[bucket]||0;
+    if(used+units>limit)return {admitted:false,used,limit};
+    usedByBucket[bucket]=used+units;
+    return {admitted:true,used:used+units,limit};
+  };
+  t.after(()=>{store.getYoutubeDataApiQuotaBlock=get;store.recordYoutubeQuotaAttempt=record;store.reserveYoutubeQuotaAttempt=reserve;});
  });
 
 

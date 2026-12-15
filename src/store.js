@@ -884,6 +884,22 @@ async function recordYoutubeQuotaAttempt(date,method,bucket,units){
  await pool.query(`INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'attempts',1,'estimatedUnits',$3::int))
  ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()`,[key,bucket,units]);
 }
+// Atomic admission across workers and process restarts; counts local attempts only.
+async function reserveYoutubeQuotaAttempt(date,method,bucket,units,limit){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\w+\.\w+$/.test(method)||!['general','search','upload'].includes(bucket)||!Number.isInteger(units)||units<1||units>500||!Number.isInteger(limit)||limit<1||limit>10000)throw Error('Invalid quota admission');
+ await init();
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['amaana-youtube-budget:'+date+':'+bucket]);
+  const result=await client.query("SELECT COALESCE(SUM((value->>'estimatedUnits')::int),0)::int AS used FROM amaana_state WHERE key LIKE $1 AND value->>'bucket'=$2",['youtube_quota_attempt:'+date+':%',bucket]);
+  const used=result.rows[0].used;
+  if(used+units>limit){await client.query('COMMIT');return {admitted:false,used,limit};}
+  const key='youtube_quota_attempt:'+date+':'+method;
+  await client.query("INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'attempts',1,'estimatedUnits',$3::int)) ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()",[key,bucket,units]);
+  await client.query('COMMIT');return {admitted:true,used:used+units,limit};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
 async function youtubeQuotaAttemptSummary(date){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid quota date');
  await init();
@@ -2782,6 +2798,7 @@ module.exports = {
   getSeoSyncState,
   getYoutubeDataApiQuotaBlock,
   recordYoutubeQuotaAttempt,
+  reserveYoutubeQuotaAttempt,
   youtubeQuotaAttemptSummary,
   saveYoutubeDataApiQuotaBlock,
   getSeoMarketSnapshot,
