@@ -1238,7 +1238,10 @@ app.get('/api/monetization/studio-queue', admin, async (req,res,next) => {
     const offset=Number(req.query.offset||0),limit=Number(req.query.limit||25);
     if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>50)
       return res.status(400).json({error:'Invalid queue page'});
-    const queue=await monetization.studioQueue({offset,limit});
+    const group=req.query.group===undefined?'all':req.query.group;
+    if(!['all','nonbroadcast','broadcast','unknown','verified_off'].includes(group))
+      return res.status(400).json({error:'Invalid Studio queue group'});
+    const queue=await monetization.studioQueue({offset,limit,group});
     if(!queue)return res.status(503).json({error:'Channel inventory unavailable'});
     res.json(queue);
   } catch(error){next(error);}

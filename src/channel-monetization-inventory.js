@@ -73,7 +73,8 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     return {...c,coveragePercent:complete&&!c.unverified&&!c.visibilityUnknown&&eligible?100*c.monetized/eligible:null,knownEligibleCoverage:eligible?100*c.monetized/eligible:null,inventoryComplete:complete,lastFullScan:s.lastComplete,lastSuccessfulScan:s.lastSuccess,lastPageAt:s.lastPageAt,phase:s.mode,queued:forceRequested,running,nextAttemptAt:s.nextAt?new Date(s.nextAt).toISOString():null,error:s.error,regularVideoAction:'studio_required',shortsModuleStatus:'unverified',unverifiedContentTypes:unresolved,gtaTitleAudit:gtaAudit(s,t),regularCapabilityProbe:s.regularCapabilityProbe||null,archiveScan:archive};
   }
   // Never treat absent/expired evidence as eligible or as ads switched off.
-  function studioQueue(s,{offset=0,limit=25}={}){
+  function studioQueue(s,{offset=0,limit=25,group='all'}={}){
+    if(!['all','nonbroadcast','broadcast','unknown','verified_off'].includes(group))throw Error('Invalid Studio queue group');
     const t=now(), rows=[];
     for(const [id,v] of Object.entries(s.videos)){
       if(!valid(id)||v.privacy!=='public')continue;
@@ -90,9 +91,10 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
     const groups={verifiedEligibleOff:0,broadcast:0,nonbroadcast:0,unknown:0};
     for(const row of rows){if(row.state==='verified_eligible_off')groups.verifiedEligibleOff++;
       else groups[row.contentGroup]++;}
-    return {targetChannelId:target,total:rows.length,offset:start,limit:size,
+    const selected=rows.filter(row=>group==='all'||(group==='verified_off'?row.state==='verified_eligible_off':row.contentGroup===group));
+    return {targetChannelId:target,total:selected.length,allPending:rows.length,group,offset:start,limit:size,
       actionGroups:groups,bulkReviewRecommended:true,eligibilityMustBeVerified:true,
-      nextOffset:start+size<rows.length?start+size:null,items:rows.slice(start,start+size),
+      nextOffset:start+size<selected.length?start+size:null,items:selected.slice(start,start+size),
       inventoryComplete:!!s.lastComplete&&s.mode!=='full',studioConnection:'required',
       shortsRevenueStatus:'unverified',automaticStudioWrites:false,
       contentUrl:'https://studio.youtube.com/channel/'+target+'/videos',

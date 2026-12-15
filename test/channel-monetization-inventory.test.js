@@ -230,3 +230,27 @@ test('fresh regular classifications do not consume archive probe capacity, but s
  await w.step(channel);assert.deepEqual(probed,[archive,unknown,old]);
  assert.equal((await w.status()).unverified,53);assert.equal((await w.status()).monetized,0);assert.equal(writes,0);
 });
+
+
+test('Studio action group filtering preserves eligibility and paginates only matching public rows',async()=>{
+ const t=Date.parse('2026-12-15T12:00:00Z');
+ const state={version:1,channelId:'UC8C-RJ78JgAYHcNzptz2r7w',mode:'idle',lastComplete:new Date(t).toISOString(),videos:{
+  aaaaaaaaaaa:{privacy:'public',contentKind:'nonbroadcast',monetization:'off',checkedAt:t},
+  bbbbbbbbbbb:{privacy:'public',contentKind:'nonbroadcast'},
+  ccccccccccc:{privacy:'public',contentKind:'broadcast'},
+  ddddddddddd:{privacy:'public',contentKind:'nonbroadcast',monetization:'on',checkedAt:t},
+  eeeeeeeeeee:{privacy:'private',contentKind:'nonbroadcast'},
+  fffffffffff:{privacy:'public'}
+ }};
+ const w=createChannelMonetizationInventory({store:{getMonetizationInventory:async()=>state},youtube:{},callApi:()=>{throw Error('unexpected external call');},now:()=>t});
+ const regular=await w.studioQueue({group:'nonbroadcast',limit:1});
+ assert.equal(regular.total,2);assert.equal(regular.allPending,4);assert.equal(regular.nextOffset,1);
+ assert.equal(regular.items[0].state,'verified_eligible_off');
+ const next=await w.studioQueue({group:'nonbroadcast',offset:1,limit:1});
+ assert.equal(next.items[0].state,'verification_required');assert.equal(next.nextOffset,null);
+ assert.equal((await w.studioQueue({group:'verified_off'})).total,1);
+ assert.equal((await w.studioQueue({group:'broadcast'})).total,1);
+ assert.equal((await w.studioQueue({group:'unknown'})).total,1);
+ await assert.rejects(w.studioQueue({group:'unsupported'}),/Invalid Studio queue group/);
+ assert.equal(regular.automaticStudioWrites,false);
+});
