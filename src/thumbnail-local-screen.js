@@ -24,8 +24,14 @@ function screenCandidates(source,samples){
   return {index,passed:!reasons.length,reasons,editDelta:Number(editDelta.toFixed(3)),
    clippedFraction:Number(clipped.toFixed(4)),luminanceSpread:signal.luminanceSpread,edgeFraction:Number(signal.edgeFraction.toFixed(4))};
  });
- const minDistinct=ratings.filter(r=>r.passed).some(r=>ratings.some(q=>q.index!==r.index&&distance(samples[r.index],samples[q.index])>=2));
- return {method:'decoded_rgb64x36_screen_v1',ratings,reviewEligible:ratings.some(r=>r.passed)&&minDistinct,
+ // Rejected images cannot serve as distinct alternatives. Each eligible
+ // candidate must have a genuinely different, technically valid peer.
+ for(const r of ratings){
+  r.distinctPassedPeers=r.passed?ratings.filter(q=>q.passed&&q.index!==r.index&&
+    distance(samples[r.index],samples[q.index])>=2).map(q=>q.index):[];
+  r.comparisonEligible=r.passed&&r.distinctPassedPeers.length>0;
+ }
+ return {method:'decoded_rgb64x36_screen_v2',ratings,reviewEligible:ratings.some(r=>r.comparisonEligible),
   semanticGameplayVerified:false,visualQualityVerified:false,publicationAuthorized:false,marketPerformanceVerified:false};
 }
 module.exports={screenCandidates};
