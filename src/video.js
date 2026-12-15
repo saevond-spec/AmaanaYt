@@ -411,11 +411,12 @@ function thumbnailTextLayout(headline,width=1280,height=720){
  const text=thumbnailHeadline(headline),words=text.split(' ');
  const margin=Math.ceil(width*.05),right=Math.floor(width*.78),available=right-margin;
  const maxPanel=Math.floor(height*.30),pad=Math.max(2,Math.round(height*.025));
+ const lineUnits=line=>[...line].reduce((n,ch)=>n+(ch===' '?3:6),0);
  const options=[[text]];
  for(let i=1;i<words.length;i++)options.push([words.slice(0,i).join(' '),words.slice(i).join(' ')]);
  const layouts=options.map(lines=>{
-  const maxChars=Math.max(...lines.map(l=>l.length));
-  const scale=Math.floor(Math.min(available/(maxChars*6),
+  const maxUnits=Math.max(...lines.map(lineUnits));
+  const scale=Math.floor(Math.min(available/maxUnits,
     (maxPanel-pad*2)/(lines.length*7+(lines.length-1)*2),width/100));
   return {lines,scale};
  }).filter(x=>x.scale>=1).sort((a,b)=>b.scale-a.scale||a.lines.length-b.lines.length);
@@ -423,7 +424,7 @@ function thumbnailTextLayout(headline,width=1280,height=720){
  const {lines,scale}=layouts[0],textHeight=(lines.length*7+(lines.length-1)*2)*scale;
  const panelHeight=textHeight+pad*2,panelY=height-panelHeight-Math.ceil(height*.045);
  return {lines,scale,x:margin,y:panelY+pad,panelY,panelHeight,
-  panelWidth:right,margin,available,glyphHeight:7*scale,
+  panelWidth:right,margin,available,lineWidths:lines.map(l=>lineUnits(l)*scale),glyphHeight:7*scale,
   mobileGlyphHeightAt320:7*scale*320/width,compositionVersion:2};
 }
 function thumbnailOverlay(headline,width=1280,height=720){
@@ -443,7 +444,7 @@ function thumbnailOverlay(headline,width=1280,height=720){
     fillRect(pixels,width,height,gx-outlineWidth,gy-outlineWidth,scale+2*outlineWidth,scale+2*outlineWidth,[0,0,0,255]);
     fillRect(pixels,width,height,gx,gy,scale,scale,[255,255,255,255]);
    }
-   left+=6*scale;
+   left+=(character===' '?3:6)*scale;
   }
  }
  return pngImage(width,height,pixels);
