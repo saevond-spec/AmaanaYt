@@ -98,10 +98,28 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
      }
     }catch{reach={state:'reach_check_unavailable',checkedAt:new Date(now).toISOString()};}
    }
-   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),targetScenarios:growthTargetScenarios(growth,now),audience,reach,reportingApiCalls,
+   // Opt-in monetary report: no Data API units, no raw revenue in logs.
+   let monetaryEvidenceState='not_checked';
+   if(youtube&&typeof youtube.monetaryEvidenceReport==='function'&&typeof store.claimMonetaryEvidenceDay==='function'){
+    try{
+     const scope=require('./monetary-evidence');
+     const sync=await store.getSeoSyncState();
+     if(sync?.channelId!==CHANNEL)monetaryEvidenceState='channel_unverified';
+     else if(!scope.hasMonetaryScope(await store.getTokens()))monetaryEvidenceState='monetary_authorization_required';
+     else if(await store.claimMonetaryEvidenceDay(new Date(now).toISOString().slice(0,10))){
+      const evidence=await youtube.monetaryEvidenceReport(now);
+      monetaryEvidenceState=evidence.state;
+      const prior=await store.getMonetaryEvidenceReport();
+      await store.saveMonetaryEvidenceReport({latestAttempt:{state:evidence.state,checkedAt:new Date(now).toISOString(),analyticsApiCalls:evidence.analyticsApiCalls},
+       lastSuccessful:evidence.state==='reported'?{...evidence,checkedAt:new Date(now).toISOString()}:prior?.lastSuccessful||null});
+      analyticsApiCalls+=evidence.analyticsApiCalls===1?1:0;
+     }else monetaryEvidenceState='already_checked';
+    }catch{monetaryEvidenceState='report_unavailable';}
+   }
+   const report={name:'Bloom',state,monetaryEvidenceState,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),targetScenarios:growthTargetScenarios(growth,now),audience,reach,reportingApiCalls,
     dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
-   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,reportingApiCalls}));
+   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,monetaryEvidenceState,reportingApiCalls}));
    return {state};
   }catch{logger.warn?.('Amaana Bloom local growth unavailable');return {state:'unavailable'};}
   finally{busy=false;}
