@@ -277,6 +277,19 @@ async function claimBloomHour(hour){
  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_bloom_hourly_admission_v1',jsonb_build_object('hour',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'hour' < $1 RETURNING key",[hour]);
  return r.rowCount===1;
 }
+async function claimBloomReachDay(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Bloom reach day');
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_bloom_reach_daily_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+ return r.rowCount===1;
+}
+async function claimBloomReachCreate(){
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_bloom_reach_create_v1','true'::jsonb) ON CONFLICT(key) DO NOTHING RETURNING key");
+ return r.rowCount===1;
+}
+const getBloomReachReport=()=>getEncryptedState('amaana_bloom_reach_report_v1');
+const saveBloomReachReport=value=>saveEncryptedState('amaana_bloom_reach_report_v1',value);
 async function claimBloomAudienceDay(day){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Bloom audience day');
  await init();
@@ -2997,7 +3010,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 
 module.exports = {
   claimOrbitDay, getOrbitReport, saveOrbitReport,
-  claimBloomHour, getBloomReport, saveBloomReport, claimBloomAudienceDay, getBloomAudienceReport, saveBloomAudienceReport,
+  claimBloomHour, getBloomReport, saveBloomReport, claimBloomAudienceDay, getBloomAudienceReport, saveBloomAudienceReport, claimBloomReachDay, claimBloomReachCreate, getBloomReachReport, saveBloomReachReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
   getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,

@@ -506,6 +506,24 @@ async function getVideoViews(videoIds) {
   return response.data.items || [];
 }
 
+async function bloomReachReport(claimCreate){
+  if(!await hasAnalyticsReadAccess())return {state:'analytics_authorization_required',reportingApiCalls:0};
+  const auth=await oauthClient();
+  const client=google.youtubereporting({version:'v1',auth});
+  const {collectReach}=require('./bloom-reach-report');
+  return collectReach({client,claimCreate,download:async(url,max)=>{
+    const response=await auth.request({url,method:'GET',responseType:'stream',timeout:15000,retry:false,maxRedirects:0});
+    const stream=response.data,chunks=[];let size=0;
+    try{
+      for await(const chunk of stream){
+        size+=chunk.length;if(size>max)throw Error('Reach report exceeds bound');
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    }finally{stream.destroy?.();}
+  }});
+}
+
 async function bloomAudienceReport(now){
   if(!await hasAnalyticsReadAccess())return {state:'analytics_authorization_required',analyticsApiCalls:0};
   const {audienceQuery,parseAudienceReport}=require('./bloom-audience-report');
@@ -774,7 +792,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, getVideoVisibility, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, bloomAudienceReport, orbitTrafficReport, orbitPlaybackReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, bloomAudienceReport, bloomReachReport, orbitTrafficReport, orbitPlaybackReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
