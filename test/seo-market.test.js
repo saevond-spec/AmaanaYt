@@ -301,3 +301,61 @@ test('backs off invalid_grant and clears the hold after reconnect', async () => 
   assert.equal(await state.market.research(PUBLIC_SOURCE), null);
   assert.equal(state.calls(), 2);
 });
+
+
+test('competitor outliers use same-channel, comparable-age and duration peers; do not claim current VPH', () => {
+  const samples = [100,100,100,1000].map((viewCount,index)=>({
+    ...marketSample(index+1), channelId:'competitor',viewCount
+  }));
+  samples.push({...marketSample(99),channelId:'unrelated',viewCount:999999});
+  samples.push({...samples[0]});
+  const result=summarizeMarketSamples(samples,{now:NOW,game:'ARC Raiders',durationSeconds:900});
+  assert.equal(result.competitorInsights.eligible,4);
+  assert.equal(result.competitorInsights.outliers.length,1);
+  const outlier=result.competitorInsights.outliers[0];
+  assert.equal(outlier.id,'sample-4');
+  assert.equal(outlier.relativeVelocity,10);
+  assert.equal(outlier.peerCount,3);
+  assert.equal(outlier.lifetimeAverageViewsPerHour,41.67);
+  assert.match(result.competitorInsights.semantics,/not_current_vph/);
+});
+
+test('outlier research refuses thin cohorts, zero baselines, unrelated durations and very young uploads', () => {
+  const samples=[100,100,100,10000].map((viewCount,index)=>({
+    ...marketSample(index+1),channelId:'competitor',viewCount
+  }));
+  for(const changed of [
+    samples.slice(1),
+    samples.map((row,index)=>({...row,viewCount:index===3?10000:0})),
+    samples.map((row,index)=>({...row,durationSeconds:index===3?1900:900})),
+    samples.map((row,index)=>({...row,publishedAt:index===3?new Date(NOW-3600000).toISOString():row.publishedAt}))
+  ]){
+    const result=summarizeMarketSamples(changed,{now:NOW,game:'ARC Raiders',durationSeconds:900});
+    assert.equal(result.competitorInsights.outliers.length,0);
+  }
+});
+
+test('fresh public research remains available during a quota pause and uses the real observation timestamp', async () => {
+  const cached={game:'ARC Raiders',observedAt:new Date(NOW-3600000).toISOString(),
+    rawSamples:[...Array.from({length:8},(_,i)=>marketSample(i+1)),
+      {...marketSample(99),channelId:'owner-channel'}]};
+  const state=fixture({snapshots:[['ARC Raiders',cached]],store:{
+    getYoutubeDataApiQuotaBlock:async()=>({blockedUntil:NOW+3600000,reason:'quota'})
+  }});
+  const result=await state.market.research(PUBLIC_SOURCE);
+  assert.equal(result.metrics.sampleCount,8);
+  assert.equal(result.observedAt,cached.observedAt);
+  assert.equal(result.samples[0].estimatedViewsPerDay,835);
+  assert.equal(state.calls(),0);
+  assert.deepEqual(state.savedBudgets,[]);
+});
+
+test('future or expired cached snapshots are not accepted during a quota pause', async () => {
+  for(const observedAt of [NOW+1000,NOW-86400000]){
+    const state=fixture({snapshots:[['ARC Raiders',{observedAt:new Date(observedAt).toISOString(),rawSamples:[marketSample(1)]}]],store:{
+      getYoutubeDataApiQuotaBlock:async()=>({blockedUntil:NOW+3600000,reason:'quota'})
+    }});
+    assert.equal(await state.market.research(PUBLIC_SOURCE),null);
+    assert.equal(state.calls(),0);
+  }
+});
