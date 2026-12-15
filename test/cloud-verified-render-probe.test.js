@@ -24,3 +24,36 @@ test('closed resource gate blocks network and rendering',async()=>fixture(async(
 test('render failure cleans temporary files',async()=>fixture(async(opts)=>{
  opts.video.renderOwnedHdShort=async()=>{throw Error('render failed');};await assert.rejects(probeCloudRender(opts),/render failed/);
 }));
+
+test('verified landscape source supplies three frame candidates and selected provenance receipt without retaining files',async()=>fixture(async(opts,counts)=>{
+ const times=[];
+ opts.video.extractOwnedThumbnailFrame=async(input,output,timestamp)=>{
+  assert.deepEqual(await fs.readFile(input),bytes);times.push(timestamp);
+  await fs.writeFile(output,'synthetic frame');
+  return {decoded:true,hdSourceGeometryVerified:true,width:1280,height:720,sourceWidth:1920,sourceHeight:1080,
+   timestampSeconds:timestamp,sha256:'a'.repeat(64),nonBlankSignal:true,luminanceSpread:timestamp===9.5?170:100,edgeFraction:.2};
+ };
+ const r=await probeCloudRender(opts);
+ assert.deepEqual(times,[5,9.5,14]);
+ assert.equal(r.thumbnailFrame.state,'decoded_original_frame');
+ assert.equal(r.thumbnailFrame.timestampSeconds,9.5);
+ assert.equal(r.thumbnailFrame.contentHash,candidate.contentHash);
+ assert.equal(r.thumbnailFrame.candidatesValidated,3);
+ assert.equal(r.thumbnailFrame.youtubeSourceIdentityVerified,false);
+ assert.equal(r.thumbnailFrame.retained,false);
+ assert.equal(r.thumbnailFrame.publication,false);
+ assert.deepEqual(counts(),{plans:1,renders:1});
+}));
+test('original frame extraction decodes real FFmpeg HD landscape media and rejects out-of-range timestamps',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-frame-test-'));
+ try{
+  const input=path.join(root,'source.mp4'),output=path.join(root,'frame.jpg');
+  require('node:child_process').execFileSync(require('ffmpeg-static'),['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x720:rate=10','-t','2','-c:v','libx264','-preset','ultrafast','-threads','1',input],{timeout:30000});
+  const {extractOwnedThumbnailFrame}=require('../src/video');
+  const r=await extractOwnedThumbnailFrame(input,output,1);
+  assert.equal(r.width,1280);assert.equal(r.height,720);assert.equal(r.decoded,true);
+  assert.equal(r.sha256,createHash('sha256').update(await fs.readFile(output)).digest('hex'));
+  assert.equal(r.semanticGameplayVerified,false);
+  await assert.rejects(extractOwnedThumbnailFrame(input,path.join(root,'bad.jpg'),3),/Original landscape HD frame required/);
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
