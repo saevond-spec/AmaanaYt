@@ -1444,6 +1444,13 @@ app.post('/api/youtube/shorts/uploads',admin,upload.single('video'),async(req,re
     res.status(201).json(receipt);
   }catch(error){next(error);}finally{if(req.file)fs.unlink(req.file.path,()=>{});}
 });
+app.post('/api/youtube/shorts/uploads/:id/reconcile',admin,async(req,res,next)=>{
+  try{
+    if(req.get('origin')!=='https://amaana-yt.onrender.com')return res.status(403).json({error:'Same-origin owner request required'});
+    res.set('Cache-Control','no-store');
+    res.json(await shortsChannel.reconcileUpload(req.params.id));
+  }catch(error){next(error);}
+});
 app.get('/api/youtube/shorts/uploads/:id',admin,async(req,res,next)=>{
   try {
     if(!/^[a-f0-9-]{36}$/i.test(req.params.id))return res.status(400).json({error:'Invalid request ID'});
