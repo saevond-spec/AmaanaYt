@@ -1,5 +1,5 @@
 'use strict';
-const {randomBytes,createHash,timingSafeEqual}=require('node:crypto');
+const {randomBytes,createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const REDIRECT='https://amaana-yt.onrender.com/cloud-originals/callback';
 const SCOPES=['files.metadata.read','files.content.read'];
 const validKey=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(x);
@@ -9,6 +9,26 @@ function begin(key,now=Date.now()){
  const u=new URL('https://www.dropbox.com/oauth2/authorize');
  u.search=new URLSearchParams({client_id:key,response_type:'code',redirect_uri:REDIRECT,token_access_type:'offline',scope:SCOPES.join(' '),code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url'),state}).toString();
  return {url:u.href,pending:{key,verifier,state,createdAt:now}};
+}
+// A signed form token is bound to the regenerated authenticated session ID.
+ // It survives repeated GETs and concurrent rolling-session writes, without
+ // putting a mutable nonce into the session or accepting foreign origins.
+function formSignature(body,sessionId,secret){
+ if(typeof sessionId!=='string'||!sessionId||typeof secret!=='string'||secret.length<16)throw Error('Form signing unavailable');
+ return createHmac('sha256',secret).update(JSON.stringify(['amaana-cloud-form-v2',sessionId,body])).digest('base64url');
+}
+function signForm({sessionId,secret,now=Date.now()}){
+ const body=String(now)+'.'+randomBytes(32).toString('base64url');
+ return body+'.'+formSignature(body,sessionId,secret);
+}
+function validateSignedForm({origin,folder,token,sessionId,secret,now=Date.now()}){
+ if(folder!=='yes')return 'Confirm that this is your dedicated App Folder application.';
+ if(origin&&origin!=='null'&&origin!=='https://amaana-yt.onrender.com')return 'Open the official AmaanaYT connection page directly.';
+ const error='Connection form expired or invalid. Open a fresh connection page and try again.';
+ if(typeof token!=='string'||!/^\d{1,16}\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/.test(token))return error;
+ const [ts,nonce,signature]=token.split('.'),age=now-Number(ts);
+ if(!Number.isFinite(age)||age<0||age>1200000)return error;
+ try{return sameState(signature,formSignature(ts+'.'+nonce,sessionId,secret))?null:error;}catch{return error;}
 }
 function newFormToken(){return randomBytes(32).toString('base64url');}
 function validateForm({origin,folder,token,expected,createdAt,now=Date.now()}){
@@ -28,4 +48,4 @@ async function exchange({pending,state,code,now=Date.now(),fetcher=fetch}){
  if(scopes.length!==SCOPES.length||!SCOPES.every(x=>scopes.includes(x))||typeof data.refresh_token!=='string'||!data.refresh_token||data.refresh_token.length>4096)throw Error('Required read-only renewable grant unavailable');
  return {key:pending.key,refresh:data.refresh_token,appFolderConfirmed:true,connectedAt:new Date(now).toISOString()};
 }
-module.exports={begin,exchange,REDIRECT,SCOPES,validKey,newFormToken,validateForm};
+module.exports={begin,exchange,REDIRECT,SCOPES,validKey,newFormToken,validateForm,signForm,validateSignedForm};
