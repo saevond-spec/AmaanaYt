@@ -30,6 +30,33 @@ function growthReviewPlan(growth){
    coverage,scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
    candidates,actions,automaticEdits:false,attributionVerified:false};
 }
+// Conditional pace scenarios based solely on a recent owned-channel counter pair.
+// These are arithmetic scenarios, not predicted views or promised growth.
+function growthTargetScenarios(growth,now=Date.now(),target=1000000){
+ const channel=growth?.channel;
+ const count=channel?.reportedLifetimeViews;
+ const views=typeof count==='string'&&/^\d{1,15}$/.test(count)?Number(count):count;
+ const observedAt=Date.parse(channel?.observedAt||'');
+ const age=now-observedAt;
+ const valid=Number.isSafeInteger(views)&&views>=0&&Number.isSafeInteger(target)&&target>0&&
+  Number.isFinite(age)&&age>=0&&age<=48*3600000;
+ const base={targetLifetimeViews:target,reportedLifetimeViews:valid?views:null,
+  remainingViews:valid?Math.max(0,target-views):null,observedAt:valid?channel.observedAt:null,
+  scope:'owned_channel_lifetime_counter',forecastValidated:false,attributionVerified:false,automaticEdits:false,
+  semantics:'conditional_arithmetic_not_predicted_growth'};
+ if(!valid)return {...base,state:'missing_fresh_baseline',scenarios:[]};
+ if(views>=target)return {...base,state:'target_already_observed',scenarios:[]};
+ const change=channel.netCounterChange,hours=channel.elapsedHours;
+ if(!Number.isSafeInteger(change)||change<=0||change>views||
+    !Number.isFinite(hours)||hours<20||hours>192)return {...base,state:'insufficient_positive_counter_evidence',scenarios:[]};
+ const daily=change*24/hours;
+ return {...base,state:'conditional_pace_available',counterWindowHours:hours,observedNetCounterChange:change,
+  observedAverageNetViewsPerDay:Number(daily.toFixed(2)),scenarios:[.5,1,2].map(multiplier=>{
+   const pace=daily*multiplier;
+   return {multiplier,assumedNetViewsPerDay:Number(pace.toFixed(2)),daysToTarget:Math.ceil((target-views)/pace)};
+  }),requiredNetViewsPerDay:[30,90,365].map(days=>({days,viewsPerDay:Math.ceil((target-views)/days)}))};
+}
+
 function createBloom({store,youtube=null,clock=Date.now,logger=console}){
  let busy=false,next=0;
  async function run(){
@@ -58,7 +85,7 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
      }
     }catch{audience={state:'audience_check_unavailable',checkedAt:new Date(now).toISOString()};}
    }
-   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),audience,
+   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),targetScenarios:growthTargetScenarios(growth,now),audience,
     dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
    logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples}));
@@ -68,4 +95,4 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
  }
  return {run,status:async()=>await store.getBloomReport()||{name:'Bloom',state:'awaiting_first_check',automaticPublication:false}};
 }
-module.exports={createBloom,growthReviewPlan};
+module.exports={createBloom,growthReviewPlan,growthTargetScenarios};
