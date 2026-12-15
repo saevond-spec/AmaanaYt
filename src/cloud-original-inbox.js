@@ -26,16 +26,21 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
   return res.json();
  }
  async function token(c){
-  if(access&&clock()<access.expires)return access.value;
-  const r=await call('https://api.dropboxapi.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:c.refresh,client_id:c.key,client_secret:c.secret})});
+  if(access&&access.key===c.key&&access.refresh===c.refresh&&clock()<access.expires)return access.value;
+  const r=await call('https://api.dropboxapi.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:c.refresh,client_id:c.key,...(c.secret?{client_secret:c.secret}:{})})});
   if(typeof r.access_token!=='string'||!r.access_token||!Number.isFinite(r.expires_in)||r.expires_in<60)throw Error('Invalid cloud token response');
-  access={value:r.access_token,expires:clock()+Math.min(r.expires_in-30,14400)*1000};return access.value;
+  access={key:c.key,refresh:c.refresh,value:r.access_token,expires:clock()+Math.min(r.expires_in-30,14400)*1000};return access.value;
  }
  async function run(){
   const now=clock();if(busy||now<next)return {state:'not_due'};
   busy=true;next=now+3600000;
   try{
-   const c=config(env);if(!c){report={state:'disabled',publication:false};return report;}
+   let c=config(env);
+   if(!c&&env.AMAANA_CLOUD_ORIGINALS_ENABLED!=='false'&&typeof store.getCloudOwnerGrant==='function'){
+    const grant=await store.getCloudOwnerGrant();
+    if(grant?.appFolderConfirmed===true&&typeof grant.refresh==='string'&&grant.refresh&&require('./cloud-owner-oauth').validKey(grant.key))c={key:grant.key,refresh:grant.refresh};
+   }
+   if(!c){report={state:'disabled',publication:false};return report;}
    if(store.pool&&store.pool.waitingCount>0){next=now+300000;return {state:'storage_busy'};}
    const bearer=await token(c),headers={Authorization:'Bearer '+bearer,'Content-Type':'application/json'};
    let entries=[],cursor=null,complete=false;
