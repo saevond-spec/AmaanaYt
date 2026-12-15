@@ -397,7 +397,12 @@ async function refreshConnection() {
       : status.analyticsReadAccess
         ? 'Daily read-only YouTube Analytics collection is authorized.' : '';
   connectionHelp.textContent = [accountHelp, analyticsHelp].filter(Boolean).join(' ');
-  connectButton.textContent = status.connected ? 'Reconnect YouTube' : 'Connect YouTube';
+  connectButton.textContent = status.connected ? 'Reconnect Main YouTube' : 'Connect Main YouTube';
+  const shortStatus=await api('/api/youtube/shorts/status').catch(()=>null);
+  const label=document.querySelector('#shortsConnectionText');
+  if(label)label.textContent=shortStatus?.connected ? 'Authorized: '+shortStatus.channel.title+' ('+shortStatus.channel.id+')' : shortStatus ? 'Not connected' : 'Status unavailable';
+  const button=document.querySelector('#connectShortsButton');
+  if(button)button.textContent=shortStatus?.connected?'Reconnect Shorts Channel':'Connect Shorts Channel';
 }
 
 async function refreshTwitchConnection() {
@@ -1608,6 +1613,7 @@ markFightButton.addEventListener('click', () => markLiveMoment('fight', markFigh
 markRareLootButton.addEventListener('click', () => markLiveMoment('rare_loot', markRareLootButton, 'Rare loot'));
 
 connectButton.addEventListener('click', () => window.location.assign('/auth/google'));
+document.querySelector('#connectShortsButton')?.addEventListener('click',()=>window.location.assign('/auth/google/shorts'));
 twitchConnectButton.addEventListener('click', () => window.location.assign('/auth/twitch'));
 twitchBroadcastConsentButton.addEventListener('click',()=>window.location.assign('/auth/twitch?broadcast=1'));
 tiktokConnectButton.addEventListener('click', () => window.location.assign('/auth/tiktok'));

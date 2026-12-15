@@ -251,6 +251,15 @@ const getMonetizationInventory = () => getEncryptedState('channel_monetization_i
 
 const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
+const getShortsConnection = () => getEncryptedState('youtube_shorts_connection_v1');
+const saveShortsConnection = value => saveEncryptedState('youtube_shorts_connection_v1', value);
+async function claimShortsUpload(id,value){
+  await init();
+  const r=await pool.query('INSERT INTO amaana_state (key,value,updated_at) VALUES ($1,$2::jsonb,NOW()) ON CONFLICT (key) DO NOTHING',['shorts_upload:'+id,JSON.stringify(encrypt(value))]);
+  return r.rowCount===1;
+}
+const saveShortsUpload = (id,value) => saveEncryptedState('shorts_upload:'+id,value);
+const getShortsUpload = id => getEncryptedState('shorts_upload:'+id);
 const saveTwitchTokens = (tokens) => saveEncryptedState('twitch_tokens', tokens);
 const getTwitchTokens = () => getEncryptedState('twitch_tokens');
 const saveRibbonWordPressToken = (token) => saveEncryptedState('ribbon_wordpress_site_259753126',token);
@@ -2695,6 +2704,7 @@ module.exports = {
   ping,
   saveTokens,
   getTokens,
+  getShortsConnection, saveShortsConnection, claimShortsUpload, saveShortsUpload, getShortsUpload,
   saveMonetizationInventory,
   getMonetizationInventory,
   saveTwitchTokens,
