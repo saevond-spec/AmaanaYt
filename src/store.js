@@ -1634,6 +1634,29 @@ async function saveVideoAnalysis(videoId, analysis, model) {
   await pool.query('DELETE FROM amaana_video_analysis_failures WHERE video_id = $1', [videoId]);
 }
 
+// Only enrich the explicitly reviewed public YouTube source, never replace cached SEO evidence.
+async function saveGameplayHighlightRefresh(videoId, analysis, model) {
+  const highlights=analysis?.gameplayHighlights;
+  if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||'') || !Array.isArray(highlights) || highlights.length>5 ||
+    typeof model!=='string' || !/^gemini-[A-Za-z0-9.-]+$/.test(model) ||
+    highlights.some(h=>!h||h.approximate!==true||h.mediaVerified!==false||
+      !Number.isSafeInteger(h.startSeconds)||!Number.isSafeInteger(h.endSeconds)||
+      h.startSeconds<0||h.endSeconds-h.startSeconds<5||h.endSeconds-h.startSeconds>60||h.endSeconds>1200||
+      !['clutch','combat','comeback','rare_loot','funny','unexpected','skill'].includes(h.type)||
+      typeof h.evidence!=='string'||!h.evidence.trim()||h.evidence.length>240||
+      typeof h.hook!=='string'||!h.hook.trim()||h.hook.length>120||
+      typeof h.payoff!=='string'||!h.payoff.trim()||h.payoff.length>180))throw Error('Invalid Lens advisory refresh');
+  await init();
+  const result=await pool.query(`UPDATE amaana_video_analysis a
+    SET analysis=a.analysis || jsonb_build_object('gameplayHighlights',$2::jsonb,
+      'gameplayHighlightRefresh',jsonb_build_object('model',$3::text,'analyzedAt',NOW()))
+    WHERE a.video_id=$1 AND jsonb_typeof(a.analysis)='object' AND NOT (a.analysis ? 'gameplayHighlights')
+      AND EXISTS (SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=a.video_id
+        AND p.source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w' AND p.source->>'privacyStatus'='public')
+    RETURNING a.analysis`,[videoId,JSON.stringify(highlights),model]);
+  return result.rows[0]?.analysis||null;
+}
+
 async function getVideoAnalysisFailure(videoId) {
   await init();
   const result = await pool.query('SELECT retry_after AS "retryAfter" FROM amaana_video_analysis_failures WHERE video_id = $1', [videoId]);
@@ -3082,6 +3105,7 @@ module.exports = {
   requeueSeoPlaylistAuthorizationFailures,
   getVideoAnalysis,
   saveVideoAnalysis,
+  saveGameplayHighlightRefresh,
   getVideoAnalysisFailure,
   stageSeoEvidenceRefresh,
   markVideoAnalysisFailure,
