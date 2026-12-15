@@ -873,7 +873,7 @@ const pippin=require('./pippin-publication-readback').createPippin({store,youtub
 app.get('/api/pippin/status',admin,async(_req,res,next)=>{
  try{res.set('Cache-Control','no-store');res.json(await pippin.status());}catch(error){next(error);}
 });
-const bloom=require('./bloom-local-growth').createBloom({store});
+const bloom=require('./bloom-local-growth').createBloom({store,youtube});
 app.get('/api/bloom/status',admin,async(_req,res,next)=>{
  try{res.set('Cache-Control','no-store');res.json(await bloom.status());}catch(error){next(error);}
 });
