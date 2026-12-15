@@ -620,6 +620,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     // Budget preflight is read-only and precedes every live API request.
     // Retain the existing recheck immediately before writing.
     if (typeof store.seoUpdatesToday === 'function' && await store.seoUpdatesToday() >= dailyLimit) {
+      logger.info?.('SEO update budget reached; remaining candidates will wait until the Pacific quota day resets');
       return { state: 'deferred', reason: 'Daily automatic metadata and thumbnail update budget reached', deferred: true };
     }
 
@@ -643,7 +644,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       const staleMetadata = Number(error?.status || error?.response?.status || error?.code) === 409 &&
         /metadata changed since the package was generated/i.test(String(error?.message || ''));
       const retry = retryablePublishError(error);
-      if (isYouTubeQuotaError(error)) quotaFailure = error;
+      if (isYouTubeQuotaError(error) || error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE') quotaFailure = error;
       const metadataReason = staleMetadata
         ? publishErrorMessage(error) + '; owner review is required before updating this video'
         : publishErrorMessage(error);
@@ -685,7 +686,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
         if (item.package.localDescriptionOnly === true) logger.info?.('Local description-only fallback applied to public video ' + videoId);
       } catch (error) {
         const retry = retryablePublishError(error);
-        if (isYouTubeQuotaError(error)) quotaFailure = error;
+        if (isYouTubeQuotaError(error) || error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE') quotaFailure = error;
         metadata = { state: retry ? 'retry' : 'skipped', reason: publishErrorMessage(error) };
         if (thumbnailWritePending) thumbnail = { state: retry ? 'retry' : 'skipped',
           reason: 'Thumbnail waits for metadata write: ' + publishErrorMessage(error).slice(0, 220) };
@@ -705,7 +706,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
         const thumbnailNotReady = Number(error?.status || error?.response?.status || error?.code) === 404 &&
           /YouTube thumbnail download returned HTTP 404/i.test(String(error?.message || ''));
         const retry = thumbnailNotReady || retryablePublishError(error);
-        if (isYouTubeQuotaError(error)) quotaFailure = error;
+        if (isYouTubeQuotaError(error) || error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE') quotaFailure = error;
         const reason = thumbnailNotReady
           ? publishErrorMessage(error) + '; will retry in one hour if the image becomes available'
           : publishErrorMessage(error);
