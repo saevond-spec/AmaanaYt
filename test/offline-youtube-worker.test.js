@@ -236,3 +236,17 @@ test('stale or malformed application quota accounting fails closed for dispatch'
   assert.equal(r.mode,'offline_local_only_quota_unknown');assert.deepEqual(calls,['local:owned']);
  }
 });
+
+
+test('stream admission records exact sanitized reasons and never admits busy or stale scans',()=>{
+ const {streamAdmission}=require('../src/offline-youtube-worker');
+ const now=Date.parse('2026-12-15T20:00:00Z');
+ const fresh={lastLiveRunAt:new Date(now-1000).toISOString(),lastLiveRunResult:{status:'not_live',live:false}};
+ for(const [patch,reason] of [[{liveRunning:true},'scan_in_progress'],[{lastLiveRunError:'private error data'},'scan_failed'],[{lastLiveRunResult:{notConnected:true}},'not_connected'],[{lastLiveRunAt:null},'missing_or_invalid_timestamp'],[{lastLiveRunAt:new Date(now-13*60000).toISOString()},'stale_observation'],[{lastLiveRunResult:{status:'idle',live:false}},'unconfirmed_scan_result']]){
+  const r=streamAdmission({...fresh,...patch},now);
+  assert.equal(r.mode,'stream_status_unverified');assert.equal(r.reason,reason);
+  assert.doesNotMatch(JSON.stringify(r),/private error data/);
+ }
+ assert.equal(streamAdmission(fresh,now).reason,'offline_confirmed');
+ assert.equal(streamAdmission({...fresh,lastLiveRunResult:{live:true}},now).mode,'twitch_live');
+});
