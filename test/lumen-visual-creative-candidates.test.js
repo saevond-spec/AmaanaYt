@@ -86,3 +86,18 @@ test('creative overlay variants have distinct structure and image-only is fully 
  assert.deepEqual(clean,cleanOther);
  assert.throws(()=>creativeThumbnailOverlay('FINAL EXTRACTION',1280,720,{...opts,compositionId:'unknown'}),/Unsupported creative composition/);
 });
+
+test('local screen refuses model spend and upload when all decoded candidates fail',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-screened-candidates-'));
+ try{
+  const inputPath=path.join(dir,'source.png'),outputPath=path.join(dir,'output.jpg');
+  execFileSync(ffmpeg,['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x720','-frames:v','1','-threads','1',inputPath],{timeout:20000});
+  const sourceQuality=await inspectThumbnailSource(inputPath);
+  const plan=creativePlan({channelId:TARGET,privacyStatus:'public',title:'ARC Raiders extraction'},'abcdefghijk');
+  let calls=0;
+  const result=await renderCreativeCandidates({plan,headline:'FINAL EXTRACTION',language:'en',sourceQuality,inputPath,outputPath,renderThumbnail:createThumbnailFromImage,
+   screenSample:async()=>Buffer.alloc(64*36*3,127),reviewCandidates:async()=>{calls++;throw Error('must not review');}});
+  assert.equal(calls,0);assert.equal(result.approved,false);assert.equal(result.receipt.reviewState,'local_screen_held');
+  await assert.rejects(fs.stat(outputPath));
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

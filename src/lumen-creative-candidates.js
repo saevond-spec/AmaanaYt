@@ -3,7 +3,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 const {verifyThumbnailOutput}=require('./thumbnail-output-verification');
 const {styleRecipe}=require('./thumbnail-creative-styles');
 // Bounded candidate renders, not live A/B tests or verified audience results.
-async function renderCreativeCandidates({plan,headline,language,sourceQuality,inputPath,outputPath,renderThumbnail,renderJapanese,reviewCandidates=null}){
+async function renderCreativeCandidates({plan,headline,language,sourceQuality,inputPath,outputPath,renderThumbnail,renderJapanese,reviewCandidates=null,screenSample=null}){
  const options=plan?.options;
  if(!Array.isArray(options)||options.length!==3||new Set(options).size!==3||
   !options.every(id=>styleRecipe(id))||!options.includes(plan.selected)||!sourceQuality?.hdSourceGeometryVerified)throw Error('Invalid creative candidate plan');
@@ -32,16 +32,28 @@ async function renderCreativeCandidates({plan,headline,language,sourceQuality,in
   }
   // Legacy direct test callers may render a preview, but production always
   // supplies a separate reviewer. No accepted review means no output to upload.
-  const result=reviewCandidates?await reviewCandidates(receipts,files):null;
+  let localScreen=null;
+  if(screenSample){
+   try{
+    const source=await screenSample(inputPath);
+    const samples=[];
+    for(const file of files)samples.push(await screenSample(file));
+    localScreen=require('./thumbnail-local-screen').screenCandidates(source,samples);
+   }catch{
+    localScreen={reviewEligible:false,ratings:[],method:'decoded_rgb64x36_screen_v1',state:'sample_unavailable',publicationAuthorized:false};
+   }
+  }
+  const result=localScreen&&!localScreen.reviewEligible?{state:'local_screen_held',review:null}:
+   reviewCandidates?await reviewCandidates(receipts,files):null;
   const selectedIndex=reviewCandidates?result?.review?.selectedIndex:null;
   const candidate=selectedIndex==null?null:receipts[selectedIndex];
-  const approval=result?.state==='lumen_advice_ready'&&candidate&&
+  const approval=result?.state==='lumen_advice_ready'&&candidate&&(!localScreen||localScreen.ratings.some(r=>r.index===selectedIndex&&r.passed))&&
    result.review.ratings?.some(r=>r.index===selectedIndex&&r.passed===true&&r.sha256===candidate.sha256);
-  const winner=reviewCandidates?(approval?selectedIndex:null):0;
+  const winner=reviewCandidates||screenSample?(approval?selectedIndex:null):0;
   if(winner!==null)await fs.copyFile(files[winner],outputPath);
   return {selectedQuality:winner===null?null:qualities[winner],approved:Boolean(approval),
    receipt:{version:3,candidates:receipts,selectedIndex:winner,reviewState:result?.state||'not_reviewed',
-    review:result?.review||null,modelReviewPassed:Boolean(approval),alternateImagesRetained:false,
+    localScreen,review:result?.review||null,modelReviewPassed:Boolean(approval),alternateImagesRetained:false,
     visualQualityVerified:false,originalConceptArt:false,abExperimentStarted:false,marketPerformanceVerified:false}};
  }finally{for(const file of files)await fs.rm(file,{force:true}).catch(()=>{});}
 }
