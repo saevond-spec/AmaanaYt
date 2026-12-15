@@ -36,20 +36,39 @@ function gameForTitle(title){
  return matches.size===1?[...matches][0]:null;
 }
 function gamePlaylist(title){
- // Only exact aliases and explicit game-format suffixes are managed.
+ // Manage only exact names, same-game bilingual labels and explicit format suffixes.
  const raw=norm(title);
- const base=raw.replace(/[\s:|_-]+(?:gameplay|videos?|livestreams?|live streams?|streams?|shorts?|highlights?|clips?|vods?)$/i,'').trim();
- const matches=new Set([...aliases.filter(([,re])=>{const m=base.match(re);return m&&m[0].length===base.length;}).map(([game])=>game),...localizedAliases.filter(([,alias])=>alias===base).map(([game])=>game)]);
- return matches.size===1?{game:[...matches][0],general:base===raw}:null;
+ const base=raw.replace(/(?:[\s:|_–—-]+(?:gameplay|videos?|livestreams?|live streams?|live|streams?|shorts?|highlights?|clips?|vods?)|[\s:|_–—-]*(?:ライブ配信|ライブ|配信|ショート動画|ショート|ゲームプレイ|ハイライト|動画|クリップ))$/i,'').trim();
+ const exact=value=>{
+  const matches=new Set([...aliases.filter(([,re])=>{const m=value.match(re);return m&&m[0].length===value.length;}).map(([game])=>game),...localizedAliases.filter(([,alias])=>alias===value).map(([game])=>game)]);
+  return matches.size===1?[...matches][0]:null;
+ };
+ const whole=exact(base);
+ if(whole)return {game:whole,general:base===raw};
+ const parts=base.split(/\s+[|/–—-]\s+/);
+ const matches=parts.map(exact);
+ return parts.length===2&&matches.every(Boolean)&&matches[0]===matches[1]?{game:matches[0],general:base===raw}:null;
+}
+function canonicalGamePlaylist(playlists,channelId,game,privacyStatus){
+ const eligible=playlists.filter(p=>p?.id&&p.channelId===channelId&&gamePlaylist(p.title)?.game===game&&gamePlaylist(p.title)?.general&&p.privacyStatus===privacyStatus);
+ eligible.sort((a,b)=>Number(norm(b.title).toLowerCase()===game.toLowerCase())-Number(norm(a.title).toLowerCase()===game.toLowerCase())||String(a.id).localeCompare(String(b.id)));
+ return eligible[0]||null;
+}
+function duplicateGamePlaylists(playlists,channelId){
+ return playlists.flatMap(p=>{
+  if(!p?.id||p.channelId!==channelId||!['public','private'].includes(p.privacyStatus))return [];
+  const game=gamePlaylist(p.title)?.game;
+  if(!game)return [];
+  const canonical=canonicalGamePlaylist(playlists,channelId,game,p.privacyStatus);
+  return canonical&&canonical.id!==p.id?[{playlistId:p.id,canonicalId:canonical.id,game,privacyStatus:p.privacyStatus}]:[];
+ });
 }
 function selectGamePlaylist(video,playlists,channelId){
  const game=gameForTitle(video?.snippet?.title);
  const privacy=video?.status?.privacyStatus;
  if(!game||!['public','private','unlisted'].includes(privacy))return null;
  const managed=playlists.filter(p=>p?.id&&p.channelId===channelId&&gamePlaylist(p.title));
- const eligible=managed.filter(p=>gamePlaylist(p.title).game===game&&gamePlaylist(p.title).general&&p.privacyStatus===(privacy==='public'?'public':'private'));
- eligible.sort((a,b)=>Number(norm(b.title).toLowerCase()===game.toLowerCase())-Number(norm(a.title).toLowerCase()===game.toLowerCase())||String(a.id).localeCompare(String(b.id)));
- return {game,managed,canonical:eligible[0]||null};
+ return {game,managed,canonical:canonicalGamePlaylist(managed,channelId,game,privacy==='public'?'public':'private')};
 }
 async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,reserve,allowCreate=false,invalidatePlaylists=()=>{}}){
  const rows=await callApi(()=>youtube.videoMetadata([videoId]));
@@ -116,4 +135,4 @@ async function reconcileGameVideo({videoId,playlists,channelId,youtube,callApi,r
  if(final.length!==1||final[0].id!==retained)return {state:'retry',reason:'canonical_membership_not_unique'};
  return {state:inserted?'added':'already_added',playlistId:canonical.id,playlistTitle:canonical.title,privacyStatus:canonical.privacyStatus,removed,gameMembershipVerified:true};
 }
-module.exports={gameForTitle,gamePlaylist,selectGamePlaylist,reconcileGameVideo};
+module.exports={gameForTitle,gamePlaylist,selectGamePlaylist,canonicalGamePlaylist,duplicateGamePlaylists,reconcileGameVideo};

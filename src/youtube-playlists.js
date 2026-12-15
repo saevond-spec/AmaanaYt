@@ -347,7 +347,42 @@ function createYouTubePlaylistClient(getService) {
     return {removed:true};
   }
 
-  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, updateBilingualGamePlaylistLocalization, addVideoToPlaylist, listPlaylistItemsForVideo, removeVerifiedPlaylistItem };
+  // Delete only an empty, independently verified duplicate container. This
+  // never deletes video resources or changes video/playlist visibility.
+  async function retireEmptyGamePlaylist({playlistId,canonicalId,channelId}={}){
+    const target='UC8C-RJ78JgAYHcNzptz2r7w';
+    const valid=id=>typeof id==='string'&&/^PL[A-Za-z0-9_-]{1,253}$/.test(id);
+    if(channelId!==target||!valid(playlistId)||!valid(canonicalId)||playlistId===canonicalId)throw inputError('Invalid duplicate playlist retirement scope');
+    const youtube=await getService();
+    const channel=await youtube.channels.list({part:['id'],mine:true,fields:'items(id)'});
+    if(channel.data?.items?.length!==1||channel.data.items[0].id!==target)throw Error('Duplicate retirement channel mismatch');
+    const response=await youtube.playlists.list({part:['snippet','status','contentDetails'],id:[playlistId,canonicalId],
+      fields:'items(id,etag,snippet(channelId,title,description),status(privacyStatus,podcastStatus),contentDetails(itemCount))'});
+    const entries=response.data?.items;
+    if(!Array.isArray(entries)||entries.length!==2||new Set(entries.map(x=>x.id)).size!==2||
+       entries.some(x=>x.snippet?.channelId!==target))return {state:'held',reason:'playlist_identity_unverified'};
+    const candidate=entries.find(x=>x.id===playlistId),canonical=entries.find(x=>x.id===canonicalId);
+    if(!candidate||!canonical)return {state:'held',reason:'playlist_identity_unverified'};
+    const {gamePlaylist,canonicalGamePlaylist}=require('./game-playlist-policy');
+    const game=gamePlaylist(candidate.snippet.title)?.game,privacy=candidate.status?.privacyStatus;
+    const normalized=entries.map(x=>({id:x.id,title:x.snippet.title,channelId:x.snippet.channelId,privacyStatus:x.status?.privacyStatus}));
+    if(!game||!['public','private'].includes(privacy)||canonical.status?.privacyStatus!==privacy||
+       canonicalGamePlaylist(normalized,target,game,privacy)?.id!==canonicalId||
+       candidate.status?.podcastStatus==='enabled'||canonical.status?.podcastStatus==='enabled')return {state:'held',reason:'game_or_visibility_mismatch'};
+    if(candidate.snippet.description&&candidate.snippet.description!==canonical.snippet.description)return {state:'held',reason:'unique_playlist_description'};
+    if(candidate.contentDetails?.itemCount!==0||!candidate.etag)return {state:'held',reason:'playlist_not_proven_empty'};
+    // An unfiltered read, immediately before deletion, must independently
+    // confirm an empty standard playlist. Never trust filtered absence.
+    const check=await youtube.playlistItems.list({part:['id'],playlistId,maxResults:1,fields:'nextPageToken,items(id),pageInfo(totalResults)'});
+    if(!Array.isArray(check.data?.items)||check.data.items.length!==0||check.data.nextPageToken||
+       check.data.pageInfo?.totalResults!==0)return {state:'held',reason:'playlist_not_proven_empty'};
+    await youtube.playlists.delete({id:playlistId},{headers:{'If-Match':candidate.etag}});
+    const after=await youtube.playlists.list({part:['id'],id:[playlistId,canonicalId],fields:'items(id)'});
+    if(!Array.isArray(after.data?.items)||after.data.items.length!==1||after.data.items[0].id!==canonicalId)return {state:'unverified',reason:'retirement_not_verified'};
+    return {state:'retired',playlistId,canonicalId};
+  }
+
+  return { listOwnedPlaylists, listPlaylistVideoIds, createPlaylist, updateJapanesePlaylistLocalization, updateBilingualGamePlaylistLocalization, addVideoToPlaylist, listPlaylistItemsForVideo, removeVerifiedPlaylistItem, retireEmptyGamePlaylist };
 }
 
 module.exports = { normalizePlaylistInput, canAddVideoToPlaylist, chooseAutoPlaylist, createYouTubePlaylistClient };
