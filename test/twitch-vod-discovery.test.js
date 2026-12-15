@@ -82,3 +82,18 @@ test('blank VOD descriptions use only specific source title and UTC archive date
  assert.equal(item.gameplayVerified,false);assert.equal(item.metadataApplied,false);assert.equal(state.automaticWrites,false);
  assert.equal(state.items.filter(v=>v.sourceTitleContextOnly).length,1);
 });
+
+test('VOD evidence prioritizes unresolved archives while reserving oldest-first capacity',async()=>{
+ const t=Date.parse('2026-12-14T12:00:00Z'),reads=[];
+ const base={user_id:'7',type:'archive',viewable:'public',language:'en',created_at:'2026-12-13T20:00:00Z',view_count:3,description:''};
+ const videos=['1','2','3','4','5'].map(id=>({...base,id,title:Number(id)>=4?'Gameplay':'GTA VI exploration'}));
+ let state={ownerId:'7',nextAt:0,items:videos.map(v=>({id:v.id,state:Number(v.id)>=4?'content_evidence_needed':'draft_ready'}))};
+ const worker=createTwitchVodDiscovery({store:{getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=s;}},
+ twitch:{isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:'7',videos}),listClipsForVod:async v=>{reads.push(v.id);return[];}},now:()=>t,logger:{}});
+ await worker.run();
+ assert.deepEqual(reads,['1','4','5']);
+ assert.equal(state.draftsReady,3);assert.equal(state.evidenceNeeded,2);
+ assert.deepEqual(state.holdReasons,{game_identity_not_corroborated:2,no_matching_clips_returned:2});
+ assert.equal(state.automaticWrites,false);
+ assert.equal(state.items.find(v=>v.id==='4').metadataApplied,false);
+});
