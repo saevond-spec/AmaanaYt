@@ -29,6 +29,18 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
   let scheduled = false;
   let lastRun = 0;
   let authBlockedUntil = 0;
+  let localReserveUntil = 0;
+
+  function deferLocalReserve(error) {
+    if (error?.code !== 'AMAANA_LOCAL_QUOTA_RESERVE' || error.localQuotaLane ||
+        !/^Amaana general quota reserve reached/.test(String(error.message || '')) ||
+        !Number.isFinite(error.localQuotaRetryAt) || error.localQuotaRetryAt <= now()) return false;
+    if (error.localQuotaRetryAt > localReserveUntil) {
+      localReserveUntil = error.localQuotaRetryAt;
+      logger.info?.('Creator tag sync deferred by local general reserve until ' + new Date(localReserveUntil).toISOString());
+    }
+    return true;
+  }
 
   function freshState(channelId) {
     return {
@@ -40,6 +52,7 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
 
   async function run(channel, syncState = {}) {
     if (!enabled || running) return { state: syncState, disabled: !enabled, busy: running };
+    if (now() < localReserveUntil) return { state: syncState, blocked: true, localQuotaDeferred: true, localQuotaRetryAt: new Date(localReserveUntil).toISOString() };
     running = true;
     const rootState = syncState || {};
     let progress = rootState.creatorTagSync;
@@ -60,6 +73,11 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
       }
     };
     const fail = async (videoId, error) => {
+      if (deferLocalReserve(error)) {
+        blocked = true;
+        if (progress && channel?.id === progress.channelId) await persist();
+        return;
+      }
       if (!progress) progress = freshState(channel?.id || 'unknown');
       const detail = String(error?.message || 'YouTube tag update failed').slice(0, 240);
       progress.lastError = { at: new Date(now()).toISOString(), videoId: videoId || null, message: detail };
@@ -288,7 +306,7 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
   }
 
   function schedule(force = false) {
-    if (!enabled || running || scheduled || now() < authBlockedUntil ||
+    if (!enabled || running || scheduled || now() < Math.max(authBlockedUntil, localReserveUntil) ||
         !force && now() - lastRun < scheduleIntervalMs) return;
     scheduled = true;
     setImmediate(async () => {
@@ -302,6 +320,7 @@ function createChannelTagWorker({ store, youtube, env = process.env, logger = co
         const result = await run(owner, state);
         if (result.authorizationRequired) authBlockedUntil = now() + authCooldownMs;
       } catch (error) {
+        if (deferLocalReserve(error)) return;
         if (isYouTubeAuthorizationError(error)) {
           authBlockedUntil = now() + authCooldownMs;
           logger.warn?.('Creator tag sync paused; reconnect YouTube in the owner dashboard');
