@@ -97,11 +97,14 @@ test('owned upload pagination returns the requested page across YouTube upload-l
   store.getTokens = async () => ({ access_token: 'unit-test', expiry_date: Date.now() + 3600000 });
   const ids = Array.from({ length: 60 }, (_, index) => String(index).padStart(11, '0'));
   const playlistCalls = [];
+  const {CHANNEL}=require('../src/owned-catalog-lookup');
+  const uploads='UU'+CHANNEL.slice(2);
+  let channelCalls=0,foreign=false;
   google.youtube = () => ({
-    channels: { list: async () => ({ data: { items: [{
-      id: 'channel-1', snippet: { title: 'Saevond', defaultLanguage: 'en' },
-      contentDetails: { relatedPlaylists: { uploads: 'uploads-1' } }
-    }] } }) },
+    channels: { list: async () => {channelCalls++;return { data: { items: [{
+      id: CHANNEL, snippet: { title: 'Saevond', defaultLanguage: 'en' },
+      contentDetails: { relatedPlaylists: { uploads: uploads } }
+    }] } };} },
     playlistItems: { list: async (params) => {
       playlistCalls.push(params);
       const start = params.pageToken ? 50 : 0;
@@ -113,18 +116,23 @@ test('owned upload pagination returns the requested page across YouTube upload-l
     } },
     videos: { list: async (params) => ({ data: { items: params.id.map((id) => ({
       id, etag: '"etag-' + id + '"',
-      snippet: { title: 'Title ' + id, description: '', channelId: 'channel-1' },
+      snippet: { title: 'Title ' + id, description: '', channelId: foreign?'foreign':CHANNEL },
       status: { privacyStatus: 'public' }, localizations: {}
     })) } }) }
   });
   const page = await youtube.ownedVideosPage(50, 10);
-  assert.equal(page.channelId, 'channel-1');
+  assert.equal(page.channelId, CHANNEL);
   assert.equal(page.total, 60);
   assert.equal(page.items.length, 10);
   assert.deepEqual(page.items.map((item) => item.id), ids.slice(50));
   assert.equal(playlistCalls.length, 2);
-  assert.equal(playlistCalls[0].playlistId, 'uploads-1');
+  assert.equal(playlistCalls[0].playlistId, uploads);
   assert.equal(playlistCalls[1].pageToken, 'page-2');
+  const next=await youtube.ownedVideosCursorPage('page-2');
+  assert.equal(next.channelId,CHANNEL);
+  assert.equal(channelCalls,1);
+  foreign=true;
+  await assert.rejects(youtube.ownedVideosCursorPage('page-2'),/ownership mismatch/);
 });
 
 test('Japanese video localization preserves English metadata and other languages with an ETag check', async (t) => {
