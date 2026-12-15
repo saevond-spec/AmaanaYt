@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {ownedHdShortLayout,renderOwnedHdShort}=require('../src/video');
+const {ownedHdShortLayout,renderOwnedHdShort,planOwnedHdShort}=require('../src/video');
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const exec=require('node:util').promisify(require('node:child_process').execFile);
 const binary=require('ffmpeg-static');
@@ -18,6 +18,22 @@ test('actual synthetic HD source decodes to a 1080x1920 private preview',{timeou
   assert.equal(result.width,1080);assert.equal(result.height,1920);
   assert.equal(result.sourceHeight,1080);assert.equal(result.layout,'landscape_fit');
   assert.equal(result.nativeVerticalSource,false);assert.equal(result.decoded,true);
+  assert.equal(result.visualReviewVerified,false);assert.equal(result.publication,false);
+  assert.ok((await fs.stat(output)).size>0);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('automatic HD preview selects and decodes a real FFmpeg fixture without claiming gameplay or publication',{timeout:120000},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-hd-auto-'));
+ try{
+  const input=path.join(dir,'source.mp4'),output=path.join(dir,'preview.mp4');
+  await exec(binary,['-nostdin','-v','error','-f','lavfi','-i','testsrc2=s=1920x1080:r=15:d=24','-c:v','libx264','-threads','1','-preset','ultrafast','-pix_fmt','yuv420p',input],{timeout:45000});
+  const plan=await planOwnedHdShort(input);
+  assert.ok(plan.start>=0&&plan.start+plan.length<=24.05);
+  assert.ok(plan.length>=10&&plan.length<=60);assert.ok(plan.candidateCount>0);
+  assert.equal(plan.semanticGameplayVerified,false);assert.equal(plan.publication,false);
+  const result=await renderOwnedHdShort(input,output,plan);
+  assert.equal(result.width,1080);assert.equal(result.height,1920);assert.equal(result.decoded,true);
   assert.equal(result.visualReviewVerified,false);assert.equal(result.publication,false);
   assert.ok((await fs.stat(output)).size>0);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
