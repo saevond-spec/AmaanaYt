@@ -101,7 +101,7 @@ function chapterOpening(source){
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:7,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:7,titleRefinementVersion:1,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -166,7 +166,7 @@ function recentSeoDraft(source={},context={},analysis=null){
   const advisory=cachedAnalysisAdvisory(source,analysis);
   return {...draft,...(analysis?.schemaVersion===1?{analysisAdvisoryVersion:2}:{}),...(advisory?{analysisAdvisory:advisory}:{})};
  }
- return {version:7,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ return {version:7,titleRefinementVersion:1,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
