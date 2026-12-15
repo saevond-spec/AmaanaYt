@@ -359,3 +359,50 @@ test('future or expired cached snapshots are not accepted during a quota pause',
     assert.equal(state.calls(),0);
   }
 });
+
+
+test('market scheduler skips redundant owner lookup when all seed snapshots are fresh', async () => {
+  let lookups=0;
+  const cached={observedAt:new Date(NOW-1000).toISOString(),rawSamples:[marketSample(1)]};
+  const state=fixture({snapshots:[['ARC Raiders',cached],['NARAKA: BLADEPOINT',cached]],youtube:{
+    isConnected:async()=>true,ownedChannel:async()=>{lookups++;return {id:'owner-channel'};},
+    assertTargetChannel:async()=>{}
+  }});
+  for(let i=0;i<50;i++){
+    state.market.schedule();await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.equal(lookups,0);
+  assert.equal(state.calls(),0);
+  assert.equal(state.savedBudgets.length,0);
+});
+
+test('scheduler does not spend identity quota when research budget is exhausted',async()=>{
+  let lookups=0;
+  const state=fixture({budget:{date:'2026-10-03',used:3},youtube:{
+    isConnected:async()=>true,ownedChannel:async()=>{lookups++;return {id:'owner-channel'};},
+    assertTargetChannel:async()=>{}
+  }});
+  state.market.schedule();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(lookups,0);assert.equal(state.calls(),0);
+});
+
+test('local quota reserve denial suppresses repeated network attempts until the supplied boundary',async()=>{
+  const currentTime={value:NOW};
+  const boundary=NOW+3600000;
+  let lookups=0;
+  const state=fixture({currentTime,youtube:{
+    isConnected:async()=>true,ownedChannel:async()=>{lookups++;throw Object.assign(Error('local reserve'),{
+      code:'AMAANA_LOCAL_QUOTA_RESERVE',localQuotaRetryAt:boundary
+    });}
+  }});
+  state.market.schedule();await new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<11;i++){
+    currentTime.value+=300000;
+    state.market.schedule();await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.equal(lookups,1);
+  currentTime.value=boundary;
+  state.market.schedule();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(lookups,2);
+  assert.equal(state.market.getQuotaBlockedUntil(),0);
+});
