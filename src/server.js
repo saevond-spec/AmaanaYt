@@ -1912,6 +1912,16 @@ store.init()
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
       console.log(`AmaanaYt listening on port ${port}`);
+      const shortsRecovery=require('./shorts-recovery').createShortsRecovery({channel:shortsChannel,store});
+      const recoverShorts=async()=>{
+        const result=await shortsRecovery.run();
+        if(['verified','verification_deferred','storage_unavailable'].includes(result.state)){
+          console.info(JSON.stringify({event:'amaana_shorts_authorization_recovery',state:result.state}));
+        }
+      };
+      void recoverShorts();
+      setInterval(()=>void recoverShorts(),5*60*1000).unref();
+
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
         void ribbonWordPressRoutes.verifyStoredAuthorization().then(result=>{

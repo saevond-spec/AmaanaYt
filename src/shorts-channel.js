@@ -17,7 +17,15 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     if(c.id===MAIN)throw fail('Select Saevond Shorts, not the main channel.');
     return {id:c.id,title:c.snippet?.title || '',handle:c.snippet?.customUrl || ''};
   }
-  async function exchangeCode(code){
+  // Serialize grant exchange and verification within this service process.
+  let authTail=Promise.resolve();
+  function serialAuth(fn){
+    const next=authTail.then(fn,fn);
+    authTail=next.catch(()=>{});
+    return next;
+  }
+  function exchangeCode(code){return serialAuth(()=>exchangeCodeImpl(code));}
+  async function exchangeCodeImpl(code){
     const client=clientFactory();
     const {tokens}=await client.getToken(code);
     if(store.savePendingShortsGrant)await store.savePendingShortsGrant(null);
@@ -42,7 +50,8 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     await store.saveShortsConnection({channel,tokens:{...tokens,refresh_token,scope}});
     return channel;
   }
-  async function verifyPending(){
+  function verifyPending(){return serialAuth(verifyPendingImpl);}
+  async function verifyPendingImpl(){
     const pending=await store.getPendingShortsGrant();
     if(!pending?.tokens?.refresh_token)throw fail('No pending Shorts authorization. Connect the channel first.');
     if(Date.now()-pending.createdAt>86400000){await store.savePendingShortsGrant(null);throw fail('Pending authorization expired. Connect again.');}
@@ -51,7 +60,9 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
       await store.savePendingShortsGrant(null);
       return {connected:true,channel};
     }catch(error){
-      if(!isDeferred(error))await store.savePendingShortsGrant(null);
+      // Retain grants on transient transport or database errors; discard only
+      // definite identity/permission failures or an explicitly revoked grant.
+      if(error?.status===409||error?.response?.data?.error==='invalid_grant')await store.savePendingShortsGrant(null);
       throw error;
     }
   }
