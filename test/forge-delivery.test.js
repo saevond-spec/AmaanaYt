@@ -50,3 +50,9 @@ test('Reject injection in a proposed validation addition',t=>{
  p.scripts.check+=' && node --check src/b.js; echo bypass';fs.writeFileSync(f.manifest,JSON.stringify(p));
  const head=f.commit();assert.throws(()=>verifyRepairCommit(f.root,{base:f.base,head,digest:f.digest()}),/Unsafe validation addition/);
 });
+
+test('Independent delivery critic rejects separately scoped validation additions',t=>{
+ const f=fixture(t);const p=JSON.parse(fs.readFileSync(f.manifest));
+ p.scripts.check+=' && node --check src/ribbon-example.js';fs.writeFileSync(f.manifest,JSON.stringify(p));
+ const head=f.commit();assert.throws(()=>verifyRepairCommit(f.root,{base:f.base,head,digest:f.digest()}),/outside AmaanaYT scope/);
+});

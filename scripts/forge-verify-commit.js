@@ -17,6 +17,7 @@ function verifyRepairCommit(root,{base,head,digest}){
  const before=original.scripts?.check?.split(' && '),after=patched.scripts?.check?.split(' && ');
  if(original.name!=='amaana-yt'||!before||!after||after.length<=before.length||!before.every((p,i)=>p===after[i]))throw Error('Validation coverage weakened');
  const additions=after.slice(before.length);
+ if(additions.some(p=>/^node --check src\/(?:ribbon|vidiq)[-_]/i.test(p)))throw Error('Repair outside AmaanaYT scope');
  if(new Set(after).size!==after.length||!additions.every(p=>/^node --check src\/[A-Za-z0-9][A-Za-z0-9_-]*\.js$/.test(p)))throw Error('Unsafe validation addition');
  patched.scripts.check=original.scripts.check;
  if(JSON.stringify(patched)!==JSON.stringify(original))throw Error('Unexpected manifest changes');
