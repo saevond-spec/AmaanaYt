@@ -191,9 +191,35 @@ async function callYouTubeDataApi(store, operation, timestamp = Date.now()) {
   }
 }
 
+// Current published default method costs; project-specific limits and HTTP retries
+// are not observable here. Never log video IDs, request payloads or tokens.
+const METHOD_COSTS=Object.freeze({
+ 'videos.list':1,'videos.insert':1,'videos.update':50,'videos.delete':50,
+ 'channels.list':1,'channels.update':50,'playlistItems.list':1,'playlistItems.insert':50,'playlistItems.update':50,'playlistItems.delete':50,
+ 'playlists.list':1,'playlists.insert':50,'playlists.update':50,'playlists.delete':50,
+ 'captions.list':50,'captions.download':200,'captions.insert':400,'captions.update':450,'captions.delete':50,
+ 'thumbnails.set':50,'search.list':1,'liveBroadcasts.list':1,'liveBroadcasts.update':1,
+ 'liveBroadcasts.insert':1,'liveBroadcasts.bind':1,'liveBroadcasts.transition':1,
+ 'liveStreams.list':1,'liveStreams.insert':1,'liveStreams.update':1,'liveStreams.delete':1
+});
+function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console}={}){
+ for(const [method,units] of Object.entries(METHOD_COSTS)){
+  const [resource,name]=method.split('.'),target=client[resource];
+  if(typeof target?.[name]!=='function')continue;
+  const original=target[name].bind(target);
+  target[name]=async(...args)=>callYouTubeDataApi(store,async()=>{
+   const bucket=method==='search.list'?'search':method==='videos.insert'?'upload':'general';
+   try{await store.recordYoutubeQuotaAttempt?.(youtubeQuotaDate(now()),method,bucket,units);}
+   catch{logger.warn?.('YouTube quota attempt accounting unavailable');}
+   return original(...args);
+  },now());
+ }
+ return client;
+}
+
 module.exports = {
   youtubeQuotaDate, nextYoutubeQuotaReset,
   isYouTubeDailyQuotaError, isYouTubeQuotaError, youtubeQuotaRetryAt,
   getYouTubeDataApiQuotaBlock, isYouTubeDataApiBlocked,
-  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi
+  recordYouTubeDataApiQuotaBlock, callYouTubeDataApi, instrumentYouTubeDataApi
 };
