@@ -17,7 +17,7 @@ function planRepair(root){
  if(!fs.lstatSync(src).isDirectory()||fs.lstatSync(src).isSymbolicLink())throw Error('Unsafe source directory');
  const entries=fs.readdirSync(src,{withFileTypes:true});
  if(entries.length>1000)throw Error('Source inventory exceeds limit');
- const added=entries.filter(e=>e.isFile()&&name.test(e.name)).map(e=>'src/'+e.name).filter(p=>!covered.has(p)).sort();
+ const added=entries.filter(e=>e.isFile()&&name.test(e.name)&&!/^(?:ribbon|vidiq)[-_]/i.test(e.name)).map(e=>'src/'+e.name).filter(p=>!covered.has(p)).sort();
  if(!added.length)return {state:'no_change',added:[]};
  return {state:'repair_ready',added,original,next:JSON.stringify({...pkg,scripts:{...pkg.scripts,check:[...parts,...added.map(p=>'node --check '+p)].join(' && ')}},null,2)+'\n'};
 }
