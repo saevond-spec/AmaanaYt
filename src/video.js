@@ -473,7 +473,7 @@ async function createThumbnail(inputPath, outputPath, { timestampSeconds = 0, he
 async function inspectThumbnailSource(inputPath){
  const source=await inspectImageDimensions(inputPath);
  if(source.width<1280||source.height<720||source.width>4096||source.height>4096||
-    Math.abs(source.width/source.height-16/9)>.03)throw Object.assign(Error('Native HD landscape thumbnail source required'),{status:422});
+    Math.abs(source.width/source.height-16/9)>.03)throw Object.assign(Error('Decoded HD landscape thumbnail source required'),{status:422});
  const path=require('node:path'),os=require('node:os');
  const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'amaana-lumen-signal-'));
  try{
@@ -482,7 +482,7 @@ async function inspectThumbnailSource(inputPath){
    '-vf','scale=64:36:flags=area,format=gray','-frames:v','1','-threads','1','-f','rawvideo',sample],15000);
   const signal=require('./thumbnail-output-verification').thumbnailSourceSignal(await fs.promises.readFile(sample));
   if(!signal.nonBlankSignal)throw Object.assign(Error('Thumbnail source is flat or lacks sufficient image detail'),{status:422});
-  return {width:source.width,height:source.height,nativeHdSource:true,...signal};
+  return {width:source.width,height:source.height,hdSourceGeometryVerified:true,...signal};
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
