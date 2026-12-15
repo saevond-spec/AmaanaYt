@@ -1,0 +1,40 @@
+'use strict';
+const {receiptMatches,publicReceipt}=require('./approved-evidence-publication');
+const {getYouTubeDataApiQuotaBlock,callYouTubeDataApi}=require('./youtube-quota');
+const ID='47053ed9-ec05-4f59-a68e-54c2e947090a',CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
+function valid(d){return receiptMatches(d)&&/^[A-Za-z0-9_-]{11}$/.test(d.youtubeVideoId||'')&&d.publicationStatus==='published'&&d.previewPublicReadback===true&&d.status!=='excluded_by_owner'&&!d.youtubeUploadIntentId;}
+function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=getYouTubeDataApiQuotaBlock,callApi=callYouTubeDataApi}){
+ let busy=false,next=0;
+ async function run(){
+  const now=clock();if(busy||now<next)return {state:'not_due'};
+  busy=true;next=now+300000;
+  try{
+   const d=await store.getDraft(ID);
+   if(!valid(d))return {state:'no_completed_receipt'};
+   if(await quotaBlock(store,now))return {state:'quota_hold'};
+   if(!await youtube.isConnected())return {state:'authorization_required'};
+   if(!await store.claimPippinDay(new Date(now).toISOString().slice(0,10))){next=now+3600000;return {state:'already_checked'};}
+   next=now+3600000;
+   const id=d.youtubeVideoId;
+   let state='readback_unavailable',catalogState='not_checked',publicVideoId=null;
+   try{
+    const live=await callApi(store,()=>youtube.getVideo(id),now);
+    const current=await store.getDraft(ID);
+    if(!valid(current)||current.youtubeVideoId!==id)state='receipt_changed';
+    else if(publicReceipt(live,id)){
+     state='public_verified';publicVideoId=id;
+     try{
+      const catalog=await store.getSeoVideo(id);
+      catalogState=!catalog?'missing_catalog_record':catalog.source?.channelId!==CHANNEL?'catalog_channel_mismatch':catalog.source?.privacyStatus!=='public'?'catalog_visibility_mismatch':!Number.isFinite(Date.parse(catalog.source?.publishedAt||''))?'catalog_date_missing':'catalog_public_match';
+     }catch{catalogState='catalog_read_unavailable';}
+    }else state=!live?'video_not_returned':live.id!==id||live.snippet?.channelId!==CHANNEL?'identity_mismatch':['private','unlisted'].includes(live.status?.privacyStatus)?'no_longer_public':'visibility_unknown';
+   }catch{state='readback_unavailable';}
+   const report={state,catalogState,checkedAt:new Date(clock()).toISOString(),historicalReceipt:true,currentPublicVerified:state==='public_verified',publicVideoId,automaticBinding:false,automaticRetry:false,publication:false};
+   await store.savePippinReport(report);
+   logger.info?.(JSON.stringify({event:'amaana_pippin_publication_readback',...report}));
+   return {state};
+  }catch{return {state:'unavailable'};}finally{busy=false;}
+ }
+ return {run,status:async()=>await store.getPippinReport()||{state:'awaiting_first_check',currentPublicVerified:false}};
+}
+module.exports={createPippin,valid};
