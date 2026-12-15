@@ -405,16 +405,21 @@ async function uploadSeoThumbnail(videoId, video, item, { store, youtube, fetchI
   try {
     await fs.writeFile(inputPath, image.buffer);
     const sourceQuality=strictSource?await inspectThumbnailSource(inputPath):null;
+    // Only the owned public lane may select an automatic art direction. This
+    // does not manufacture new scenes or change the existing language policy.
+    const creative=strictSource&&video.status?.privacyStatus==='public'&&choice.language!=='ja'
+      ?require('./thumbnail-creative-styles').creativePlan(item.source,videoId):null;
     const japaneseQuality=choice.language==='ja'
       ? await createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}) : null;
     if(choice.language!=='ja')await renderThumbnail(inputPath, outputPath, { headline,
-      sourceWidth: image.width, sourceHeight: image.height });
+      sourceWidth: image.width, sourceHeight: image.height, ...(creative?{styleId:creative.selected}:{}) });
     const output = await fs.readFile(outputPath);
     const quality = {...verifyThumbnailOutput(output),...(japaneseQuality?{language:'ja',decoded:japaneseQuality.decoded===true,renderer:japaneseQuality.renderer,lightPixels:japaneseQuality.lightPixels}:{})};
     if(sourceQuality){
       if(quality.width<1280||quality.height<720||quality.width>sourceQuality.width||quality.height>sourceQuality.height)
         throw Error('Thumbnail output does not preserve decoded HD source bounds');
       quality.sourceQuality=sourceQuality;
+      if(creative)quality.creativePlan=creative;
     }
     if(choice.language==='ja'&&(!quality.decoded||!Number.isSafeInteger(quality.lightPixels)||quality.lightPixels<100))
       throw Error('Japanese thumbnail render validation failed');
