@@ -272,6 +272,15 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
   const authCooldownMs = 6 * 60 * 60 * 1000;
 
   async function applyCooldown(error) {
+    // A local reservation denial is not a Google quota exhaustion signal.
+    // Respect its actual retry boundary rather than retrying every five minutes.
+    if (error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE') {
+      const retryAt = Number(error.localQuotaRetryAt);
+      if (Number.isFinite(retryAt) && retryAt > now()) {
+        retryAfter = Math.max(retryAfter, retryAt);
+        return;
+      }
+    }
     const quotaBlock = error?.youtubeDataApiQuotaBlock ||
       (isYouTubeQuotaError(error) ? await recordYouTubeDataApiQuotaBlock(store, error, now()) : null);
     if (quotaBlock) {
@@ -347,7 +356,7 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
   }
 
   function schedule() {
-    if (!enabled || refreshing || now() < retryAfter) return;
+    if (!enabled || !hasStore || refreshing || now() < retryAfter) return;
     refreshing = true;
     setImmediate(async () => {
       try {
@@ -366,10 +375,24 @@ function createSeoMarket({ store, youtube, env = process.env, logger = console, 
             return;
           }
         }
+        // Determine whether any refresh is actually necessary before making
+        // even an owner-channel lookup. An exhausted research budget is also
+        // a local stop; never spend identity quota to discover that fact.
+        const candidates = [];
+        const at = now();
+        for (const game of researchSeedGames(at)) {
+          const cached = await store.getSeoMarketSnapshot(game);
+          const age = at - Date.parse(cached?.observedAt || '');
+          if (!Number.isFinite(age) || age < 0 || age >= DAY_MS) candidates.push(game);
+        }
+        if (!candidates.length) return;
+        const budget = await store.getSeoMarketBudget();
+        const used = budget?.date === youtubeQuotaDate(at) ? budget.used || 0 : 0;
+        if (used >= 3) return;
         if (!await youtube.isConnected()) return;
         const channel = await callYouTubeDataApi(store, () => youtube.ownedChannel(), now());
         await callYouTubeDataApi(store, () => youtube.assertTargetChannel(channel.id), now());
-        for (const game of researchSeedGames(now())) {
+        for (const game of candidates) {
           if (now() < retryAfter) break;
           // Seed the per-game cache with a representative duration cohort while
           // retaining raw, duration-stamped examples for later target matching.
