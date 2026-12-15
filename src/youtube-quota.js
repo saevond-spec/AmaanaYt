@@ -206,6 +206,7 @@ const METHOD_COSTS=Object.freeze({
 const QUOTA_LIMITS=Object.freeze({general:10000,search:100,upload:100});
 const {AsyncLocalStorage}=require('node:async_hooks');
 const botQuotaContext=new AsyncLocalStorage();
+const botDenialCache=new WeakMap();
 const BOT_QUOTA_SCOPES=Object.freeze(['unattributed','owner_preview','approved_publication','market','grove','creator_tags','sakura','seo','monetization','short_views','highlight_batch','clip_upload','offline','hana','cloud_intake','cloud_publication','pippin','bloom','orbit','shorts_channel']);
 function validateBotQuotaScope(bot){
  if(!BOT_QUOTA_SCOPES.includes(bot))throw Error('Invalid YouTube quota worker scope');
@@ -248,15 +249,27 @@ function instrumentYouTubeDataApi(client,store,{now=Date.now,logger=console,prio
    if(typeof store.reserveYoutubeQuotaAttempt==='function'){
     // Reject on persistence errors rather than consume untracked quota.
     const bot=botQuotaContext.getStore();
-    const args=[youtubeQuotaDate(now()),method,bucket,units,quotaAdmissionLimit(bucket,priority)];
+    const timestamp=now(),date=youtubeQuotaDate(timestamp);
+    const botKey=(bot||'unattributed')+':'+bucket;
+    let cached=botDenialCache.get(store);
+    if(!cached||cached.date!==date){cached={date,denials:new Map()};botDenialCache.set(store,cached);}
+    // A rejected cost bounds future admission for this bot and bucket, not
+    // unrelated bots or cheaper reads. Counters only increase within a day.
+    const deniedCost=cached.denials.get(botKey);
+    const args=[date,method,bucket,units,quotaAdmissionLimit(bucket,priority)];
     if(bot)args.push(bot);
-    const admission=await store.reserveYoutubeQuotaAttempt(...args);
+    const admission=Number.isSafeInteger(deniedCost)&&units>=deniedCost
+      ?{admitted:false,reason:'bot_lane_reserve'}
+      :await store.reserveYoutubeQuotaAttempt(...args);
     if(!admission?.admitted){
      const error=new Error('Amaana '+bucket+' quota reserve reached; defer until the next quota window');
      error.code='AMAANA_LOCAL_QUOTA_RESERVE';error.status=429;
      error.localQuotaLane=admission?.reason==='playlist_lane_reserve'?'playlist':admission?.reason==='bot_lane_reserve'?'bot':null;
-     if(error.localQuotaLane==='bot')error.localQuotaBot=bot||'unattributed';
-     error.localQuotaRetryAt=nextYoutubeQuotaReset(now());throw error;
+     if(error.localQuotaLane==='bot'){
+      error.localQuotaBot=bot||'unattributed';
+      cached.denials.set(botKey,Math.min(cached.denials.get(botKey)??Infinity,units));
+     }
+     error.localQuotaRetryAt=nextYoutubeQuotaReset(timestamp);throw error;
     }
    }else{
     try{await store.recordYoutubeQuotaAttempt?.(youtubeQuotaDate(now()),method,bucket,units);}
