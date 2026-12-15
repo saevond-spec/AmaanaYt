@@ -42,3 +42,33 @@ test('Lumen renders three real HD candidates with distinct hashes and tests boun
   assert.equal(validateVisualAdvice({styleId:'scifi',placement:'center',subjectType:'environment'},plan.options),null);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('finished-image review ranks actual candidates and rejects weak or malformed scores',()=>{
+ const {validateCandidateReview}=require('../src/lumen-gemma-advisor');
+ const hashes=['a','b','c'].map(s=>s.repeat(64));
+ const row=(index,n)=>({index,contrast:n,curiosity:n,focus:n,mobile:n,originality:n,sourceFaithful:10});
+ const review=validateCandidateReview({ratings:[row(0,4),row(1,9),row(2,8)]},hashes);
+ assert.equal(review.selectedIndex,1);
+ assert.equal(review.ratings[1].sha256,hashes[1]);
+ assert.equal(validateCandidateReview({ratings:[row(0,4),row(1,6),row(2,5)]},hashes).selectedIndex,null);
+ assert.equal(validateCandidateReview({ratings:[row(0,9),row(0,9),row(2,9)]},hashes),null);
+ assert.equal(validateCandidateReview({ratings:[row(0,11),row(1,9),row(2,9)]},hashes),null);
+ assert.equal(review.marketPerformanceVerified,false);
+});
+test('reviewed candidates select the approved hash, and missing approval produces no upload file',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'amaana-reviewed-candidates-'));
+ try{
+  const inputPath=path.join(dir,'source.png'),outputPath=path.join(dir,'output.jpg');
+  execFileSync(ffmpeg,['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=1280x720','-frames:v','1','-threads','1',inputPath],{timeout:20000});
+  const sourceQuality=await inspectThumbnailSource(inputPath);
+  const plan=creativePlan({channelId:TARGET,privacyStatus:'public',title:'ARC Raiders extraction'},'abcdefghijk');
+  const args={plan,headline:'FINAL EXTRACTION',language:'en',sourceQuality,inputPath,outputPath,renderThumbnail:createThumbnailFromImage};
+  const held=await renderCreativeCandidates({...args,reviewCandidates:async()=>({state:'held',review:null})});
+  assert.equal(held.approved,false);
+  await assert.rejects(fs.stat(outputPath));
+  const ok=await renderCreativeCandidates({...args,reviewCandidates:async(candidates)=>({state:'lumen_advice_ready',review:{selectedIndex:2,ratings:[{index:2,passed:true,sha256:candidates[2].sha256}]}})});
+  assert.equal(ok.approved,true);
+  assert.equal(ok.receipt.selectedIndex,2);
+  assert.equal(require('node:crypto').createHash('sha256').update(await fs.readFile(outputPath)).digest('hex'),ok.receipt.candidates[2].sha256);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
