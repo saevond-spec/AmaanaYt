@@ -30,7 +30,7 @@ function growthReviewPlan(growth){
    coverage,scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
    candidates,actions,automaticEdits:false,attributionVerified:false};
 }
-function createBloom({store,clock=Date.now,logger=console}){
+function createBloom({store,youtube=null,clock=Date.now,logger=console}){
  let busy=false,next=0;
  async function run(){
   const now=clock();if(busy||now<next)return {state:'not_due'};
@@ -44,8 +44,22 @@ function createBloom({store,clock=Date.now,logger=console}){
    if(!await store.claimBloomHour(hour))return {state:'already_checked'};
    const growth=await store.growthTrackingCoverage(CHANNEL);
    const state=growth.channel||growth.freshPublicVideoSamples>0?'cached_evidence_observed':'no_fresh_cached_evidence';
-   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),
-    dataApiCalls:0,analyticsApiCalls:0,automaticPublication:false,liveRefresh:false,attributionVerified:false};
+   let audience=null,analyticsApiCalls=0;
+   if(youtube&&typeof youtube.bloomAudienceReport==='function'&&typeof store.claimBloomAudienceDay==='function'){
+    try{
+     audience=await store.getBloomAudienceReport();
+     const sync=await store.getSeoSyncState();
+     const day=new Date(now).toISOString().slice(0,10);
+     if(sync?.channelId===CHANNEL&&await store.claimBloomAudienceDay(day)){
+      const result=await youtube.bloomAudienceReport(now);
+      analyticsApiCalls=result.analyticsApiCalls===1?1:0;
+      audience={...result,checkedAt:new Date(now).toISOString()};
+      await store.saveBloomAudienceReport(audience);
+     }
+    }catch{audience={state:'audience_check_unavailable',checkedAt:new Date(now).toISOString()};}
+   }
+   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),audience,
+    dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
    logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples}));
    return {state};
