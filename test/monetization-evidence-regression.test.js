@@ -21,3 +21,23 @@ test('recent activation count requires fresh current ads-on evidence',async()=>{
  const report=await inventory.status();
  assert.equal(report.newlyMonetized,1);
 });
+
+
+test('local reserve denial at owned-channel lookup pauses repeated monetization attempts',async()=>{
+ let reads=0;const retryAt=Date.now()+3600000;
+ const error=Object.assign(Error('Amaana general quota reserve reached; defer until the next quota window'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:retryAt});
+ const worker=createMonetizationWorker({store:{},youtube:{isConnected:async()=>true,ownedChannel:async()=>{reads++;throw error;}},
+ env:{YOUTUBE_PUBLIC_LIVE_MONETIZATION:'true'},logger:{}});
+ const result=await worker.run();await worker.run();await worker.run();
+ assert.equal(reads,1);assert.equal(result.localQuotaDeferred,true);
+ assert.equal(result.localQuotaRetryAt,new Date(retryAt).toISOString());assert.equal(result.quotaBlocked,false);
+ assert.equal(result.enabledNow,0);
+});
+test('reserve denial during ad activation stops remaining writes and never counts an activation',async()=>{
+ const rows=['aaaaaaaaaaa','bbbbbbbbbbb'].map(id=>({id,snippet:{channelId:target},status:{privacyStatus:'public',lifeCycleStatus:'ready'},monetizationDetails:{eligibleForAdsMonetization:true,adsMonetizationStatus:'off'}}));
+ let attempts=0;const error=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:Date.now()+3600000});
+ const worker=createMonetizationWorker({store:{},youtube:{isConnected:async()=>true,ownedChannel:async()=>({id:target}),assertTargetChannel:async()=>{},listOwnedBroadcasts:async()=>rows,enablePublicBroadcastAds:async()=>{attempts++;throw error;}},
+ env:{YOUTUBE_PUBLIC_LIVE_MONETIZATION:'true'},logger:{}});
+ const r=await worker.run();await worker.run();
+ assert.equal(attempts,1);assert.equal(r.enabledNow,0);assert.equal(r.localQuotaDeferred,true);assert.equal(r.quotaBlocked,false);
+});
