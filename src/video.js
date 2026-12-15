@@ -556,6 +556,25 @@ async function thumbnailReadbackSample(inputPath){
  }finally{await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
+// Decode a single original landscape frame without overlay, upscaling,
+// soundtrack or generated content. Caller must establish source provenance.
+async function extractOwnedThumbnailFrame(inputPath,outputPath,timestampSeconds){
+ const media=await inspectMedia(inputPath);
+ if(!Number.isFinite(timestampSeconds)||timestampSeconds<0||timestampSeconds>=media.durationSeconds||
+    !Number.isFinite(media.durationSeconds)||!Number.isInteger(media.width)||!Number.isInteger(media.height)||
+    media.width<1280||media.height<720||media.width>7680||media.height>4320||
+    Math.abs(media.width/media.height-16/9)>.03)throw Error('Original landscape HD frame required');
+ await runFfmpeg(['-nostdin','-v','error','-xerror','-n','-ss',String(timestampSeconds),'-threads','1','-i',inputPath,
+  '-map','0:v:0','-vf','scale=1280:720:flags=lanczos,setsar=1','-frames:v','1','-threads','1','-q:v','2',outputPath],20000);
+ const signal=await inspectThumbnailSource(outputPath);
+ const bytes=await fs.promises.readFile(outputPath);
+ const quality=require('./thumbnail-output-verification').verifyThumbnailOutput(bytes);
+ if(quality.width!==1280||quality.height!==720)throw Error('Original thumbnail frame geometry mismatch');
+ return {...signal,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex'),
+  timestampSeconds,sourceWidth:media.width,sourceHeight:media.height,decoded:true,
+  semanticGameplayVerified:false,publication:false};
+}
+
 async function createLumenVisionSample(inputPath,outputPath){
  await runFfmpeg(['-nostdin','-v','error','-xerror','-threads','1','-y','-i',inputPath,
   '-vf','scale=512:288:force_original_aspect_ratio=decrease,pad=512:288:(ow-iw)/2:(oh-ih)/2','-frames:v','1','-threads','1','-q:v','5',outputPath],15000);
@@ -662,4 +681,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,s
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample, thumbnailReadbackSample };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample, thumbnailReadbackSample, extractOwnedThumbnailFrame };
