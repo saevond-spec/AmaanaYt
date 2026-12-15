@@ -50,9 +50,10 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     await store.saveShortsConnection({channel,tokens:{...tokens,refresh_token,scope}});
     return channel;
   }
-  function verifyPending(){return serialAuth(verifyPendingImpl);}
-  async function verifyPendingImpl(){
+  function verifyPending(expectedGrantAt){return serialAuth(()=>verifyPendingImpl(expectedGrantAt));}
+  async function verifyPendingImpl(expectedGrantAt){
     const pending=await store.getPendingShortsGrant();
+    if(expectedGrantAt!==undefined&&pending?.createdAt!==expectedGrantAt)throw fail('Pending authorization changed; deferred verification stopped.');
     if(!pending?.tokens?.refresh_token)throw fail('No pending Shorts authorization. Connect the channel first.');
     if(Date.now()-pending.createdAt>86400000){await store.savePendingShortsGrant(null);throw fail('Pending authorization expired. Connect again.');}
     try{
