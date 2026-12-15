@@ -99,7 +99,7 @@ async function uploadPrivate({ filePath, title, description, tags, madeForKids =
   return response.data;
 }
 
-async function publish(videoId, publishAt) {
+async function publish(videoId, publishAt, expectedChannelId) {
   if (!await canApprove()) throw new Error('Reconnect YouTube in the owner dashboard to grant video approval permission');
   const current = await getVideo(videoId);
   if (!current) {
@@ -113,11 +113,16 @@ async function publish(videoId, publishAt) {
     error.status = 403;
     throw error;
   }
+  if(expectedChannelId!==undefined&&(expectedChannelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||channelId!==expectedChannelId||current.id!==videoId))throw Error('Publication identity mismatch');
   await assertTargetChannel(channelId);
   const status = buildPublishStatus({
     videoId, current, targetChannelId: channelId, publishAt
   });
   const youtube = await service();
+  if(expectedChannelId!==undefined){
+    const check=await youtube.channels.list({part:['id'],mine:true,fields:'items(id)'});
+    if(check.data?.items?.length!==1||check.data.items[0].id!==expectedChannelId)throw Error('Publication destination not verified');
+  }
   try {
     const response = await youtube.videos.update({
       part: ['status'],
