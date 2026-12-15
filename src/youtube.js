@@ -516,6 +516,21 @@ async function orbitTrafficReport(startDate,endDate,channelId='UC8C-RJ78JgAYHcNz
   return response.data?.rows||[];
 }
 
+// Read-only channel playback report, with ownership enforced by Analytics.
+async function orbitPlaybackReport(startDate,endDate,channelId){
+  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid Orbit channel scope');
+  const valid=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&
+    Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+  if(!valid(startDate)||!valid(endDate)||startDate>endDate||
+    Date.parse(endDate)-Date.parse(startDate)>90*86400000)throw Error('Invalid Orbit dates');
+  if(!await hasAnalyticsReadAccess())throw Error('Analytics authorization required');
+  const auth=await oauthClient();
+  const analytics=google.youtubeAnalytics({version:'v2',auth});
+  const response=await analytics.reports.query({ids:'channel==UC8C-RJ78JgAYHcNzptz2r7w',startDate,endDate,
+    dimensions:'creatorContentType',metrics:'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage'});
+  return response.data?.rows||[];
+}
+
 async function googleSearchTraffic(videoId, startDate, endDate) {
   const queries = youtubeSearchReportQueries(videoId, startDate, endDate);
   if (!await hasAnalyticsReadAccess()) {
@@ -744,7 +759,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, getVideoVisibility, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, orbitTrafficReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, orbitTrafficReport, orbitPlaybackReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
