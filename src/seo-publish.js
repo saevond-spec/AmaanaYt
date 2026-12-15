@@ -535,6 +535,10 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
 
   async function recordFailure(videoId, generation, metadata, thumbnail, prior, error) {
     const result = await recordResult(videoId, generation, metadata, thumbnail, prior, activeLiveRetryAt(error));
+    if (error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE') {
+      return { ...result, deferred: true, localQuotaDeferred: true,
+        localQuotaRetryAt: Number.isFinite(error.localQuotaRetryAt) ? error.localQuotaRetryAt : null };
+    }
     return isYouTubeQuotaError(error)
       ? { ...result, quotaBlocked: true, quotaRetryAt: youtubeQuotaRetryAt(error) }
       : result;
@@ -611,6 +615,12 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
     const thumbnailWritePending = Boolean(headline && !thumbnailDone);
     if (!metadataWritePending && !thumbnailWritePending) {
       return recordResult(videoId, generation, metadata, thumbnail, prior);
+    }
+
+    // Budget preflight is read-only and precedes every live API request.
+    // Retain the existing recheck immediately before writing.
+    if (typeof store.seoUpdatesToday === 'function' && await store.seoUpdatesToday() >= dailyLimit) {
+      return { state: 'deferred', reason: 'Daily automatic metadata and thumbnail update budget reached', deferred: true };
     }
 
     let channel;
@@ -718,6 +728,7 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
       if (result?.quotaBlocked) {
         return { processed, quotaBlocked: true, quotaRetryAt: result.quotaRetryAt };
       }
+      if (result?.localQuotaDeferred) return { processed, quotaBlocked: false, localQuotaDeferred: true, localQuotaRetryAt: result.localQuotaRetryAt };
       if (result?.deferred) break;
     }
     return { processed, quotaBlocked: false };
