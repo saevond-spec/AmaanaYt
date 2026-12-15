@@ -471,6 +471,15 @@ async function getVideoViews(videoIds) {
   return response.data.items || [];
 }
 
+async function orbitTrafficReport(startDate,endDate){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(endDate)||startDate>endDate)throw Error('Invalid Orbit dates');
+  if(!await hasAnalyticsReadAccess())throw Error('Analytics authorization required');
+  const auth=await oauthClient();
+  const analytics=google.youtubeAnalytics({version:'v2',auth});
+  const response=await analytics.reports.query({ids:'channel==UC8C-RJ78JgAYHcNzptz2r7w',startDate,endDate,metrics:'views',dimensions:'insightTrafficSourceType'});
+  return response.data?.rows||[];
+}
+
 async function googleSearchTraffic(videoId, startDate, endDate) {
   const queries = youtubeSearchReportQueries(videoId, startDate, endDate);
   if (!await hasAnalyticsReadAccess()) {
@@ -699,7 +708,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, orbitTrafficReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
