@@ -283,6 +283,14 @@ async function claimPippinDay(day){
  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_pippin_daily_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
  return r.rowCount===1;
 }
+async function claimPippinLocalHour(hour){
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}$/.test(hour))throw Error('Invalid Pippin local hour');
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_pippin_local_hour_v1',jsonb_build_object('hour',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'hour' < $1 RETURNING key",[hour]);
+ return r.rowCount===1;
+}
+const getPippinLocalReport=()=>getEncryptedState('amaana_pippin_local_report_v1');
+const savePippinLocalReport=value=>saveEncryptedState('amaana_pippin_local_report_v1',value);
 const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
 const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
 const getBloomReport=()=>getEncryptedState('amaana_bloom_report_v1');
@@ -2867,6 +2875,7 @@ module.exports = {
   claimOrbitDay, getOrbitReport, saveOrbitReport,
   claimBloomHour, getBloomReport, saveBloomReport,
   claimPippinDay, getPippinReport, savePippinReport,
+  claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
