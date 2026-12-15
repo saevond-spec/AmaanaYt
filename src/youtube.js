@@ -484,6 +484,41 @@ async function googleSearchTraffic(videoId, startDate, endDate) {
   return summarizeYoutubeSearchPerformance(traffic.data?.rows || [], details.data?.rows || []);
 }
 
+// Read one existing official reach job or provision it once after fresh owner
+// identity verification. Never consume a second channel's reporting credentials.
+async function lumenReachReport(){
+ const {TARGET,REPORT_TYPE,readBoundedCsv}=require('./lumen-reach-feedback');
+ if(!await hasAnalyticsReadAccess())return {state:'analytics_consent_required'};
+ const identity=await require('./youtube-quota').callYouTubeDataApi(store,()=>ownedChannel());
+ if(identity.id!==TARGET)return {state:'owner_identity_mismatch'};
+ const auth=await oauthClient(),reporting=google.youtubereporting({version:'v1',auth});
+ const list=await reporting.jobs.list({pageSize:50},{timeout:15000});
+ if(list.data.nextPageToken)return {state:'job_inventory_incomplete'};
+ const jobs=(list.data.jobs||[]).filter(job=>job.reportTypeId===REPORT_TYPE);
+ if(jobs.length>1)return {state:'duplicate_reporting_jobs_held'};
+ if(!jobs.length){
+  const created=await reporting.jobs.create({requestBody:{reportTypeId:REPORT_TYPE,name:'AmaanaYT Lumen reach'}},{timeout:15000});
+  return {state:created.data?.id?'report_job_created':'job_creation_unverified'};
+ }
+ const job=jobs[0];
+ const reports=await reporting.jobs.reports.list({jobId:job.id,pageSize:50},{timeout:15000});
+ if(reports.data.nextPageToken)return {state:'report_inventory_incomplete'};
+ const latest=(reports.data.reports||[]).filter(r=>r.jobId===job.id&&r.id&&r.downloadUrl&&
+   Number.isFinite(Date.parse(r.startTime))&&Date.parse(r.endTime)-Date.parse(r.startTime)===86400000)
+   .sort((a,b)=>Date.parse(b.startTime)-Date.parse(a.startTime)||Date.parse(b.createTime)-Date.parse(a.createTime))[0];
+ if(!latest)return {state:'report_pending'};
+ const url=new URL(latest.downloadUrl);
+ if(url.protocol!=='https:'||url.hostname!=='youtubereporting.googleapis.com'||url.username||url.password||url.port||
+   !url.pathname.startsWith('/v1/media/'))return {state:'report_url_held'};
+ const token=(await auth.getAccessToken()).token;
+ if(!token)return {state:'analytics_token_unavailable'};
+ const response=await fetch(url.toString(),{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
+ const csv=await readBoundedCsv(response);
+ // Reporting dates are Pacific calendar dates, including UTC offset changes.
+ const reportDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(latest.startTime));
+ return {state:'ready',csv,date:reportDay,reportId:latest.id};
+}
+
 async function videoQualityReports(videoId, startDate, endDate) {
   const queries = youtubeVideoQualityQueries(videoId, startDate, endDate);
   if (!await hasAnalyticsReadAccess()) {
@@ -699,7 +734,7 @@ async function enablePublicBroadcastAds(broadcast) {
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
   getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
-  getVideoViews, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
+  getVideoViews, googleSearchTraffic, videoQualityReports, lumenReachReport, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
   listOwnedPlaylists: playlistClient.listOwnedPlaylists,
