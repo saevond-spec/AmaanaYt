@@ -5,13 +5,13 @@ const MAIN='UC8C-RJ78JgAYHcNzptz2r7w';
 const ID='UC_test_shorts';
 const requestId='f45b8c30-7024-4e40-a3d0-d4ae83a7bd8f';
 function fixture(){
-  let connection=null,selected=ID,title='Saevond Shorts',readId=ID,privacy='private',inserts=0,refresh=true;
+  let pending=null,blocked=false,connection=null,selected=ID,title='Saevond Shorts',readId=ID,privacy='private',inserts=0,refresh=true;
   const receipts=new Map();
-  const store={getShortsConnection:async()=>connection,saveShortsConnection:async c=>{connection=c},claimShortsUpload:async(id,v)=>{if(receipts.has(id))return false;receipts.set(id,v);return true},saveShortsUpload:async(id,v)=>receipts.set(id,v)};
-  const service={channels:{list:async()=>({data:{items:[{id:selected,snippet:{title}}]}})},videos:{insert:async args=>{inserts++;assert.equal(args.requestBody.status.privacyStatus,'private');return {data:{id:'video-test'}}},list:async()=>({data:{items:[{id:'video-test',snippet:{channelId:readId},status:{privacyStatus:privacy}}]}})}};
+  const store={getPendingShortsGrant:async()=>pending,savePendingShortsGrant:async v=>{pending=v},getShortsConnection:async()=>connection,saveShortsConnection:async c=>{connection=c},claimShortsUpload:async(id,v)=>{if(receipts.has(id))return false;receipts.set(id,v);return true},saveShortsUpload:async(id,v)=>receipts.set(id,v)};
+  const service={channels:{list:async()=>{if(blocked)throw Object.assign(new Error('YouTube Data API paused'),{code:'YOUTUBE_DATA_API_QUOTA_PAUSED'});return {data:{items:[{id:selected,snippet:{title}}]}}}},videos:{insert:async args=>{inserts++;assert.equal(args.requestBody.status.privacyStatus,'private');return {data:{id:'video-test'}}},list:async()=>({data:{items:[{id:'video-test',snippet:{channelId:readId},status:{privacyStatus:privacy}}]}})}};
   const clientFactory=()=>({generateAuthUrl:o=>o,getToken:async()=>({tokens:{access_token:'fake',...(refresh?{refresh_token:'fake-refresh'}:{})}}),setCredentials:()=>{}});
   const channel=createShortsChannel({store,clientFactory,serviceFactory:()=>service,streamFactory:()=>null});
-  return {channel,receipts,select:(id,t)=>{selected=id;title=t},read:(id,p)=>{readId=id;privacy=p},disableRefresh:()=>{refresh=false},inserts:()=>inserts,getConnection:()=>connection};
+  return {channel,receipts,block:v=>{blocked=v},select:(id,t)=>{selected=id;title=t},read:(id,p)=>{readId=id;privacy=p},disableRefresh:()=>{refresh=false},inserts:()=>inserts,getConnection:()=>connection};
 }
 const payload={requestId,expectedId:ID,filePath:'fake',title:'Gaming clip',description:'Actual gameplay',madeForKids:false};
 test('separate connection starts unconnected and binds owned Shorts identity',async()=>{
@@ -36,4 +36,18 @@ test('readback mismatch retained as uncertain and not retried',async()=>{
 });
 test('reject explicit main target and missing audience',async()=>{
  const f=fixture();await f.channel.exchangeCode('code');await assert.rejects(f.channel.uploadPrivate({...payload,expectedId:MAIN}),/Explicit/);await assert.rejects(f.channel.uploadPrivate({...payload,madeForKids:undefined}),/Invalid/);assert.equal(f.inserts(),0);
+});
+
+test('quota pause preserves offline grant without enabling uploads, then verifies after reset',async()=>{
+ const f=fixture();f.block(true);assert.equal((await f.channel.exchangeCode('code')).pending,true);
+ assert.equal((await f.channel.status()).connected,false);assert.equal((await f.channel.status()).pendingVerification,true);
+ await assert.rejects(f.channel.uploadPrivate(payload),/Explicit/);
+ await assert.rejects(f.channel.verifyPending(),/paused/);assert.equal((await f.channel.status()).pendingVerification,true);
+ f.block(false);assert.equal((await f.channel.verifyPending()).channel.id,ID);
+ assert.equal((await f.channel.status()).pendingVerification,false);
+});
+test('pending wrong channel is rejected and never promoted',async()=>{
+ const f=fixture();f.select(MAIN,'Saevond');f.block(true);await f.channel.exchangeCode('code');
+ f.block(false);await assert.rejects(f.channel.verifyPending(),/main channel/);
+ assert.equal((await f.channel.status()).connected,false);assert.equal((await f.channel.status()).pendingVerification,false);
 });

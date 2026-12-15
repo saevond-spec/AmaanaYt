@@ -1429,6 +1429,9 @@ app.get('/auth/google/shorts', admin, async (req,res,next)=>{
     res.redirect(await shortsChannel.authorizationUrl(state));
   } catch(error){next(error);}
 });
+app.post('/api/youtube/shorts/verify',admin,async(_req,res,next)=>{
+  try {res.set('Cache-Control','no-store');res.json(await shortsChannel.verifyPending());}catch(error){next(error);}
+});
 app.get('/api/youtube/shorts/status',admin,async(_req,res,next)=>{
   try {res.set('Cache-Control','no-store');res.json(await shortsChannel.status());}catch(error){next(error);}
 });
@@ -1455,8 +1458,12 @@ app.get('/oauth2/callback', async (req, res, next) => {
       delete req.session.shortsOAuthState;
       if(!req.session.adminAuthenticated)return res.status(401).send('Unlock dashboard before connecting Shorts.');
       if(!req.query.code)return res.status(400).send('Google did not return an authorization code.');
-      await shortsChannel.exchangeCode(req.query.code);
-      return res.redirect('/?shorts=connected');
+      try{
+        const result=await shortsChannel.exchangeCode(req.query.code);
+        return res.redirect(result.pending?'/?shorts=pending':'/?shorts=connected');
+      }catch(error){
+        return res.redirect('/?shorts=authorization_failed');
+      }
     }
     if (!req.query.state || req.query.state !== req.session.oauthState) return res.status(400).send('Invalid OAuth state. Return to the dashboard and try connecting again.');
     if (!req.query.code) return res.status(400).send('Google did not return an authorization code.');
