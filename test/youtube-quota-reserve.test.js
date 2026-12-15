@@ -87,3 +87,23 @@ test('durable worker and global accounting use one transaction and separate key 
  assert.ok(code.indexOf("if(used+units>limit)")<code.indexOf("INSERT INTO amaana_state"));
  assert.match(code,/bot='unattributed'/);
 });
+
+test('bot denial cache avoids repeated admission reads while cheaper calls and sibling bots remain eligible',async()=>{
+ const {scopedYouTubeClient}=require('../src/youtube-quota');
+ let time=Date.parse('2026-12-16T07:55:00Z'),admissions=0;
+ const used=new Map();
+ const store={reserveYoutubeQuotaAttempt:async(date,method,bucket,units,limit,bot)=>{
+  admissions++;const key=date+':'+bot;const before=used.get(key)??(bot==='seo'&&date==='2026-12-15'?2998:0);
+  if(before+units>3000)return {admitted:false,reason:'bot_lane_reserve'};
+  used.set(key,before+units);return {admitted:true};
+ }};
+ const c=instrumentYouTubeDataApi({videos:{update:async()=>1},channels:{list:async()=>1}},store,{now:()=>time});
+ const raw={heavy:()=>c.videos.update(),light:()=>c.channels.list()};
+ const seo=scopedYouTubeClient(raw,'seo'),grove=scopedYouTubeClient(raw,'grove');
+ await assert.rejects(seo.heavy(),{localQuotaLane:'bot'});
+ await assert.rejects(seo.heavy(),{localQuotaLane:'bot'});assert.equal(admissions,1);
+ await seo.light();await seo.light();await grove.heavy();assert.equal(admissions,4);
+ await assert.rejects(seo.light(),{localQuotaLane:'bot'});
+ await assert.rejects(seo.light(),{localQuotaLane:'bot'});assert.equal(admissions,5);
+ time+=300000;await seo.heavy();assert.equal(admissions,6);
+});
