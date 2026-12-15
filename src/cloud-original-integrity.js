@@ -19,7 +19,7 @@ function createContentHasher(){
   }
  };
 }
-async function verifyCloudOriginal({candidate,bearer,fetcher=fetch}){
+async function verifyCloudOriginal({candidate,bearer,fetcher=fetch,onChunk}){
  const c=candidate;
  if(!/^[A-Za-z0-9_-]{11}$/.test(c?.videoId||'')||!/^id:[A-Za-z0-9_-]+$/.test(c.fileId||'')||typeof c.revision!=='string'||!c.revision||!/^[a-f0-9]{64}$/.test(c.contentHash||'')||!Number.isSafeInteger(c.bytes)||c.bytes<=0||c.bytes>MAX||typeof bearer!=='string'||!bearer)throw Error('Invalid candidate');
  const path='/Originals/'+c.videoId+'.mp4';
@@ -32,6 +32,7 @@ async function verifyCloudOriginal({candidate,bearer,fetcher=fetch}){
   for await(const chunk of res.body){
    received+=chunk.byteLength;if(received>c.bytes)throw Error('Unexpected media length');
    h.update(chunk);
+   if(onChunk)await onChunk(chunk);
   }
   const result=h.finish();
   if(result.bytes!==c.bytes||result.contentHash!==c.contentHash)throw Error('Media integrity mismatch');

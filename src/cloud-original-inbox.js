@@ -18,7 +18,7 @@ function selectCandidates(entries){
  }
  return [...seen.values()].filter(Boolean);
 }
-function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console}){
+function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console,video,canRender=()=>false}){
  let busy=false,next=0,report={state:'awaiting_probe',publication:false},access=null;
  async function call(url,options){
   const res=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -57,13 +57,17 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
    if(env.AMAANA_CLOUD_INTEGRITY_PROBE_ENABLED==='true'&&scoped.length&&typeof store.claimCloudIntegrityProbe==='function'){
     const candidate=scoped[0];
     const prior=await store.getCloudIntegrityReport();
-    if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash){
+    const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
+    if(renderRequested&&(!video||!await canRender()))report.integrityProbe='render_resource_gate_closed';
+    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||prior.renderProbe==='decoded_hd_preview')){
      report.integrityProbe='previously_verified';
     }else if(await store.claimCloudIntegrityProbe(new Date(now).toISOString().slice(0,10))){
      try{
-      const result=await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
+      const result=renderRequested
+       ?await require('./cloud-verified-render-probe').probeCloudRender({candidate,bearer,fetcher,video,canRender})
+       :await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
       await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
-      report.integrityProbe='storage_bytes_verified';
+      report.integrityProbe=result.renderProbe||'storage_bytes_verified';
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
    }

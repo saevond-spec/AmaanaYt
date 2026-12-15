@@ -806,7 +806,8 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
-const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store});
+const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video,
+ canRender:()=>require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0)});
 app.get('/api/cloud-originals/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudInbox.status());
 });
