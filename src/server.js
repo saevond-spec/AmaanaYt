@@ -2006,6 +2006,7 @@ store.init()
       void sentinel.run();
       void orbit.run();
       void pippin.run();
+      setTimeout(()=>void cloudInbox.run(),15000).unref();
       setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();void bloom.run();void pippin.run();void cloudInbox.run();void cloudPublication.run();void nativeClips.probe().catch(()=>console.warn('Native readiness check unavailable'));},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
