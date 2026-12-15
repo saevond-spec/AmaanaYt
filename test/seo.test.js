@@ -1345,3 +1345,36 @@ test('a lost generation claim cannot produce a success receipt or publish stale 
   assert.ok(messages.some(message=>message.includes('generation discarded because the claim changed')));
   assert.ok(!messages.some(message=>message.includes('SEO package stale-claim generated')));
 });
+
+
+test('independent keyword signals require exact source support and credible channel recurrence',async()=>{
+  const term=(phrase,score=0.8)=>({phrase,score,channelCount:3,sampleCount:4,positiveChannelCount:2});
+  const marketEvidence={observedAt:'2026-10-02T12:00:00Z',metrics:{phraseSuggestionsEligible:true},
+    terms:[term('final fight'),term('rare boss'),term('final',0.5),
+      {...term('opening'),channelCount:1},{...term('match'),positiveChannelCount:0},term('FINAL FIGHT')]};
+  let prompt;
+  const pkg=await generatePackage(source,context,{apiKey:'test',model:'independent-market-test',marketEvidence,
+    fetchImpl:async(_url,opts)=>{
+      prompt=JSON.parse(opts.body).messages[1].content;
+      return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(generated)}}]})};
+    }});
+  assert.deepEqual(pkg.evidence.independentKeywordSignals.map(row=>row.phrase),['final fight','final']);
+  assert.match(prompt,/recurrencePriority/);
+  assert.deepEqual(validatePackage(generated,source,context,null,{...marketEvidence,metrics:{phraseSuggestionsEligible:false}}).evidence.independentKeywordSignals,[]);
+});
+
+test('outlier audit preserves quantitative provenance without competitor title or publication authority',()=>{
+  const marketEvidence={observedAt:'2026-10-02T12:00:00Z',competitorInsights:{
+    basis:'same_channel_selected_search_cohort',semantics:'lifetime_average_velocity_not_current_vph_or_channel_wide_outlier_score',
+    eligible:4,outliers:[
+      {id:'other-video',title:'unverified boss victory',relativeVelocity:5,peerCount:4,lifetimeAverageViewsPerHour:50},
+      {id:'bad',relativeVelocity:100,peerCount:1,lifetimeAverageViewsPerHour:50},
+      {id:'other-video',relativeVelocity:5,peerCount:4,lifetimeAverageViewsPerHour:50}
+    ]}};
+  const pkg=validatePackage(generated,source,context,null,marketEvidence);
+  assert.deepEqual(pkg.evidence.competitorResearch.outliers,[{id:'other-video',relativeVelocity:5,peerCount:4,lifetimeAverageViewsPerHour:50}]);
+  assert.equal(pkg.evidence.competitorResearch.policy,'research_only_not_publication_evidence');
+  assert.equal(pkg.evidence.competitorResearch.observedAt,marketEvidence.observedAt);
+  assert.doesNotMatch(JSON.stringify(pkg.evidence.competitorResearch),/unverified boss victory/);
+  assert.equal(validatePackage(generated,source,context,null,{competitorInsights:{basis:'fake'}}).evidence.competitorResearch,null);
+});
