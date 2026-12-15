@@ -49,6 +49,11 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    report.queue={seoPending:safeCount(queue?.total),seoRunnable:safeCount(queue?.runnableNow),seoDeferred:safeCount(queue?.retryDeferred),seoGenerating:safeCount(queue?.generating),seoExcluded:safeCount(queue?.excluded),seoApplied:safeCount(counts?.appliedTotal),monetizationDiscovered:safeCount(inventory?.totalDiscovered),monetizedVerified:safeCount(inventory?.monetized),monetizationEligibleOff:safeCount(inventory?.eligibleOff),monetizationUnverified:safeCount(inventory?.unverified),monetizationInventoryComplete:inventory?.inventoryComplete===true};
    const resumeAt=block?block.blockedUntil+(/daily quota/i.test(block.reason||'')?60000:0):0;
    report.quotaBlockedUntil=resumeAt>now()?new Date(resumeAt).toISOString():null;
+   // Private review is local-only, bounded and separate from public dispatch.
+   if(channelWide&&typeof store.reviewPrivateCatalog==='function'){
+    try{report.privateReview=await store.reviewPrivateCatalog(TARGET,200);}
+    catch{report.privateReview={state:'audit_failed',publication:false,additionalYoutubeApiCalls:0};}
+   }
    const localDeadline=now()+LOCAL_BUDGET_MS;
    let progress=await store.offlineYoutubeProgress(TARGET);
    const summarize=p=>({target:CAMPAIGN_TARGET,prepared:p.prepared,draftsReady:p.draftsReady,noChange:p.noChange,held:p.held,remaining:Math.max(0,CAMPAIGN_TARGET-p.prepared)});
