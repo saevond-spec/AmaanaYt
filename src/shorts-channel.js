@@ -1,5 +1,6 @@
 const fs = require('fs');
 const {isYouTubeQuotaError}=require('./youtube-quota');
+const isDeferred=error=>isYouTubeQuotaError(error)||error?.code==='AMAANA_LOCAL_QUOTA_RESERVE';
 const MAIN = 'UC8C-RJ78JgAYHcNzptz2r7w';
 const SCOPES = ['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly'];
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -22,7 +23,7 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
     if(store.savePendingShortsGrant)await store.savePendingShortsGrant(null);
     try{return await verifyGrant(tokens);}
     catch(error){
-      if(!isYouTubeQuotaError(error)||!tokens.refresh_token||!store.savePendingShortsGrant)throw error;
+      if(!isDeferred(error)||!tokens.refresh_token||!store.savePendingShortsGrant)throw error;
       await store.savePendingShortsGrant({tokens,createdAt:Date.now()});
       return {pending:true};
     }
@@ -50,7 +51,7 @@ function createShortsChannel({store, clientFactory, serviceFactory, streamFactor
       await store.savePendingShortsGrant(null);
       return {connected:true,channel};
     }catch(error){
-      if(!isYouTubeQuotaError(error))await store.savePendingShortsGrant(null);
+      if(!isDeferred(error))await store.savePendingShortsGrant(null);
       throw error;
     }
   }
