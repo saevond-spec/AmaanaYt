@@ -208,3 +208,31 @@ test('Hana is checked at startup and existing cadence without adding a timer',as
  assert.equal(runs,2);assert.equal(logs.filter(x=>JSON.parse(x).event==='amaana_hana_execution_receipt').length,2);
  c.stop();
 });
+
+test('Shorts handoffs share private candidates, quota and unresolved receipts without asserting publication',()=>{
+ const {shortsHandoffs}=require('../src/bottleneck-collective');
+ const stamp=Date.parse('2026-12-15T04:25:00Z');
+ const off={checkedAt:'2026-12-15T04:24:00Z',privateReview:{total:2451,reviewed:400,shortDurationCandidates:71,longSourceCandidates:326,publication:false},uploadReconciliation:{reviewed:7},quotaBlockedUntil:'2026-12-15T08:01:00Z'};
+ const h=shortsHandoffs(off,{ready:true},stamp);
+ assert.equal(h.privateReview.reviewed,400);
+ assert.equal(h.privateReview.sourceMediaVerified,false);
+ assert.equal(h.links.find(x=>x.from===5).state,'metadata_candidates_only');
+ assert.equal(h.links.find(x=>x.from===6).state,'unresolved_uploads');
+ assert.equal(h.links.find(x=>x.from===19).state,'hold');
+ assert.equal(h.links.find(x=>x.from===3).state,'await_verified_publication');
+ assert.equal(h.publication,false);assert.equal(h.additionalExternalApiCalls,0);
+ const stale=shortsHandoffs(off,{ready:true},stamp+900001);
+ assert.equal(stale.privateReview,null);assert.equal(stale.links.find(x=>x.from===19).state,'unverified');
+ assert.equal(evaluateRole(definitions[11],{offline:off,queue:{seoRunnable:10}},stamp+900001).state,'unverified');
+});
+test('newer real SEO subtask receipt takes precedence over cached assessment dispatch',async()=>{
+ let t=Date.parse('2026-12-15T04:25:00Z');
+ const {createCollectiveSeoTasks}=require('../src/collective-seo-tasks');
+ const subtasks=createCollectiveSeoTasks({now:()=>t});
+ const c=createBottleneckCollective({japanese:{schedule(){},getState:async()=>({})},
+ monetization:{schedule(){},inventoryStatus:async()=>({})},offline:{status:()=>({})},native:{status:()=>({})},seo:{collectiveTaskStatus:subtasks.status},clock:()=>t,logger:{info(){},warn(){}}});
+ await c.status();await subtasks.run(15,async()=>({assigned:2}));
+ assert.equal((await c.status()).roles.find(r=>r.id===15).dispatch.assigned,2);
+ t+=1000;await assert.rejects(subtasks.run(15,async()=>{throw Error('fixture');}));
+ assert.equal((await c.status()).roles.find(r=>r.id===15).dispatch.state,'dispatch_failed');
+});
