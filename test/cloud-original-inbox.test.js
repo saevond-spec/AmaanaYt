@@ -47,3 +47,16 @@ test('missing Originals falls back only to direct files in confirmed dedicated a
  assert.deepEqual(paths,['/Originals','']);assert.equal(r.sourceFolder,'app_root');assert.equal(r.cachedOwnedCandidates,1);assert.equal(r.publication,false);
  assert.equal(selectCandidates([rootFile]).length,0);assert.equal(selectCandidates([rootFile],'/other').length,0);
 });
+
+test('empty Originals checks exact direct app-root files without accessing other folders',async()=>{
+ const paths=[],rootFile={...file,path_lower:'/'+file.name.toLowerCase()};
+ const store={getSeoVideo:async()=>({source:{channelId:CHANNEL,privacyStatus:'public'}}),saveCloudInboxReport:async()=>{}};
+ const fetcher=async(url,opts)=>{
+  if(url.endsWith('/token'))return {ok:true,json:async()=>({access_token:'test',expires_in:3600})};
+  const body=JSON.parse(opts.body);paths.push(body.path);assert.equal(body.recursive,false);
+  return {ok:true,json:async()=>({entries:body.path==='/Originals'?[]:[rootFile],has_more:false})};
+ };
+ const r=await createCloudInbox({store,env,fetcher,logger:{}}).run();
+ assert.deepEqual(paths,['/Originals','']);assert.equal(r.rootFallbackChecked,true);
+ assert.equal(r.sourceFolder,'app_root');assert.equal(r.cachedOwnedCandidates,1);assert.equal(r.publication,false);
+});
