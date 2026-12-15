@@ -189,3 +189,27 @@ test('playlist membership cleanup verifies owner, game scope and exact item iden
  assert.deepEqual(await client.removeVerifiedPlaylistItem({playlistId:'PL1',videoId,itemId:'item1'}),{removed:true});
  assert.equal(deletes,1);
 });
+
+
+test('Grove corroborates an empty filtered destination via full pagination',async()=>{
+ const calls=[],videoId='abcdefghijk',playlistId='PL1';
+ const row=(id,v)=>({id,snippet:{playlistId,resourceId:{videoId:v}}});
+ const client=createYouTubePlaylistClient(async()=>({playlistItems:{list:async args=>{
+  calls.push(args);
+  if(args.videoId)return {data:{items:[]}};
+  if(!args.pageToken)return {data:{nextPageToken:'p2',items:[row('unrelated','lmnopqrstuv')]}};
+  return {data:{items:[row('actual',videoId),row('duplicate',videoId)]}};
+ }}}));
+ assert.deepEqual(await client.listPlaylistItemsForVideo(playlistId,videoId,{verifyEmpty:true}),[
+  {id:'actual',playlistId,videoId},{id:'duplicate',playlistId,videoId}
+ ]);
+ assert.equal(calls.length,3);
+ assert.equal(calls[1].videoId,undefined);
+ assert.equal(calls[2].pageToken,'p2');
+});
+test('Grove rejects ambiguous destination inventory rather than trusting absence',async()=>{
+ const client=createYouTubePlaylistClient(async()=>({playlistItems:{list:async args=>args.videoId
+  ?{data:{items:[]}}:{data:{items:[{id:'bad',snippet:{playlistId:'foreign',resourceId:{videoId:'abcdefghijk'}}}]}}
+ }}));
+ await assert.rejects(client.listPlaylistItemsForVideo('PL1','abcdefghijk',{verifyEmpty:true}),/inventory identity mismatch/);
+});
