@@ -45,7 +45,13 @@ function rateCandidate(candidate, index, input, allEvidence, normalizedEvidence)
   const validOverlay = words.length >= 1 && words.length <= 4 &&
     overlay.length <= 22 && /^[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+){0,3}$/.test(overlay);
   const normalizedOverlay = normalize(overlay);
-  const grounded = validOverlay && normalizedEvidence.includes(' ' + normalizedOverlay + ' ');
+  // Do not construct a claim across field boundaries or treat an SEO tag
+  // as footage evidence. Each eligible phrase must occur in one source field.
+  const source=input.source||{},context=input.context||{},analysis=input.analysis||{};
+  const sourceFields=[source.title,source.description,context.takeaways,
+    analysis.summary,analysis.visualContext,...list(analysis.topics)];
+  const grounded = validOverlay && sourceFields.some(field=>typeof field==='string'&&
+    (' '+normalize(field)+' ').includes(' '+normalizedOverlay+' '));
 
   const wordPoints = words.length <= 2 ? 18 : words.length === 3 ? 16 : words.length === 4 ? 13 : 0;
   const lengthPoints = overlay.length <= 12 ? 12 : overlay.length <= 17 ? 10 : overlay.length <= 22 ? 7 : 0;
@@ -75,10 +81,10 @@ function rateCandidate(candidate, index, input, allEvidence, normalizedEvidence)
   const reasons = [];
   if (grounded) reasons.push('Overlay phrase is supported by the video evidence.');
   else if (!validOverlay) reasons.push('Overlay fails the four-word, 22-character, or plain-text readability check.');
-  else reasons.push('Overlay phrase is not supported by the title, description, tags, owner notes, or video analysis.');
+  else reasons.push('Overlay phrase is not supported by a single title, description, owner note or analysis field.');
   if (grounded) {
     reasons.push(words.length <= 3 ? 'Overlay is concise for small-screen viewing.' : 'Overlay uses the four-word maximum.');
-    reasons.push('The fixed white text, dark backing, and yellow accent provide a high-contrast treatment.');
+    reasons.push('The planned white text and dark backing are a contrast heuristic, not measured image quality.');
     if (specificity) reasons.push('Visual concept shares ' + Math.floor(specificity / 3) + ' grounded topic terms.');
     if (titleComplement >= 7) reasons.push('Overlay adds wording beyond the video title.');
     else if (titleComplement <= 3) reasons.push('Overlay closely repeats wording from the video title.');
