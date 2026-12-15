@@ -72,7 +72,7 @@ async function service() {
   if (!client.credentials?.refresh_token && !client.credentials?.access_token) {
     throw new Error('YouTube is not connected');
   }
-  return google.youtube({ version: 'v3', auth: client });
+  return require('./youtube-quota').instrumentYouTubeDataApi(google.youtube({ version: 'v3', auth: client }),store);
 }
 
 const playlistClient = createYouTubePlaylistClient(service);
