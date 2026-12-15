@@ -236,6 +236,24 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
     catch{report.quotaAccounting={state:'unavailable'};}
    }
    if(!report.quotaStatusKnown){report.mode='offline_local_only_quota_unknown';return;}
+   // The persisted provider pause is separate from the application's daily
+   // reserve. Use the same general bucket limit as the network admission layer.
+   // Local draft work above is unaffected.
+   if(typeof store.youtubeQuotaAttemptSummary==='function'){
+    const q=report.quotaAccounting,quota=require('./youtube-quota');
+    const rows=q?.methods;
+    const valid=q?.date===quota.youtubeQuotaDate(now())&&Array.isArray(rows)&&rows.every(r=>
+     ['general','search','upload'].includes(r?.bucket)&&Number.isSafeInteger(r.estimatedUnits)&&r.estimatedUnits>=0);
+    const general=valid?rows.filter(r=>r.bucket==='general').reduce((n,r)=>n+r.estimatedUnits,0):null;
+    if(!Number.isSafeInteger(general)){report.mode='offline_local_only_quota_unknown';return;}
+    const limit=quota.quotaAdmissionLimit('general');
+    report.localQuotaAdmission={generalEstimatedUnits:general,limit,scope:'application_attempts_only',blocked:general>=limit};
+    if(general>=limit){
+     report.localQuotaAdmission.retryAt=new Date(quota.nextYoutubeQuotaReset(now())).toISOString();
+     report.mode='offline_local_only_reserve';return;
+    }
+   }
+
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
     if(seo.scheduleOfflineBacklog())report.dispatch.push('seo_backlog');
