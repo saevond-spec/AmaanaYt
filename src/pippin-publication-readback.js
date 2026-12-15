@@ -18,20 +18,27 @@ function createPippin({store,youtube,clock=Date.now,logger=console,quotaBlock=ge
    const id=d.youtubeVideoId;
    let state='readback_unavailable',catalogState='not_checked',publicVideoId=null;
    try{
-    const live=await callApi(store,()=>youtube.getVideo(id),now);
+    const live=await callApi(store,()=>youtube.getVideoVisibility(id),now);
     const current=await store.getDraft(ID);
     if(!valid(current)||current.youtubeVideoId!==id)state='receipt_changed';
     else if(publicReceipt(live,id)){
      state='public_verified';publicVideoId=id;
-     try{
-      const catalog=await store.getSeoVideo(id);
-      catalogState=!catalog?'missing_catalog_record':catalog.source?.channelId!==CHANNEL?'catalog_channel_mismatch':catalog.source?.privacyStatus!=='public'?'catalog_visibility_mismatch':!Number.isFinite(Date.parse(catalog.source?.publishedAt||''))?'catalog_date_missing':'catalog_public_match';
-     }catch{catalogState='catalog_read_unavailable';}
     }else state=!live?'video_not_returned':live.id!==id||live.snippet?.channelId!==CHANNEL?'identity_mismatch':['private','unlisted'].includes(live.status?.privacyStatus)?'no_longer_public':'visibility_unknown';
    }catch{state='readback_unavailable';}
-   const report={state,catalogState,checkedAt:new Date(clock()).toISOString(),historicalReceipt:true,currentPublicVerified:state==='public_verified',publicVideoId,automaticBinding:false,automaticRetry:false,publication:false};
+   // Cached catalog evidence is independent of the current provider result.
+   // A cached public entry never upgrades a missing live video to public.
+   if(state!=='receipt_changed')try{
+    const current=await store.getDraft(ID);
+    if(!valid(current)||current.youtubeVideoId!==id){state='receipt_changed';publicVideoId=null;}
+    else{
+     const catalog=await store.getSeoVideo(id);
+     catalogState=!catalog?'missing_catalog_record':catalog.source?.channelId!==CHANNEL?'catalog_channel_mismatch':catalog.source?.privacyStatus!=='public'?'catalog_visibility_mismatch':!Number.isFinite(Date.parse(catalog.source?.publishedAt||''))?'catalog_date_missing':'catalog_public_match';
+    }
+   }catch{catalogState='catalog_read_unavailable';}
+   const report={state,catalogState,readbackMethod:'minimal_snippet_status',receiptVideoId:state==='receipt_changed'?null:id,checkedAt:new Date(clock()).toISOString(),historicalReceipt:true,currentPublicVerified:state==='public_verified',publicVideoId,automaticBinding:false,automaticRetry:false,publication:false};
    await store.savePippinReport(report);
-   logger.info?.(JSON.stringify({event:'amaana_pippin_publication_readback',...report}));
+   const {receiptVideoId:privateReceiptId,...publicReport}=report;
+   logger.info?.(JSON.stringify({event:'amaana_pippin_publication_readback',...publicReport}));
    return {state};
   }catch{return {state:'unavailable'};}finally{busy=false;}
  }
