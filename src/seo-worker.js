@@ -493,11 +493,12 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         }
       }
       // Existing owner-approved public SEO lane, independent of the AI provider.
-      // Stage at most three source-only packages; the normal publisher enforces
+      // Stage at most three independently verified source-only packages, even
+      // when the model provider is healthy; conserve generation quota for footage.
+      // The normal publisher enforces
       // ownership, complete catalog, duplicate checks, live freshness and daily budget.
       if (publisher && autoPublishEnabled && metadataPeerCatalogComplete &&
           env.AMAANA_FULL_PUBLIC_DRAIN==='true' && state.enabled!==false &&
-          Date.parse(state.providerBlockedUntil || '')>Date.now() &&
           typeof store.listLocalDescriptionCandidates==='function' &&
           typeof store.stageLocalDescriptionPackage==='function') {
         try {
