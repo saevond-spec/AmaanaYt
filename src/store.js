@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { hasProtectedPublication, isPlaceholderTestTitle } = require('./gameplay-intake-guard');
 const { Pool } = require('pg');
-const { prioritizeSeoAutoCandidates } = require('./seo-priority');
+const { prioritizeSeoAutoCandidates, prioritizeWithCreativeSlot } = require('./seo-priority');
 const { trendPrioritySql,activeRows,snapshot }=require('./vidiq-trend-priority');
 const SEO_AUTOPILOT_VERSION = require('./seo-autopilot-version');
 const ribbonBluesky = require('./ribbon-bluesky-intent-store');
@@ -2787,8 +2787,26 @@ async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILO
       generated_at AS "generatedAt",
       source->>'publishedAt' AS "publishedAt",
       CASE WHEN source->>'viewCount' ~ '^[0-9]+$'
-        THEN source->>'viewCount' ELSE NULL END AS "viewCount"
-    FROM amaana_seo_packages
+        THEN source->>'viewCount' ELSE NULL END AS "viewCount",
+      source->>'title' AS title, source->>'channelId' AS "channelId",
+      ($3::boolean AND status='ready' AND source->>'channelId'='UC8C-RJ78JgAYHcNzptz2r7w'
+       AND CASE WHEN source->>'viewCount' ~ '^[0-9]{1,16}$' THEN (source->>'viewCount')::numeric>=1000 ELSE FALSE END
+       AND COALESCE(auto_result->>'thumbnailState','')<>'applied'
+       AND (auto_result IS NULL OR (auto_result->>'packageGeneratedAt')::timestamptz IS DISTINCT FROM generated_at
+         OR auto_result->>'thumbnailState' IS NULL OR auto_result->>'thumbnailState'='retry'
+         OR (auto_result->>'thumbnailState'='skipped' AND COALESCE(auto_result->>'thumbnailReason','') ~ '^Creative thumbnail held: review_(budget_deferred|budget_unavailable|budget_or_claim_blocked)$'
+         AND (auto_result->>'at')::timestamptz<=NOW()-INTERVAL '24 hours'))
+       AND NOT EXISTS(SELECT 1 FROM amaana_offline_gemma_jobs g
+        WHERE g.channel_id='UC8C-RJ78JgAYHcNzptz2r7w' AND g.video_id=p.video_id
+         AND g.fingerprint='lumen-v2:'||md5(jsonb_build_array(p.source->'title',p.source->'channelId',p.source->'privacyStatus')::text))
+       AND NOT EXISTS(SELECT 1 FROM amaana_thumbnail_intents i WHERE i.channel_id='UC8C-RJ78JgAYHcNzptz2r7w'
+        AND i.video_id=p.video_id AND i.state IN ('claimed','accepted','uncertain'))
+       AND (SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')<2
+        AND COUNT(*) FILTER(WHERE (fingerprint LIKE 'lumen-v1:%' OR fingerprint LIKE 'lumen-v2:%') AND claimed_at>=NOW()-INTERVAL '24 hours')=0
+        AND COUNT(*) FILTER(WHERE state IN ('provider_400','provider_401','provider_403','provider_404') AND claimed_at>=NOW()-INTERVAL '24 hours'
+          OR state IN ('provider_429','provider_503','provider_error') AND claimed_at>=NOW()-INTERVAL '1 hour')=0
+        FROM amaana_offline_gemma_jobs WHERE channel_id='UC8C-RJ78JgAYHcNzptz2r7w')) AS "thumbnailReviewEligible"
+    FROM amaana_seo_packages p
     WHERE status IN ('ready', 'needs_review')
       AND source->>'privacyStatus' = 'public'
       AND generated_at IS NOT NULL
@@ -2810,8 +2828,9 @@ async function listSeoAutoCandidates(limit = 20, autopilotVersion = SEO_AUTOPILO
           AND COALESCE(auto_result->>'thumbnailReason','') ~ '^Creative thumbnail held: review_(budget_deferred|budget_unavailable|budget_or_claim_blocked)$'
           AND (auto_result->>'at')::timestamptz <= NOW() - INTERVAL '24 hours')
         OR (auto_result->>'thumbnailState' = 'retry' AND (auto_result->>'at')::timestamptz < NOW() - INTERVAL '1 hour'))
-    ORDER BY generated_at ASC NULLS LAST, video_id ASC`, [autopilotVersion, catalogComplete === true]);
-  return prioritizeSeoAutoCandidates(result.rows, limit);
+    ORDER BY generated_at ASC NULLS LAST, video_id ASC`, [autopilotVersion, catalogComplete === true, process.env.AMAANA_GEMMA_WORKERS==='true' &&
+    Boolean(process.env.AMAANA_GEMMA_API_KEY||(String(process.env.SEO_AI_BASE_URL||'').startsWith('https://generativelanguage.googleapis.com/')?process.env.SEO_AI_API_KEY:null))]);
+  return prioritizeWithCreativeSlot(result.rows, limit);
 }
 
 async function seoUpdatesToday() {
