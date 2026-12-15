@@ -14,12 +14,24 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
   let running = false;
   let lastRun = 0;
   let authorizationBlocked = false;
+  let localReserveUntil = 0;
   let lastResult = { enabled, checkedAt: null, publicBroadcasts: 0, enabledNow: 0,
     ineligible: 0, unknown: 0, alreadyOn: 0, authorizationBlocked: false, quotaBlocked: false,
     quotaBlockedUntil: null, errors: [] };
 
+  function deferLocalReserve(error,result) {
+    if(error?.code!=='AMAANA_LOCAL_QUOTA_RESERVE'||error.localQuotaLane||
+      !/^Amaana general quota reserve reached/.test(String(error.message||''))||
+      !Number.isFinite(error.localQuotaRetryAt)||error.localQuotaRetryAt<=Date.now())return false;
+    localReserveUntil=Math.max(localReserveUntil,error.localQuotaRetryAt);
+    result.localQuotaDeferred=true;
+    result.localQuotaRetryAt=new Date(localReserveUntil).toISOString();
+    logger.info?.('Public live monetization deferred by local general reserve until '+result.localQuotaRetryAt);
+    return true;
+  }
+
   async function run() {
-    if (!enabled || running || authorizationBlocked) return { ...lastResult, authorizationBlocked };
+    if (!enabled || running || authorizationBlocked || Date.now()<localReserveUntil) return { ...lastResult, authorizationBlocked };
     running = true;
     let existingBlock;
     try { existingBlock = await getYouTubeDataApiQuotaBlock(store); }
@@ -78,6 +90,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
           enabledIds.push(broadcast.id);
           logger.info?.(`Ads enabled for eligible public YouTube broadcast ${broadcast.id}`);
         } catch (error) {
+          if(deferLocalReserve(error,result))break;
           const apiError = error.response?.data?.error;
           const reason = apiError?.errors?.[0]?.reason;
           const detail = `${error.response?.status || error.code || ''} ${reason || ''} ${apiError?.message || error.message}`.trim();
@@ -103,18 +116,20 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
       }
       logger.info?.(`Public live monetization scan: ${result.publicBroadcasts} public, ` +
         `${result.enabledNow} enabled, ${result.alreadyOn} already on, ${result.ineligible} ineligible, ${result.unknown} unknown`);
-      if (inventory && !authorizationBlocked && !result.quotaBlocked) {
+      if (inventory && !authorizationBlocked && !result.quotaBlocked && !result.localQuotaDeferred) {
         try {
           const coverage = await inventory.step(channel, broadcasts, enabledIds);
           if (coverage) logger.info?.('Channel monetization coverage: ' + JSON.stringify(coverage));
         }
         catch (error) {
+          if(deferLocalReserve(error,result))return result;
           if (isYouTubeAuthorizationError(error)) authorizationBlocked = true;
           logger.warn?.('Channel monetization inventory paused; see owner dashboard');
         }
       }
       return result;
     } catch (error) {
+      if(deferLocalReserve(error,result))return result;
       result.errors.push(String(error.message).slice(0, 180));
       const quotaBlock = error.youtubeDataApiQuotaBlock ||
         (isYouTubeQuotaError(error) ? await recordYouTubeDataApiQuotaBlock(store, error) : null);
@@ -138,7 +153,7 @@ function createMonetizationWorker({ store, youtube, env = process.env, logger = 
   }
 
   function schedule(force = false) {
-    if (!enabled || running || authorizationBlocked || !force && Date.now() - lastRun < 5 * 60 * 1000) return;
+    if (!enabled || running || authorizationBlocked || Date.now()<localReserveUntil || !force && Date.now() - lastRun < 5 * 60 * 1000) return;
     setImmediate(() => { run().catch((error) => logger.warn?.('Live monetization failed:', error.message)); });
   }
 
