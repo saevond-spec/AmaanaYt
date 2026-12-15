@@ -251,6 +251,16 @@ const getMonetizationInventory = () => getEncryptedState('channel_monetization_i
 
 const saveTokens = (tokens) => saveEncryptedState('youtube_tokens', tokens);
 const getTokens = () => getEncryptedState('youtube_tokens');
+// Sentinel is a dedicated AmaanaYT public reputation monitor. Its daily admission
+// is atomic across restarts and overlapping instances; no other project state.
+async function claimSentinelDay(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid Sentinel day');
+  await init();
+  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_sentinel_daily_admission_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+  return r.rowCount===1;
+}
+const getSentinelReport=()=>getEncryptedState('amaana_sentinel_report_v1');
+const saveSentinelReport=value=>saveEncryptedState('amaana_sentinel_report_v1',value);
 const getShortsConnection = () => getEncryptedState('youtube_shorts_connection_v1');
 const getPendingShortsGrant = () => getEncryptedState('youtube_shorts_pending_grant_v1');
 async function claimShortsRecoveryAttempt(grantAt,now,intervalMs,maxAttempts){
@@ -2770,6 +2780,7 @@ async function reserveRibbonBlueskyIntent({accountDid,videoId,enabled=false,owne
 }
 
 module.exports = {
+  claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
   init,

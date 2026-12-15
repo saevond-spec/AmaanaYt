@@ -806,6 +806,14 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
+const sentinel=require('./sentinel-reputation').createSentinel({store});
+app.get('/api/sentinel/status',admin,async(_req,res,next)=>{
+  try{res.set('Cache-Control','no-store');res.json(await sentinel.status());}catch(error){next(error);}
+});
+app.get('/sentinel',admin,(_req,res)=>{
+  res.set('Cache-Control','no-store');
+  res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentinel reputation watch</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Sentinel · Saevond reputation watch</h1><p>Daily public-source checks. Findings are unverified keyword signals, not established facts. Unavailable sources do not establish absence of mentions.</p><p><a href="/api/sentinel/status">Read latest reputation report and source links</a> · <a href="/">AmaanaYT dashboard</a></p></main></body></html>');
+});
 app.get('/api/collective/status', admin, async (_req, res, next) => {
   try { res.set('Cache-Control', 'no-store'); res.json(await bottleneckCollective.status()); } catch (error) { next(error); }
 });
@@ -1920,7 +1928,8 @@ store.init()
         }
       };
       void recoverShorts();
-      setInterval(()=>void recoverShorts(),5*60*1000).unref();
+      void sentinel.run();
+      setInterval(()=>{void recoverShorts();void sentinel.run();},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
