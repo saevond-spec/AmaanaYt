@@ -1444,9 +1444,11 @@ async function loadMonetizationQueue(offset=0) {
   const list=document.querySelector('#monetizationQueue'), summary=document.querySelector('#monetizationQueueSummary'),next=document.querySelector('#monetizationQueueNext');
   if(!list||!summary||!next)return;
   try{
-    const page=await api('/api/monetization/studio-queue?offset='+encodeURIComponent(offset)+'&limit=25');
+    const group=document.querySelector('#monetizationQueueGroup')?.value||'all';
+    const page=await api('/api/monetization/studio-queue?offset='+encodeURIComponent(offset)+'&limit=25&group='+encodeURIComponent(group));
+    if(group!==(document.querySelector('#monetizationQueueGroup')?.value||'all'))return;
     list.replaceChildren();
-    summary.textContent=page.total+' discovered public videos need Studio verification or action'+(page.inventoryComplete?'.':' (inventory incomplete).')+' No unknown video is assumed eligible.';
+    summary.textContent=page.total+' in this group; '+page.allPending+' total pending Studio verification or action'+(page.inventoryComplete?'.':' (inventory incomplete).')+' Unknown does not mean eligible or off.';
     for(const row of page.items){
       const li=document.createElement('li'), link=document.createElement('a');
       if(!/^[A-Za-z0-9_-]{11}$/.test(row.videoId))continue;
@@ -1458,6 +1460,7 @@ async function loadMonetizationQueue(offset=0) {
     monetizationQueueNextOffset=page.nextOffset;next.hidden=page.nextOffset===null;
   }catch(error){list.replaceChildren();next.hidden=true;summary.textContent='Studio action queue unavailable.';}
 }
+document.querySelector('#monetizationQueueGroup')?.addEventListener('change',()=>{monetizationQueueNextOffset=null;loadMonetizationQueue(0);});
 document.querySelector('#monetizationQueueNext')?.addEventListener('click',()=>{if(monetizationQueueNextOffset!==null)loadMonetizationQueue(monetizationQueueNextOffset);});
 document.querySelector('#monetizationRefresh')?.addEventListener('click', loadMonetizationStatus);
 document.querySelector('#monetizationScan')?.addEventListener('click', async (event) => {
