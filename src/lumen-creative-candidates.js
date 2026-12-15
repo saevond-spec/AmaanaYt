@@ -40,14 +40,14 @@ async function renderCreativeCandidates({plan,headline,language,sourceQuality,in
     for(const file of files)samples.push(await screenSample(file));
     localScreen=require('./thumbnail-local-screen').screenCandidates(source,samples);
    }catch{
-    localScreen={reviewEligible:false,ratings:[],method:'decoded_rgb64x36_screen_v1',state:'sample_unavailable',publicationAuthorized:false};
+    localScreen={reviewEligible:false,ratings:[],method:'decoded_rgb64x36_screen_v2',state:'sample_unavailable',publicationAuthorized:false};
    }
   }
   const result=localScreen&&!localScreen.reviewEligible?{state:'local_screen_held',review:null}:
    reviewCandidates?await reviewCandidates(receipts,files):null;
   const selectedIndex=reviewCandidates?result?.review?.selectedIndex:null;
   const candidate=selectedIndex==null?null:receipts[selectedIndex];
-  const approval=result?.state==='lumen_advice_ready'&&candidate&&(!localScreen||localScreen.ratings.some(r=>r.index===selectedIndex&&r.passed))&&
+  const approval=result?.state==='lumen_advice_ready'&&candidate&&(!localScreen||localScreen.ratings.some(r=>r.index===selectedIndex&&r.comparisonEligible))&&
    result.review.ratings?.some(r=>r.index===selectedIndex&&r.passed===true&&r.sha256===candidate.sha256);
   const winner=reviewCandidates||screenSample?(approval?selectedIndex:null):0;
   if(winner!==null)await fs.copyFile(files[winner],outputPath);
