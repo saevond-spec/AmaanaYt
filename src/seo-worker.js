@@ -84,6 +84,13 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   // Explicit, bounded owner-content review; shares the existing analysis slot and provider cooldown.
   let reviewedTarget = null;
   let nextTargetReviewAt = 0;
+  function needsGameplayHighlightRefresh(cached, source) {
+    return Boolean(cached?.analysis && typeof cached.analysis === 'object' &&
+      !Object.hasOwn(cached.analysis, 'gameplayHighlights') &&
+      source?.channelId === 'UC8C-RJ78JgAYHcNzptz2r7w' && source?.privacyStatus === 'public' &&
+      Number.isFinite(source.durationSeconds) && source.durationSeconds >= 5 && source.durationSeconds <= 1200 &&
+      typeof store.saveGameplayHighlightRefresh === 'function');
+  }
   function reportTargetReview(videoId, analysis) {
     if (!analysis || !analysis.model || typeof analysis.summary !== 'string') return false;
     logger.info?.(JSON.stringify({ event: 'amaana_youtube_content_review', videoId,
@@ -92,6 +99,8 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
       visualContext: String(analysis.visualContext || '').slice(0, 700),
       moments: (Array.isArray(analysis.moments) ? analysis.moments : []).slice(0, 8)
         .map(m => ({time: String(m.time || '').slice(0, 12), detail: String(m.detail || '').slice(0, 180), approximate: true})),
+      approximateGameplayHighlightCount: Array.isArray(analysis.gameplayHighlights) ? analysis.gameplayHighlights.length : null,
+      gameplayHighlightModel: analysis.gameplayHighlightRefresh?.model || (Array.isArray(analysis.gameplayHighlights) ? analysis.model : null),
       clipTimestampsVerified: false, rendered: false }));
     reviewedTarget = videoId;
     return true;
@@ -147,7 +156,9 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     }
     try {
       const cached = await store.getVideoAnalysis(id);
-      if (cached?.analysis) {
+      const refreshGameplay = job.ownerContentReview === true && job.refreshGameplayEvidence === true &&
+        needsGameplayHighlightRefresh(cached, job.source);
+      if (cached?.analysis && !refreshGameplay) {
         logger.info?.(`analysis_skipped ${id}: cached`);
         return cached.analysis;
       }
@@ -180,7 +191,16 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         beforeRequest: beforeAiRequest,
         ...(sleep ? { sleep } : {})
       });
-      await store.saveVideoAnalysis(id, analysis, analysis.model);
+      // Enrich only the existing owner-review record; retain the original SEO analysis and timestamps.
+      let savedAnalysis = analysis;
+      if (refreshGameplay) {
+        savedAnalysis = await store.saveGameplayHighlightRefresh(id, analysis, analysis.model);
+        if (!savedAnalysis) return null;
+        logger.info?.(JSON.stringify({event:'amaana_lens_gameplay_refresh',videoId:id,
+          highlights:savedAnalysis.gameplayHighlights.length,sourcePlatform:'youtube',sourceMediaVerified:false,publication:false}));
+      } else {
+        await store.saveVideoAnalysis(id, analysis, analysis.model);
+      }
       logger.info?.(`analysis_completed ${id}: model=${analysis.model}`);
       if (state.videoAnalysisBlockedUntil || state.consecutiveAnalysis503s) {
         state.videoAnalysisBlockedUntil = null;
@@ -188,7 +208,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         state.videoAnalysisProviderError = null;
         await store.saveSeoSyncState(state);
       }
-      return analysis;
+      return savedAnalysis;
     } catch (error) {
       const providerDetail = [error.providerCode, error.providerMessage].filter(Boolean).join(': ');
       logger.warn?.(`analysis_failed ${id}: ${error.status ? 'HTTP ' + error.status : error.message}` +
@@ -602,8 +622,10 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
           if (live?.snippet?.channelId === channel.id && live?.status?.privacyStatus === 'public' &&
               (!live.snippet.liveBroadcastContent || live.snippet.liveBroadcastContent === 'none')) {
             const cached = await store.getVideoAnalysis(targetId);
-            if (!reportTargetReview(targetId, cached?.analysis)) {
-              candidates = [{videoId: targetId, source: normalizeSource(live), ownerContentReview: true},
+            const source = normalizeSource(live);
+            const refreshGameplayEvidence = needsGameplayHighlightRefresh(cached, source);
+            if (refreshGameplayEvidence || !reportTargetReview(targetId, cached?.analysis)) {
+              candidates = [{videoId: targetId, source, ownerContentReview: true, refreshGameplayEvidence},
                 ...(candidates || []).filter(item => item.videoId !== targetId)];
             }
           } else {
