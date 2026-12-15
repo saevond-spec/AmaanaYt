@@ -110,7 +110,16 @@ function recentSeoDraft(source={},context={},analysis=null){
  const tags=base.proposal?.tags||source.tags;
  if(Buffer.byteLength(desc,'utf8')>5000||tags.length>30||tags.some(t=>typeof t!=='string'||!t.trim()||/[\u0000-\u001f\u007f]/u.test(t))||youtubeTagCharacters(tags)>500)return fail('source_constraints');
  const topicTerms=new Set(tokens(title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
- if(topicTerms.size<2)return fail('insufficient_topic_evidence');
+ // A fully corroborated numbered edition is sufficient for an exact
+ // segment permutation, but does not authorize description generation.
+ if(topicTerms.size<2){
+  const editionTitle=optimizeTitle(source,context,analysis);
+  if(editionTitle?.objective!=='corroborated_numbered_game_alias_frontloading')return fail('insufficient_topic_evidence');
+  return {version:7,titleRefinementVersion:1,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+   proposal:{title:editionTitle.title,description:desc,tags},
+   evidence:{descriptionOrigin:null,ownerKeywordReordered:false,titleOptimization:editionTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
+   automaticPublication:false};
+ }
  // Only verbatim owner-authored sentences may introduce new descriptive claims.
  // Existing description facts can be moved forward, never invented or removed.
  const preflight=localMetadataPreflight(source,context);
