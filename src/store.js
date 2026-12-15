@@ -291,6 +291,14 @@ async function claimPippinLocalHour(hour){
 }
 const getPippinLocalReport=()=>getEncryptedState('amaana_pippin_local_report_v1');
 const saveCloudInboxReport=value=>saveEncryptedState('amaana_cloud_original_inbox_v1',value);
+const getCloudIntegrityReport=()=>getEncryptedState('amaana_cloud_integrity_v1');
+const saveCloudIntegrityReport=value=>saveEncryptedState('amaana_cloud_integrity_v1',value);
+async function claimCloudIntegrityProbe(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Invalid integrity probe day');
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_cloud_integrity_day_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
+ return r.rowCount===1;
+}
 const savePippinLocalReport=value=>saveEncryptedState('amaana_pippin_local_report_v1',value);
 const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
 const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
@@ -2877,7 +2885,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
-  saveCloudInboxReport,
+  saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
