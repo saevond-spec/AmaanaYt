@@ -1044,7 +1044,8 @@ async function youtubeQuotaAttemptSummary(date){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid quota date');
  await init();
  const r=await pool.query(`SELECT split_part(key,':',3) AS method,value->>'bucket' AS bucket,(value->>'attempts')::integer AS attempts,(value->>'estimatedUnits')::integer AS "estimatedUnits" FROM amaana_state WHERE key LIKE $1 ORDER BY (value->>'estimatedUnits')::integer DESC`,['youtube_quota_attempt:'+date+':%']);
- return {date,methods:r.rows,scope:'application_attempts_only',authoritativeGoogleUsage:false};
+ const bots=await pool.query(`SELECT value->>'bot' AS bot,value->>'bucket' AS bucket,(value->>'attempts')::integer AS attempts,(value->>'estimatedUnits')::integer AS "estimatedUnits" FROM amaana_state WHERE key LIKE $1 ORDER BY value->>'bot',value->>'bucket'`,['youtube_bot_quota:'+date+':%']);
+ return {date,methods:r.rows,bots:bots.rows.map(row=>({...row,limit:require('./youtube-quota').botQuotaLimit(row.bucket)})),scope:'application_attempts_only',authoritativeGoogleUsage:false};
 }
 
 async function getYoutubeDataApiQuotaBlock() {
