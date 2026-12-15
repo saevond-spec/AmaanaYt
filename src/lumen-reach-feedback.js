@@ -63,8 +63,18 @@ async function runLumenReachFeedback({store,youtube,channelId,now=Date.now}){
   if(result.state!=='ready')return {...report,state:result.state};
   const rows=parseReachReport(result.csv,targets);
   if(rows.some(r=>r.date!==result.date))throw Error('Reach report date mismatch');
+  let watchTimeSamples=0;
+  if(rows.length&&typeof youtube.lumenReachWatchTime==='function'){
+   const sample=rows.slice().sort((a,b)=>b.impressions-a.impressions||a.videoId.localeCompare(b.videoId))[0];
+   try{
+    const watch=await youtube.lumenReachWatchTime(sample.videoId,sample.date);
+    if(watch?.scope==='all_traffic'&&['views','watchTimeMinutes','averageViewDurationSeconds'].every(k=>Number.isFinite(watch[k])&&watch[k]>=0)){
+     sample.watchTime=watch;watchTimeSamples=1;
+    }
+   }catch{}
+  }
   const saved=await store.saveLumenReachRows(TARGET,rows,result.reportId);
-  return {...report,state:'observed',saved,...summarizeReach(rows)};
+  return {...report,state:'observed',saved,watchTimeSamples,...summarizeReach(rows)};
  }catch(error){return {...report,state:[401,403,429].includes(Number(error.status))?'provider_'+error.status:'report_unavailable'};}
 }
 module.exports={TARGET,REPORT_TYPE,MAX_BYTES,day,parseReachReport,summarizeReach,readBoundedCsv,runLumenReachFeedback};
