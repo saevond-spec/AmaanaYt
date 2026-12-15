@@ -807,8 +807,9 @@ app.get('/api/youtube/status', admin, async (_req, res, next) => {
 app.get('/api/offline-youtube/status', admin, (_req, res) => { res.set('Cache-Control','no-store'); res.json(offlineYoutubeWorker.status()); });
 
 const sentinel=require('./sentinel-reputation').createSentinel({store});
+const sentinelYoutube=require('./sentinel-youtube').createSentinelYoutube({store,youtube});
 app.get('/api/sentinel/status',admin,async(_req,res,next)=>{
-  try{res.set('Cache-Control','no-store');res.json(await sentinel.status());}catch(error){next(error);}
+  try{res.set('Cache-Control','no-store');res.json({...await sentinel.status(),youtube:await sentinelYoutube.status()});}catch(error){next(error);}
 });
 app.get('/sentinel',admin,(_req,res)=>{
   res.set('Cache-Control','no-store');
@@ -1929,7 +1930,8 @@ store.init()
       };
       void recoverShorts();
       void sentinel.run();
-      setInterval(()=>{void recoverShorts();void sentinel.run();},5*60*1000).unref();
+      void sentinelYoutube.run();
+      setInterval(()=>{void recoverShorts();void sentinel.run();void sentinelYoutube.run();},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
