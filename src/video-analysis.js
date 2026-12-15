@@ -119,13 +119,22 @@ Moment times are approximate suggestions for human review, never verified chapte
       continue;
     }
     if (index) await sleep([1000, 5000, 15000][index - 1] + Math.floor(random() * 1001));
-    let response = await send(requestedModel);
-    if (response.status === 429) {
-      const { retryAfterMs } = retryAfterDetails(response);
-      if (retryAfterMs <= 60000) {
-        await sleep(retryAfterMs);
-        response = await send(requestedModel);
+    let response;
+    try {
+      response = await send(requestedModel);
+      if (response.status === 429) {
+        const { retryAfterMs } = retryAfterDetails(response);
+        if (retryAfterMs <= 60000) {
+          await sleep(retryAfterMs);
+          response = await send(requestedModel);
+        }
       }
+    } catch (error) {
+      // Admission/quota errors must propagate; only transport aborts/timeouts are retryable.
+      if (!['TimeoutError', 'AbortError'].includes(error?.name)) throw error;
+      circuitBreaker.record(requestedModel, 503);
+      lastResponse = { ok: false, status: 503 };
+      continue;
     }
     circuitBreaker.record(requestedModel, response.status);
     if (response.status === 503) { lastResponse = response; continue; }
