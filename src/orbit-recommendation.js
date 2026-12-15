@@ -4,7 +4,7 @@ const CHANNEL='UC8C-RJ78JgAYHcNzptz2r7w';
 function summarize(rows){
  if(!Array.isArray(rows)||rows.length>100)throw Error('Invalid traffic report');
  if(!rows.length)return null;
- const counts={suggested:0,homepageAndSubscriptions:0,shortsFeed:0};let total=0;
+ const counts={suggested:null,homepageAndSubscriptions:null,shortsFeed:null};let total=0;
  const seen=new Set();
  for(const row of rows){
   if(!Array.isArray(row)||typeof row[0]!=='string'||seen.has(row[0]))throw Error('Invalid traffic row');
@@ -22,6 +22,7 @@ function compare(current,previous){
  if(!current||!previous)return null;
  return Object.fromEntries(['suggested','homepageAndSubscriptions','shortsFeed'].map(k=>{
   const a=current[k],b=previous[k];
+  if(a===null||b===null)return [k,{current:a,previous:b,change:null,relativeChange:null,state:'not_reported'}];
   return [k,{current:a,previous:b,change:a-b,relativeChange:b>=30?(a-b)/b:null,
    state:a+b<100?'insufficient_volume':a===b?'unchanged':a>b?'increased':'decreased'}];
  }));
