@@ -403,46 +403,50 @@ function thumbnailDimensions(sourceWidth, sourceHeight) {
   return { width: outputWidth, height: Math.round(outputWidth * 9 / 16) };
 }
 
-function thumbnailOverlay(headline, width = 1280, height = 720) {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
-    throw new Error('Thumbnail overlay dimensions must be positive integers');
+// Keep headline text away from the bottom-right duration badge. Use the
+// largest feasible one- or two-line layout in a bounded left-aligned panel.
+// This is geometric readability, not a prediction of clicks or visual appeal.
+function thumbnailTextLayout(headline,width=1280,height=720){
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<120||height<90)throw Error('Invalid thumbnail layout dimensions');
+ const text=thumbnailHeadline(headline),words=text.split(' ');
+ const margin=Math.ceil(width*.05),right=Math.floor(width*.78),available=right-margin;
+ const maxPanel=Math.floor(height*.30),pad=Math.max(2,Math.round(height*.025));
+ const options=[[text]];
+ for(let i=1;i<words.length;i++)options.push([words.slice(0,i).join(' '),words.slice(i).join(' ')]);
+ const layouts=options.map(lines=>{
+  const maxChars=Math.max(...lines.map(l=>l.length));
+  const scale=Math.floor(Math.min(available/(maxChars*6),
+    (maxPanel-pad*2)/(lines.length*7+(lines.length-1)*2),width/100));
+  return {lines,scale};
+ }).filter(x=>x.scale>=1).sort((a,b)=>b.scale-a.scale||a.lines.length-b.lines.length);
+ if(!layouts.length)throw Error('Thumbnail headline does not fit safe area');
+ const {lines,scale}=layouts[0],textHeight=(lines.length*7+(lines.length-1)*2)*scale;
+ const panelHeight=textHeight+pad*2,panelY=height-panelHeight-Math.ceil(height*.045);
+ return {lines,scale,x:margin,y:panelY+pad,panelY,panelHeight,
+  panelWidth:right,margin,available,glyphHeight:7*scale,
+  mobileGlyphHeightAt320:7*scale*320/width,compositionVersion:2};
+}
+function thumbnailOverlay(headline,width=1280,height=720){
+ const layout=thumbnailTextLayout(headline,width,height);
+ const pixels=Buffer.alloc(width*height*4);
+ const {lines,scale,x,y,panelY,panelHeight,panelWidth}=layout;
+ fillRect(pixels,width,height,0,panelY,panelWidth,panelHeight,[0,0,0,210]);
+ fillRect(pixels,width,height,0,panelY,Math.max(1,Math.round(width*.009)),panelHeight,[255,214,0,255]);
+ const outlineWidth=Math.max(1,Math.round(scale*.15));
+ for(let i=0;i<lines.length;i++){
+  let left=x;
+  for(const character of lines[i]){
+   const glyph=THUMBNAIL_GLYPHS[character];
+   if(glyph)for(let row=0;row<glyph.length;row++)for(let col=0;col<glyph[row].length;col++){
+    if(glyph[row][col]!=='1')continue;
+    const gx=left+col*scale,gy=y+i*9*scale+row*scale;
+    fillRect(pixels,width,height,gx-outlineWidth,gy-outlineWidth,scale+2*outlineWidth,scale+2*outlineWidth,[0,0,0,255]);
+    fillRect(pixels,width,height,gx,gy,scale,scale,[255,255,255,255]);
+   }
+   left+=6*scale;
   }
-  const pixels = Buffer.alloc(width * height * 4);
-  const bandHeight = Math.round(height * 170 / 720);
-  const bandY = height - bandHeight;
-  const accentWidth = Math.max(1, Math.round(width * 18 / 1280));
-  fillRect(pixels, width, height, 0, bandY, width, bandHeight, [0, 0, 0, 210]);
-  fillRect(pixels, width, height, 0, bandY, accentWidth, bandHeight, [255, 214, 0, 255]);
-
-  const text = thumbnailHeadline(headline);
-  const widthScale = width / 1280;
-  const minScale = Math.max(1, Math.round(8 * widthScale));
-  const maxScale = Math.max(minScale, Math.round(10 * widthScale));
-  const scale = Math.max(minScale, Math.min(maxScale,
-    Math.floor(width * 0.875 / (Math.max(1, text.length) * 6))));
-  const textWidth = text.length * 6 * scale;
-  let x = Math.floor((width - textWidth) / 2);
-  const y = bandY + Math.floor((bandHeight - 7 * scale) / 2);
-  const outlineWidth = Math.max(1, Math.round(2 * widthScale));
-  const white = [255, 255, 255, 255];
-  const outline = [0, 0, 0, 255];
-  for (const character of text) {
-    const glyph = THUMBNAIL_GLYPHS[character];
-    if (glyph) {
-      for (let row = 0; row < glyph.length; row += 1) {
-        for (let column = 0; column < glyph[row].length; column += 1) {
-          if (glyph[row][column] !== '1') continue;
-          const left = x + column * scale;
-          const top = y + row * scale;
-          fillRect(pixels, width, height, left - outlineWidth, top - outlineWidth,
-            scale + 2 * outlineWidth, scale + 2 * outlineWidth, outline);
-          fillRect(pixels, width, height, left, top, scale, scale, white);
-        }
-      }
-    }
-    x += 6 * scale;
-  }
-  return pngImage(width, height, pixels);
+ }
+ return pngImage(width,height,pixels);
 }
 
 async function createThumbnail(inputPath, outputPath, { timestampSeconds = 0, headline } = {}) {
@@ -576,4 +580,4 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline}=
 module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
-  thumbnailDimensions, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
+  thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource };
