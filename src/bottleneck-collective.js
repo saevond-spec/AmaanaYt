@@ -339,8 +339,10 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   logger.info?.(JSON.stringify({event:'amaana_shorts_handoffs',...handoffs}));
   const roles=definitions.map(d=>({...evaluateRole(d,snap,clock()),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
   const reasoning=require('./evidence-reasoning').councilReasoning(snap,clock());
+  const adaptive=require('./adaptive-reasoning').adaptiveReasoning(reasoning,snap,clock());
+  logger.info?.(JSON.stringify({event:'amaana_adaptive_reasoning',primary:adaptive.primary,eligible:adaptive.ranked.filter(p=>p.eligible).length,creativeVariants:adaptive.variants.length,learning:adaptive.learning,externalApiCalls:0}));
   logger.info?.(JSON.stringify({event:'amaana_reasoning_council',primary:reasoning.primary,fresh:reasoning.fresh,feasible:reasoning.ranked.filter(p=>p.feasible).length,creativeHypotheses:reasoning.creative.length,additionalExternalApiCalls:0}));
-  return {version:3,reasoning,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
+  return {version:3,reasoning,adaptive,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
    checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,handoffs,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
  }
  async function status(){
