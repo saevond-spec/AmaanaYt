@@ -71,15 +71,8 @@ function ownedHdShortLayout(media){
 async function planOwnedHdShort(inputPath){
  const media=await inspectMedia(inputPath),layout=ownedHdShortLayout(media);
  if(!layout||!Number.isFinite(media.durationSeconds)||media.durationSeconds<10)throw Error('Original HD source required');
- const duration=Math.min(60,media.durationSeconds);
- const {sampleMotion,motionWindows}=require('./native-motion');
- const {selectHighlights}=require('./native-clips-shadow');
- const samples=duration>20?await sampleMotion(ffmpegPath,inputPath,duration):[];
- const candidates=motionWindows(samples,duration);
- const [candidate]=selectHighlights(candidates,duration,1);
- if(!candidate)throw Error('No suitable bounded preview window');
- return {start:candidate.start,length:candidate.end-candidate.start,signal:candidate.signal,
-  scannedSeconds:duration,candidateCount:candidates.length,semanticGameplayVerified:false,publication:false};
+ const {sampleMotion}=require('./native-motion');
+ return require('./youtube-shorts-selection').distributedPlan({duration:media.durationSeconds,sample:(start,length)=>sampleMotion(ffmpegPath,inputPath,length,start)});
 }
 async function renderOwnedHdShort(inputPath,outputPath,{start=0,length=10}={}){
  if(!Number.isFinite(start)||start<0||!Number.isFinite(length)||length<10||length>60)throw Error('Invalid HD clip window');
