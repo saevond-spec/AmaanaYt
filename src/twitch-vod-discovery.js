@@ -19,10 +19,10 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
     if(![start,seen,created].every(Number.isFinite)||Math.abs(start-created)>300000||
        !Number.isSafeInteger(seconds)||seconds<=0||seconds>172800||seen<start||seen>t||seen>created+seconds*1000+300000)return null;
     const game=require('./game-playlist-policy').gamePlaylist(session.gameName);
-    if(!game?.general)return null;
+    if(!game?.general||require('./gameplay-intake-guard').isPlaceholderTestTitle(session.streamTitle))return null;
     const titleGame=require('./game-playlist-policy').gameForTitle(v.title);
     if(titleGame&&titleGame!==game.game)return null;
-    return {game:game.game,observedAt:new Date(seen).toISOString()};
+    return {game:game.game,broadcastDate:new Date(created).toISOString().slice(0,10)};
   }
   function draft(v,evidence,category){
     const original=typeof v.title==='string'?v.title:'',title=clean(original);
@@ -48,7 +48,7 @@ function createTwitchVodDiscovery({store,twitch,now=Date.now,logger=console}){
     if(!game&&category&&description===''&&v.language==='en'&&title.length>=4&&title.length<=140&&
       !require('./gameplay-intake-guard').isPlaceholderTestTitle(title)&&
       /^(?:live|stream|livestream|gaming|gameplay|live gameplay|playing|chilling)[.! ]*$/i.test(title)){
-      changes.description='Twitch past broadcast.\nRecorded stream category: '+category.game+' (observed '+category.observedAt.slice(0,10)+' UTC).';
+      changes.description='Twitch past broadcast.\nRecorded stream category: '+category.game+'.\nBroadcast date (UTC): '+category.broadcastDate+'.';
     }
     // Add only links to actual associated clips; never infer unseen gameplay from titles.
     const links=(evidence?.clips||[]).map(c=>'https://clips.twitch.tv/'+c.id).filter(url=>!description.includes(url));
