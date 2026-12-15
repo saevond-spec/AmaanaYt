@@ -109,3 +109,19 @@ test('read-only render admission refuses exhausted, claimed or unknown budget wi
  assert.ok(statements.every(s=>/^SELECT/.test(s.sql)&&!s.sql.includes('INSERT INTO')));
  assert.deepEqual(statements[0].params,[TARGET,videoId,source.title]);
 });
+
+test('production review coverage counts only scoped durable finished-image receipts',async t=>{
+ const store=require('../src/store'),oldQuery=store.pool.query;
+ t.after(()=>{store.pool.query=oldQuery;});
+ const counts={sharedAttempts24h:2,creativeAttempts24h:1,completedAcceptedReviews:1,completedHeldReviews:3,providerFailures:2,unresolvedClaims:0};
+ store.pool.query=async(sql,params)=>{
+  if(sql.includes('AS "completedAcceptedReviews"')){
+   assert.deepEqual(params,[TARGET]);assert.match(sql,/finished_at IS NOT NULL/);
+   assert.match(sql,/bounded_model_finished_image_review_v1/);
+   assert.match(sql,/jsonb_typeof/);return {rows:[counts]};
+  }
+  return {rows:[],rowCount:0};
+ };
+ assert.deepEqual(await store.lumenReviewCoverage(TARGET),{...counts,scope:'durable_creative_review_receipts',publicationVerified:false});
+ await assert.rejects(store.lumenReviewCoverage('foreign'));
+});
