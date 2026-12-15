@@ -1897,13 +1897,13 @@ async function listRecentPublicReview(channelId,limit=200,allPublic=false) {
   const bound=Math.max(1,Math.min(allPublic===true?500:200,Number.isSafeInteger(limit)?limit:200));
   const r=await pool.query(`WITH recent AS (${allPublic===true?allPublicCohort:recentPublicCohort})
     SELECT p.video_id AS "videoId",p.source,p.context,a.analysis,${recentReviewFingerprint} AS "evidenceFingerprint", COALESCE(r.fingerprint=${recentReviewFingerprint} AND (r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
-      AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR
+      AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR (r.result->>'titleRefinementVersion' IS DISTINCT FROM '1' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) (gta|grand theft auto) ') OR 
         (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR ((r.result->>'version' IN ('4','5','6') AND a.analysis->>'schemaVersion'='1') OR (r.result->>'version'='7' AND a.analysis->>'schemaVersion'='1' AND r.result->>'analysisAdvisoryVersion' IS DISTINCT FROM '2')) OR (r.result->>'version' IN ('4','5','6') AND strpos(COALESCE(p.source->>'description',''),'0:00')>0))),false) AS "narrowRefinement"
     FROM recent JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     LEFT JOIN amaana_recent_public_review r ON r.video_id=p.video_id AND r.channel_id=$1
     WHERE r.fingerprint IS DISTINCT FROM ${recentReviewFingerprint} OR (r.result->>'state'='draft_ready' AND r.result->>'substantive' IS DISTINCT FROM 'true'
-      AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR
+      AND (COALESCE(r.result->>'version','') IN ('','1','2','3') OR (r.result->>'titleRefinementVersion' IS DISTINCT FROM '1' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) (gta|grand theft auto) ') OR 
         (r.result->>'version'='4' AND COALESCE(p.source->>'title','') ~* '^(part|episode) [0-9]{1,4}(/[0-9]{1,4})? ([|]|–|—|-) ') OR ((r.result->>'version' IN ('4','5','6') AND a.analysis->>'schemaVersion'='1') OR (r.result->>'version'='7' AND a.analysis->>'schemaVersion'='1' AND r.result->>'analysisAdvisoryVersion' IS DISTINCT FROM '2')) OR (r.result->>'version' IN ('4','5','6') AND strpos(COALESCE(p.source->>'description',''),'0:00')>0)))
     ORDER BY (r.video_id IS NOT NULL),p.source->>'publishedAt' DESC NULLS LAST,p.video_id LIMIT $2`,[channelId,bound]);
   return r.rows;
@@ -1920,12 +1920,26 @@ async function saveRecentPublicReview(entries,channelId,allPublic=false,preserve
     JOIN amaana_seo_packages p USING(video_id)
     LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
     WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public' AND ${recentReviewFingerprint}=i.fingerprint
-    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=EXCLUDED.result,reviewed_at=NOW()
+    ON CONFLICT(video_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=CASE WHEN amaana_recent_public_review.fingerprint=EXCLUDED.fingerprint
+          AND amaana_recent_public_review.result->>'state'='draft_ready'
+          AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
+          AND amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1'
+          AND EXCLUDED.result->>'titleRefinementVersion'='1'
+          AND EXCLUDED.result->>'automaticPublication'='false'
+          AND EXCLUDED.result->>'state' IS DISTINCT FROM 'draft_ready'
+          THEN amaana_recent_public_review.result || jsonb_build_object('titleRefinementVersion',1)
+          ELSE EXCLUDED.result END,reviewed_at=NOW()
       WHERE amaana_recent_public_review.channel_id=EXCLUDED.channel_id AND ($3::boolean IS FALSE OR amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true') AND (
-        amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint OR
+        amaana_recent_public_review.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint OR (amaana_recent_public_review.fingerprint=EXCLUDED.fingerprint
+          AND amaana_recent_public_review.result->>'state'='draft_ready'
+          AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
+          AND amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1'
+          AND EXCLUDED.result->>'titleRefinementVersion'='1'
+          AND EXCLUDED.result->>'automaticPublication'='false'
+          AND EXCLUDED.result->>'state' IS DISTINCT FROM 'draft_ready') OR
         (amaana_recent_public_review.result->>'state'='draft_ready'
           AND amaana_recent_public_review.result->>'substantive' IS DISTINCT FROM 'true'
-          AND (COALESCE(amaana_recent_public_review.result->>'version','') IN ('','1','2','3','4','5','6')
+          AND (COALESCE(amaana_recent_public_review.result->>'version','') IN ('','1','2','3','4','5','6') OR (amaana_recent_public_review.result->>'titleRefinementVersion' IS DISTINCT FROM '1' AND EXCLUDED.result->>'titleRefinementVersion'='1')
             OR (amaana_recent_public_review.result->>'version'='7'
                 AND amaana_recent_public_review.result->>'analysisAdvisoryVersion' IS DISTINCT FROM '2'
                 AND EXCLUDED.result->>'analysisAdvisoryVersion'='2'))

@@ -101,7 +101,7 @@ function chapterOpening(source){
 function recentSeoDraft(source={},context={},analysis=null){
  let base=localMetadataDraft(source,context);
  if(base.state==='needs_evidence')base=recoverLocalDraft(source,analysis);
- const fail=reason=>({...base,version:7,substantive:false,substantiveReason:reason,automaticPublication:false});
+ const fail=reason=>({...base,version:7,titleRefinementVersion:1,substantive:false,substantiveReason:reason,automaticPublication:false});
  if(source.privacyStatus!=='public'||!['draft_ready','no_change','held'].includes(base.state))return fail('ineligible_source');
  if(typeof source.title!=='string'||typeof source.description!=='string'||!Array.isArray(source.tags)||
  !source.title.trim()||source.title.length>100||/[\u0000-\u001f\u007f]/u.test(source.title)||
@@ -110,7 +110,16 @@ function recentSeoDraft(source={},context={},analysis=null){
  const tags=base.proposal?.tags||source.tags;
  if(Buffer.byteLength(desc,'utf8')>5000||tags.length>30||tags.some(t=>typeof t!=='string'||!t.trim()||/[\u0000-\u001f\u007f]/u.test(t))||youtubeTagCharacters(tags)>500)return fail('source_constraints');
  const topicTerms=new Set(tokens(title).filter(w=>w.length>=3&&!generic.has(w)&&!/^\d+$/.test(w)));
- if(topicTerms.size<2)return fail('insufficient_topic_evidence');
+ // A fully corroborated numbered edition is sufficient for an exact
+ // segment permutation, but does not authorize description generation.
+ if(topicTerms.size<2){
+  const editionTitle=optimizeTitle(source,context,analysis);
+  if(editionTitle?.objective!=='corroborated_numbered_game_alias_frontloading')return fail('insufficient_topic_evidence');
+  return {version:7,titleRefinementVersion:1,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+   proposal:{title:editionTitle.title,description:desc,tags},
+   evidence:{descriptionOrigin:null,ownerKeywordReordered:false,titleOptimization:editionTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
+   automaticPublication:false};
+ }
  // Only verbatim owner-authored sentences may introduce new descriptive claims.
  // Existing description facts can be moved forward, never invented or removed.
  const preflight=localMetadataPreflight(source,context);
@@ -166,7 +175,7 @@ function recentSeoDraft(source={},context={},analysis=null){
   const advisory=cachedAnalysisAdvisory(source,analysis);
   return {...draft,...(analysis?.schemaVersion===1?{analysisAdvisoryVersion:2}:{}),...(advisory?{analysisAdvisory:advisory}:{})};
  }
- return {version:7,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
+ return {version:7,titleRefinementVersion:1,state:'draft_ready',scope:'source_grounded_title_description_draft',substantive:true,
  proposal:{title:proposedTitle,description:proposedDescription,tags},
  evidence:{descriptionOrigin:descriptionChanged?chosen.origin:null,ownerKeywordReordered:titleChanged&&!optimizedTitle,titleOptimization:optimizedTitle,sourceDescriptionPreserved:true,footageVerified:false,marketVerified:false},
  automaticPublication:false};
