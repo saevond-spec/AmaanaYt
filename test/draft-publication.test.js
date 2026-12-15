@@ -8,7 +8,7 @@ const { hasProtectedPublication } = require('../src/gameplay-intake-guard');
 const draft = { id: 'draft-1', youtubeVideoId: 'abcdefghijk', status: 'awaiting_owner_approval' };
 
 function harness(options = {}) {
-  const state = { ...draft, publicationStatus: 'pending', publicationClaimId: null };
+  const state = { ...draft, publicationStatus: 'pending', publicationClaimId: null,...(options.claimVideoId?{youtubeVideoId:options.claimVideoId}:{}) };
   const events = [];
   const store = {
     async claimDraftForPublication(id) {
@@ -32,12 +32,12 @@ function harness(options = {}) {
     async publish() {
       events.push('youtube.publish');
       if (options.publishError) throw new Error(options.publishError);
-      return options.publishResponse || { status: { privacyStatus: 'public' } };
+      return options.publishResponse || { id:draft.youtubeVideoId,status: { privacyStatus: 'public' } };
     },
     async getVideo() {
       events.push('youtube.getVideo');
       if (options.readError) throw new Error('status unavailable');
-      return options.currentVideo || { status: { privacyStatus: 'private' } };
+      return options.currentVideo || { id:draft.youtubeVideoId,status: { privacyStatus: 'private' } };
     }
   };
   return { state, events, store, youtube };
@@ -62,7 +62,7 @@ test('manual publication is recorded only after YouTube confirms public visibili
 
 test('scheduled publication requires private visibility and the exact requested publish time', async () => {
   const publishAt = '2026-11-01T15:30:00.000Z';
-  const h = harness({ publishResponse: { status: { privacyStatus: 'private', publishAt } } });
+  const h = harness({ publishResponse: { id:draft.youtubeVideoId,status: { privacyStatus: 'private', publishAt } } });
   const result = await publishApprovedDraft({ draft, publishAt, store: h.store, youtube: h.youtube });
   assert.equal(result.draft.publicationStatus, 'scheduled');
   assert.equal(result.draft.youtubePrivacyStatus, 'private');
@@ -89,8 +89,26 @@ test('an unobservable YouTube result stays protected as ambiguous instead of bei
 });
 
 test('a publish timeout reconciles as success when YouTube already reports public', async () => {
-  const h = harness({ publishError: 'socket timed out', currentVideo: { status: { privacyStatus: 'public' } } });
+  const h = harness({ publishError: 'socket timed out', currentVideo: { id:draft.youtubeVideoId,status: { privacyStatus: 'public' } } });
   const result = await publishApprovedDraft({ draft, store: h.store, youtube: h.youtube });
   assert.equal(result.draft.publicationStatus, 'published');
   assert.ok(h.events.includes('youtube.getVideo'));
+});
+
+test('stale upload identity cannot publish a different claimed draft',async()=>{
+ const h=harness({claimVideoId:'zzzzzzzzzzz'});
+ await assert.rejects(publishApprovedDraft({draft,store:h.store,youtube:h.youtube}),e=>e.status===409);
+ assert.deepEqual(h.events,['claim','finish:pending']);
+});
+test('foreign or missing response identity cannot produce a publication receipt',async()=>{
+ for(const id of ['zzzzzzzzzzz',undefined]){
+  const h=harness({publishResponse:{id,status:{privacyStatus:'public'}},currentVideo:{id,status:{privacyStatus:'public'}}});
+  await assert.rejects(publishApprovedDraft({draft,store:h.store,youtube:h.youtube}));
+  assert.equal(h.state.publicationStatus,'ambiguous');
+ }
+});
+test('foreign private readback does not release an uncertain publication',async()=>{
+ const h=harness({publishError:'timeout',currentVideo:{id:'zzzzzzzzzzz',status:{privacyStatus:'private'}}});
+ await assert.rejects(publishApprovedDraft({draft,store:h.store,youtube:h.youtube}));
+ assert.equal(h.state.publicationStatus,'ambiguous');
 });
