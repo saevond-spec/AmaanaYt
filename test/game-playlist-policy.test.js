@@ -110,3 +110,18 @@ test('missing destination recovery refuses incomplete inventory and unconfirmed 
  const result=await run();assert.equal(result.state,'retry');assert.equal(result.reason,'canonical_creation_unverified');assert.equal(creates,1);
  assert.equal(f.counts().writes,0);
 });
+
+test('Grove keeps GTA editions and Apex separate regardless of upload format',()=>{
+ const {duplicateGamePlaylists,selectGamePlaylist}=require('../src/game-playlist-policy');
+ const playlists=[p('six','GTA 6'),p('five','GTA 5'),p('online','GTA Online'),p('apex','Apex Legends'),
+ p('six-ja','グランド・セフト・オートVI'),p('apex-live','Apex Legends Live'),p('private-six','GTA 6','private'),
+ p('curated','Best of Apex Legends'),p('foreign','GTA 6','public','foreign')];
+ for(const [title,id] of [['GTA VI livestream','six'],['GTA V Shorts','five'],['GTA Online gameplay','online'],['Apex Legends Live','apex'],['エーペックスレジェンズ ライブ配信','apex']]){
+  assert.equal(selectGamePlaylist({snippet:{title},status:{privacyStatus:'public'}},playlists,target).canonical.id,id);
+ }
+ assert.deepEqual(duplicateGamePlaylists(playlists,target).map(x=>x.playlistId),['six-ja','apex-live']);
+ assert.deepEqual(gamePlaylist('GTA 6 | グランド・セフト・オートVI'),{game:'GTA 6',general:true});
+ assert.deepEqual(gamePlaylist('エーペックスレジェンズ ライブ配信'),{game:'Apex Legends',general:false});
+ assert.equal(gamePlaylist('GTA 6 | GTA Online'),null);
+ assert.equal(gameForTitle('GTA V vs GTA Online'),null);
+});
