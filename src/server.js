@@ -901,6 +901,38 @@ app.get('/api/native-clips/status', admin, (_req, res) => res.json(nativeClips.s
 const ownedHdUpload=multer({dest:uploadDir,limits:{fileSize:128*1024*1024,files:1,fields:3,fieldSize:1024,parts:4},
  fileFilter:(_req,file,cb)=>cb(null,file.mimetype.startsWith('video/'))});
 let ownedHdBusy=false;
+const quickRemix=require('./quick-remix');
+app.get('/quick-remix',(req,res)=>{
+ res.set('Cache-Control','private, no-store');
+ if(req.session?.adminAuthenticated!==true)return res.redirect(303,'/');
+ return res.type('html').send(quickRemix.PAGE);
+});
+app.post('/quick-remix',cloudOwnerSession,async(req,res)=>{
+ res.set('Cache-Control','private, no-store');
+ res.set('Referrer-Policy','no-referrer');
+ if(req.get('origin')!=='https://amaana-yt.onrender.com')return res.status(403).send('Open the official Quick Remix page directly.');
+ const id=quickRemix.parseShort(req.body?.link);
+ const mode=req.body?.mode;
+ if(!id||!['full','highlight'].includes(mode))return res.status(400).send('Paste a valid YouTube Short link and choose an edit.');
+ if(ownedHdBusy)return res.status(409).send('A preview is already active.');
+ ownedHdBusy=true;
+ let prepared;
+ const canRender=()=>!res.destroyed&&require('./offline-youtube-worker').offlineMode(twitchHighlightDiscovery.status(),Date.now())==='offline'&&(!store.pool||store.pool.waitingCount===0);
+ try{
+  prepared=await quickRemix.prepare({id,mode,store,video,root:uploadDir,canRender,checkOwner:async id=>{
+   const live=await botYoutube('quick_remix').getVideo(id);
+   return live?.id===id&&live.snippet?.channelId==='UC8C-RJ78JgAYHcNzptz2r7w'&&live.status?.privacyStatus==='public'&&live.snippet?.liveBroadcastContent==='none';
+  }});
+  if(res.destroyed){await prepared.cleanup();ownedHdBusy=false;return;}
+  res.download(prepared.output,'saevond-remix-'+id+'.mp4',{dotfiles:'allow'},async error=>{
+   try{await prepared.cleanup();}catch{}finally{ownedHdBusy=false;}
+   if(error&&!res.headersSent)res.status(503).send('Video transfer unavailable.');
+  });
+ }catch(error){
+  try{if(prepared)await prepared.cleanup();}catch{}finally{ownedHdBusy=false;}
+  if(!res.headersSent&&!res.destroyed)res.status(error.quickRemixStatus||422).type('text').send(error.quickRemixStatus?error.message:'Preparation unavailable: check original media, YouTube authorization, quota and renderer availability.');
+ }
+});
 app.get('/youtube-hd-preview',admin,(_req,res)=>{
  res.set('Cache-Control','private, no-store');
  res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AmaanaYT HD preview</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Private YouTube HD preview</h1><p>Supply an original HD media file you control. This does not download from YouTube or publish a video. Landscape footage is fitted to a vertical canvas, not represented as native portrait detail.</p><form action="/api/youtube-hd-preview" method="post" enctype="multipart/form-data"><p><label>Owned YouTube video ID <input name="videoId" required minlength="11" maxlength="11"></label></p><p><label>Original video (128 MiB maximum) <input type="file" name="video" accept="video/*" required></label></p><p><label>Selection <select name="selection"><option value="auto">Automatic motion-ranked excerpt (beginning, middle, end)</option><option value="manual">Manual window</option></select></label></p><p><label>Start in seconds <input type="number" name="start" min="0" step="0.1" value="0" required></label></p><p><label>Duration in seconds <input type="number" name="length" min="10" max="60" value="10" required></label></p><button type="submit">Render private preview</button></form><p><a href="/">Dashboard</a></p></main></body></html>');

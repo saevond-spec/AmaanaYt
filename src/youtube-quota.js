@@ -207,7 +207,7 @@ const QUOTA_LIMITS=Object.freeze({general:10000,search:100,upload:100});
 const {AsyncLocalStorage}=require('node:async_hooks');
 const botQuotaContext=new AsyncLocalStorage();
 const botDenialCache=new WeakMap();
-const BOT_QUOTA_SCOPES=Object.freeze(['unattributed','owner_preview','approved_publication','market','grove','creator_tags','sakura','seo','monetization','short_views','highlight_batch','clip_upload','offline','hana','cloud_intake','cloud_publication','pippin','bloom','orbit','shorts_channel']);
+const BOT_QUOTA_SCOPES=Object.freeze(['unattributed','owner_preview','approved_publication','market','grove','creator_tags','sakura','seo','monetization','short_views','highlight_batch','clip_upload','offline','hana','cloud_intake','cloud_publication','pippin','bloom','orbit','shorts_channel','quick_remix']);
 function validateBotQuotaScope(bot){
  if(!BOT_QUOTA_SCOPES.includes(bot))throw Error('Invalid YouTube quota worker scope');
  return bot;
