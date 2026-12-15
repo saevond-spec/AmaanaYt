@@ -68,11 +68,11 @@ function ownedHdShortLayout(media){
  return null;
 }
 // Local-only selection within the first minute of an owner-supplied HD excerpt.
-async function planOwnedHdShort(inputPath){
+async function planOwnedHdShort(inputPath,{maxLength=60}={}){
  const media=await inspectMedia(inputPath),layout=ownedHdShortLayout(media);
  if(!layout||!Number.isFinite(media.durationSeconds)||media.durationSeconds<10)throw Error('Original HD source required');
  const {sampleMotion}=require('./native-motion');
- return require('./youtube-shorts-selection').distributedPlan({duration:media.durationSeconds,sample:(start,length)=>sampleMotion(ffmpegPath,inputPath,length,start)});
+ return require('./youtube-shorts-selection').distributedPlan({duration:media.durationSeconds,maxLength,sample:(start,length)=>sampleMotion(ffmpegPath,inputPath,length,start)});
 }
 async function renderOwnedHdShort(inputPath,outputPath,{start=0,length=10}={}){
  if(!Number.isFinite(start)||start<0||!Number.isFinite(length)||length<10||length>60)throw Error('Invalid HD clip window');
