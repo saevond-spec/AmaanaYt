@@ -811,6 +811,10 @@ const cloudInbox=require('./cloud-original-inbox').createCloudInbox({store,video
 app.get('/api/cloud-originals/status',admin,(_req,res)=>{
  res.set('Cache-Control','no-store');res.json(cloudInbox.status());
 });
+const cloudPublication=require('./cloud-publication').createCloudPublication({store,youtube});
+app.get('/api/cloud-publication/status',admin,(_req,res)=>{
+ res.set('Cache-Control','no-store');res.json(cloudPublication.status());
+});
 const pippin=require('./pippin-publication-readback').createPippin({store,youtube});
 app.get('/api/pippin/status',admin,async(_req,res,next)=>{
  try{res.set('Cache-Control','no-store');res.json(await pippin.status());}catch(error){next(error);}
@@ -1948,7 +1952,7 @@ store.init()
       void sentinel.run();
       void orbit.run();
       void pippin.run();
-      setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();void bloom.run();void pippin.run();void cloudInbox.run();void nativeClips.probe().catch(()=>console.warn('Native readiness check unavailable'));},5*60*1000).unref();
+      setInterval(()=>{void recoverShorts();void sentinel.run();void orbit.run();void bloom.run();void pippin.run();void cloudInbox.run();void cloudPublication.run();void nativeClips.probe().catch(()=>console.warn('Native readiness check unavailable'));},5*60*1000).unref();
 
       console.info(JSON.stringify({event:'amaana_ribbon_wordpress_configuration',state:ribbonWordPressRoutes.configuration()}));
       if(ribbonWordPressRoutes.configuration()==='ready'){
