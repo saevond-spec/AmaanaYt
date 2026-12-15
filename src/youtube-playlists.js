@@ -287,7 +287,7 @@ function createYouTubePlaylistClient(getService) {
     return {changed:true,plan};
   }
 
-  async function listPlaylistItemsForVideo(playlistId, videoId) {
+  async function listPlaylistItemsForVideo(playlistId, videoId, {verifyEmpty=false}={}) {
     if (typeof playlistId!=='string'||!playlistId||playlistId.length>255||!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')) throw inputError('Invalid playlist membership scope');
     const youtube=await getService();
     const result=[],seen=new Set(),tokens=new Set();
@@ -301,7 +301,29 @@ function createYouTubePlaylistClient(getService) {
         seen.add(item.id);result.push({id:item.id,playlistId,videoId});
       }
       pageToken=response.data.nextPageToken||null;
-      if(!pageToken)return result;
+      if(!pageToken){
+        if(result.length||!verifyEmpty)return result;
+        // A filtered empty response is not sufficient evidence to insert again.
+        // Scan the owned destination completely, bounded by YouTube's 5,000-item limit.
+        const scanned=[],ids=new Set(),pages=new Set();
+        let cursor=null;
+        for(let index=0;index<100;index++){
+          const full=await youtube.playlistItems.list({part:['snippet'],playlistId,maxResults:50,
+            ...(cursor?{pageToken:cursor}:{}),fields:'nextPageToken,items(id,snippet(playlistId,resourceId(videoId)))'});
+          if(!Array.isArray(full.data?.items))throw Error('Destination inventory unavailable');
+          for(const row of full.data.items){
+            if(!row.id||ids.has(row.id)||row.snippet?.playlistId!==playlistId||
+              !/^[A-Za-z0-9_-]{11}$/.test(row.snippet?.resourceId?.videoId||''))throw Error('Destination inventory identity mismatch');
+            ids.add(row.id);
+            if(row.snippet.resourceId.videoId===videoId)scanned.push({id:row.id,playlistId,videoId});
+          }
+          cursor=full.data.nextPageToken||null;
+          if(!cursor)return scanned;
+          if(pages.has(cursor))throw Error('Destination inventory pagination repeated');
+          pages.add(cursor);
+        }
+        throw Error('Destination inventory incomplete');
+      }
       if(tokens.has(pageToken))throw Error('Playlist membership pagination repeated');
       tokens.add(pageToken);
     }
