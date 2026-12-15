@@ -28,6 +28,7 @@ function canAutoSend(draft) {
 
 function createShortViewMonitor({ store, youtube, onEligible = async () => {},
   logger = console, now = Date.now }) {
+  let localReserveUntil = 0;
   async function saveSnapshot(draft, video) {
     const snapshot = viewSnapshot(video);
     if (snapshot.tiktokEligible && !draft.tiktokEligibleAt) snapshot.tiktokEligibleAt = snapshot.youtubeViewsCheckedAt;
@@ -37,11 +38,20 @@ function createShortViewMonitor({ store, youtube, onEligible = async () => {},
   }
 
   async function readVideoViews(ids) {
+    if (now() < localReserveUntil) return null;
     const block = await getYouTubeDataApiQuotaBlock(store, now());
     if (block) return null;
     try {
       return await callYouTubeDataApi(store, () => youtube.getVideoViews(ids), now());
     } catch (error) {
+      if (error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE' && !error.localQuotaLane &&
+          /^Amaana general quota reserve reached/.test(String(error.message || '')) &&
+          Number.isFinite(error.localQuotaRetryAt) && error.localQuotaRetryAt > now()) {
+        localReserveUntil = Math.max(localReserveUntil, error.localQuotaRetryAt);
+        logger.info?.('YouTube Short view checks deferred by local general reserve until ' +
+          new Date(localReserveUntil).toISOString());
+        return null;
+      }
       if (error?.youtubeDataApiQuotaBlock) {
         logger.warn?.('YouTube Short view checks paused until ' +
           new Date(error.youtubeDataApiQuotaBlock.blockedUntil).toISOString() +
@@ -52,6 +62,7 @@ function createShortViewMonitor({ store, youtube, onEligible = async () => {},
   }
 
   async function refreshOne(id) {
+    if (now() < localReserveUntil) return null;
     const draft = await store.getDraft(id);
     if (!isStreamShort(draft)) return null;
     const videos = await readVideoViews([draft.youtubeVideoId]);
@@ -60,6 +71,7 @@ function createShortViewMonitor({ store, youtube, onEligible = async () => {},
   }
 
   async function refreshAll() {
+    if (now() < localReserveUntil) return 0;
     const drafts = (await store.listDrafts()).filter((draft) => isStreamShort(draft)
       && !draft.tiktokPublishId && !draft.tiktokAttemptedAt);
     let processed = 0;
