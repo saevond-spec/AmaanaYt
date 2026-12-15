@@ -46,3 +46,12 @@ test('wrong project identity fails closed',t=>{
  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({name:'other',scripts:{check:'node --check src/a.js'}}));
  assert.throws(()=>planRepair(root),/AmaanaYT/);
 });
+
+test('Forge excludes separately scoped Ribbon and vidIQ files from new repairs',t=>{
+ const root=fixture(t);
+ fs.writeFileSync(path.join(root,'src','ribbon-example.js'),'const =');
+ fs.writeFileSync(path.join(root,'src','vidiq-example.js'),'const =');
+ fs.writeFileSync(path.join(root,'src','amaana-new.js'),'module.exports=2;');
+ assert.deepEqual(planRepair(root).added,['src/amaana-new.js']);
+ assert.equal(applyRepair(root).state,'repaired');
+});
