@@ -79,6 +79,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   let lastRun = 0;
   let analyticsStartupRecheckPending = true;
   let youtubeAuthBlockedUntil = 0;
+  let localGeneralBlockedUntil = 0;
   let catalogScanIncomplete = false;
   let lastDiagnostic = null;
   // Explicit, bounded owner-content review; shares the existing analysis slot and provider cooldown.
@@ -291,7 +292,21 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
     quotaResumeTimer?.unref?.();
   }
 
+  function deferLocalGeneralQuota(retryAt) {
+    if (!Number.isFinite(retryAt) || retryAt <= Date.now()) return false;
+    if (retryAt > localGeneralBlockedUntil) {
+      localGeneralBlockedUntil = retryAt;
+      logger.info?.('SEO live work paused by local general reserve until ' + new Date(retryAt).toISOString());
+    }
+    return true;
+  }
+
   async function markYouTubeQuotaBlocked(state, errorOrRetryAt) {
+    if (errorOrRetryAt?.code === 'AMAANA_LOCAL_QUOTA_RESERVE' &&
+        !errorOrRetryAt.localQuotaLane &&
+        /^Amaana general quota reserve reached/.test(String(errorOrRetryAt.message || ''))) {
+      return deferLocalGeneralQuota(errorOrRetryAt.localQuotaRetryAt);
+    }
     const recorded = await recordYouTubeDataApiQuotaBlock(store, errorOrRetryAt);
     const retryAt = recorded?.blockedUntil || (typeof errorOrRetryAt === 'number'
       ? errorOrRetryAt : youtubeQuotaRetryAt(errorOrRetryAt));
@@ -364,7 +379,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   }
 
   async function run() {
-    if (running || Date.now() < youtubeAuthBlockedUntil) return;
+    if (running || Date.now() < Math.max(youtubeAuthBlockedUntil, localGeneralBlockedUntil)) return;
     running = true;
     lastRun = Date.now();
     let stateForQuota = null;
@@ -566,6 +581,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         if (metadataPeerCatalogComplete) {
           const publication = await publisher.publishPending(20, metadataPeers, metadataPeerCatalogComplete)
             .catch((error) => { logger.warn?.('SEO auto publish scan failed:', error.message); return null; });
+          if (publication?.localQuotaDeferred && deferLocalGeneralQuota(publication.localQuotaRetryAt)) return;
           if (publication?.quotaBlocked) {
             await markYouTubeQuotaBlocked(state, publication.quotaRetryAt);
             return;
@@ -808,6 +824,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
             const outcome = await publisher.publishVideo(job.videoId, metadataPeers,
               { catalogComplete: metadataPeerCatalogComplete })
               .catch((error) => { logger.warn?.(`SEO auto publish ${job.videoId} failed:`, error.message); });
+            if (outcome?.localQuotaDeferred && deferLocalGeneralQuota(outcome.localQuotaRetryAt)) return;
             if (outcome?.quotaBlocked) {
               await markYouTubeQuotaBlocked(state, outcome.quotaRetryAt);
             }
@@ -864,6 +881,9 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         });
       }
     } catch (error) {
+      if (error?.code === 'AMAANA_LOCAL_QUOTA_RESERVE' && !error.localQuotaLane &&
+          /^Amaana general quota reserve reached/.test(String(error.message || '')) &&
+          deferLocalGeneralQuota(error.localQuotaRetryAt)) return;
       if (stateForQuota && isYouTubeQuotaError(error)) {
         await markYouTubeQuotaBlocked(stateForQuota, error);
       } else {
@@ -879,6 +899,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   }
 
   function schedule(force = false) {
+    if (Date.now() < localGeneralBlockedUntil) return;
     if (running) { if (force) rerunRequested = true; return; }
     const minimumInterval = catalogScanIncomplete ? 5 * 60 * 1000 : recentScanIntervalMs;
     if (scheduled || !force && Date.now() - lastRun < minimumInterval) return;
@@ -980,7 +1001,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   }
 
   function scheduleOfflineBacklog() {
-    if (running || scheduled || Date.now() < youtubeAuthBlockedUntil || Date.now() - lastRun < 15 * 60 * 1000) return false;
+    if (running || scheduled || Date.now() < Math.max(youtubeAuthBlockedUntil,localGeneralBlockedUntil) || Date.now() - lastRun < 15 * 60 * 1000) return false;
     schedule(true);
     return true;
   }
