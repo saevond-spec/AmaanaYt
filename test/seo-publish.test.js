@@ -1197,3 +1197,16 @@ test('local quota reserve denial stops publication batch without falsely declari
  assert.equal(r.processed,1);assert.equal(r.localQuotaDeferred,true);assert.equal(r.quotaBlocked,false);
  assert.equal(r.localQuotaRetryAt,reserve.localQuotaRetryAt);assert.equal(reads,1);assert.equal(attempts,1);
 });
+
+
+test('local reserve denied at metadata write stops the batch without recording an applied edit',async()=>{
+ const row=item();let attempts=0,writes=0,applied=0;
+ const reserve=Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',status:429,localQuotaRetryAt:Date.now()+3600000});
+ const store={getSeoVideo:async()=>{attempts++;return row;},getSeoSyncState:async()=>({channelId:'channel-1'}),
+  listSeoAutoCandidates:async()=>[row,{...row,videoId:'abcdefghij2'}],markSeoAutoResult:async()=>{},markSeoApplied:async()=>{applied++;}};
+ const youtube={ownedChannel:async()=>({id:'channel-1'}),getVideo:async()=>({id:row.videoId,snippet:{...row.source,categoryId:'20'},status:{privacyStatus:'public'}}),
+  assertTargetChannel:async()=>{},updateVideoSeo:async()=>{writes++;throw reserve;},setThumbnail:async()=>assert.fail('must not write thumbnail')};
+ const r=await createSeoPublisher({store,youtube,logger:{info(){},warn(){}}}).publishPending(2);
+ assert.equal(r.processed,1);assert.equal(r.localQuotaDeferred,true);assert.equal(r.quotaBlocked,false);
+ assert.equal(applied,0);assert.equal(writes,1);assert.equal(attempts,1);
+});
