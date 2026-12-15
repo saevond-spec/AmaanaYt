@@ -7,13 +7,21 @@ function scanWindows(duration){
  const length=20,last=duration-length;
  return [0,Math.floor(last/2*10)/10,Math.floor(last*10)/10].map(start=>({start,length}));
 }
-function rankWindows(scans,duration){
+function rankWindows(scans,duration,maxLength=60){
+ if(!Number.isFinite(maxLength)||maxLength<10||maxLength>60)throw Error('Invalid preview length');
  if(!Array.isArray(scans)||scans.length>3)throw Error('Invalid scan set');
  const candidates=[];
  for(const scan of scans){
   if(!Number.isFinite(scan.start)||!Number.isFinite(scan.length)||scan.start<0||scan.start+scan.length>duration+.001||!Array.isArray(scan.samples)||scan.samples.length>121)continue;
-  const valid=scan.samples.filter(s=>Number.isFinite(s?.time)&&s.time>=0&&s.time<=scan.length&&Number.isFinite(s.change)&&s.change>=0&&s.change<=1);
-  const windows=require('./native-motion').motionWindows(valid,scan.length);
+  const valid=[...new Map(scan.samples.filter(s=>Number.isFinite(s?.time)&&s.time>=0&&s.time<=scan.length&&
+   Number.isFinite(s.change)&&s.change>=0&&s.change<=1).map(s=>[s.time,s])).values()].sort((a,b)=>a.time-b.time);
+  // A partial decode or duplicate timestamps cannot support a confident ranking.
+  if(valid.length<Math.floor(scan.length*2*.75)||valid[0].time>1.5||
+   valid.at(-1).time<scan.length-1.5||valid.some((s,i)=>i>0&&s.time-valid[i-1].time>2))continue;
+  const clipLength=Math.min(maxLength,scan.length,20);
+  const last=scan.length-clipLength;
+  const windows=maxLength<scan.length?[...new Set([0,last,...Array.from({length:Math.floor(last)+1},(_,i)=>i)])]
+    .map(start=>({start,end:start+clipLength})):require('./native-motion').motionWindows(valid,scan.length);
   for(const c of windows){
    const inside=valid.filter(s=>s.time>=c.start&&s.time<c.end);
    const average=inside.length?inside.reduce((a,s)=>a+s.change,0)/inside.length:0;
@@ -25,15 +33,16 @@ function rankWindows(scans,duration){
  }
  return candidates.sort((a,b)=>b.score-a.score||a.start-b.start);
 }
-async function distributedPlan({duration,sample}){
+async function distributedPlan({duration,sample,maxLength=60}){
+ if(!Number.isFinite(maxLength)||maxLength<10||maxLength>60)throw Error('Invalid preview length');
  const windows=scanWindows(duration),scans=[];
  for(const w of windows){
   try{const samples=await sample(w.start,w.length);if(!Array.isArray(samples)||!samples.length)continue;scans.push({...w,samples});}
   catch{/* skip failed window, never pretend it was scanned */}
  }
- if(duration<=20&&!scans.length)return {start:0,length:duration,signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,semanticGameplayVerified:false,publication:false};
+ if(duration<=20&&!scans.length)return {start:0,length:Math.min(duration,maxLength),signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,semanticGameplayVerified:false,publication:false};
  if(!scans.length)throw Error('No motion scan completed');
- const ranked=rankWindows(scans,duration),best=ranked[0];
+ const ranked=rankWindows(scans,duration,maxLength),best=ranked[0];
  if(!best)throw Error('No suitable preview window');
  return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds:scans.reduce((n,w)=>n+w.length,0),windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,semanticGameplayVerified:false,publication:false};
 }
