@@ -1,5 +1,35 @@
 'use strict';
 const {CHANNEL}=require('./channel-growth-tracking');
+// Turn observed owned-video counter changes into a bounded review queue.
+// Do not infer retention, current-hour velocity or causality from lifetime counters.
+function growthReviewPlan(growth){
+ const comparable=growth?.comparablePublicVideoSamples;
+ const observed=growth?.freshPublicVideoSamples;
+ const coverage=Number.isSafeInteger(observed)&&observed>0&&Number.isSafeInteger(comparable)&&
+   comparable>=0&&comparable<=observed?comparable/observed:null;
+ const seen=new Set(),candidates=[];
+ if(coverage!==null&&comparable>=3){
+  for(const item of (Array.isArray(growth.topGrowingVideos)?growth.topGrowingVideos:[]).slice(0,5)){
+   if(!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||seen.has(item.videoId)||
+     !Number.isSafeInteger(item.netCounterChange)||item.netCounterChange<3||
+     !Number.isFinite(item.elapsedHours)||item.elapsedHours<20||item.elapsedHours>192)continue;
+   seen.add(item.videoId);
+   candidates.push({videoId:item.videoId,observedNetViews:item.netCounterChange,windowHours:item.elapsedHours,
+     averageNetViewsPerHour:Number((item.netCounterChange/item.elapsedHours).toFixed(3)),
+     action:'review_verified_footage_for_followup_or_short',mode:'review_only'});
+  }
+ }
+ candidates.sort((a,b)=>b.averageNetViewsPerHour-a.averageNetViewsPerHour||a.videoId.localeCompare(b.videoId));
+ const actions=[];
+ if(coverage===null||comparable<3||coverage<0.5)actions.push('collect_more_comparable_owned_video_samples');
+ if(growth?.ctr==null||growth?.impressions==null)actions.push('obtain_authorized_impressions_and_ctr');
+ if(growth?.retention==null)actions.push('obtain_authorized_retention');
+ if(Number.isSafeInteger(growth?.negativeCounterChanges)&&growth.negativeCounterChanges>0)
+   actions.push('review_counter_corrections_before_attributing_growth');
+ return {state:candidates.length?'review_candidates_available':'insufficient_positive_evidence',
+   coverage,scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
+   candidates,actions,automaticEdits:false,attributionVerified:false};
+}
 function createBloom({store,clock=Date.now,logger=console}){
  let busy=false,next=0;
  async function run(){
@@ -14,7 +44,7 @@ function createBloom({store,clock=Date.now,logger=console}){
    if(!await store.claimBloomHour(hour))return {state:'already_checked'};
    const growth=await store.growthTrackingCoverage(CHANNEL);
    const state=growth.channel||growth.freshPublicVideoSamples>0?'cached_evidence_observed':'no_fresh_cached_evidence';
-   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,
+   const report={name:'Bloom',state,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),
     dataApiCalls:0,analyticsApiCalls:0,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
    logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples}));
@@ -24,4 +54,4 @@ function createBloom({store,clock=Date.now,logger=console}){
  }
  return {run,status:async()=>await store.getBloomReport()||{name:'Bloom',state:'awaiting_first_check',automaticPublication:false}};
 }
-module.exports={createBloom};
+module.exports={createBloom,growthReviewPlan};
