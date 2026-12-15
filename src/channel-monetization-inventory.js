@@ -178,7 +178,10 @@ function createChannelMonetizationInventory({store,youtube,callApi,now=Date.now,
       if(typeof youtube.getBroadcastMonetizationBatch==='function'){
         const ids=Object.entries(s.videos).filter(([id,v])=>valid(id)&&v.privacy==='public'&&
           (!Number.isFinite(v.checkedAt)||v.checkedAt>t||t-v.checkedAt>day||!['on','off','ineligible'].includes(v.monetization))&&
-          (!Number.isFinite(v.directProbeAt)||v.directProbeAt>t||t-v.directProbeAt>=day))
+          (!Number.isFinite(v.directProbeAt)||v.directProbeAt>t||t-v.directProbeAt>=day)&&
+          // A recent authoritative regular-video classification belongs in Studio.
+          // Preserve unknown/archived candidates and never infer ad status from type.
+          !(v.contentKind==='nonbroadcast'&&!v.archived&&Number.isFinite(v.classifyAt)&&v.classifyAt<=t&&t-v.classifyAt<=day))
           .sort(([,a],[,b])=>{
             const rank=v=>v.archived||['broadcast','completed_broadcast'].includes(v.contentKind)?0:v.contentKind==='nonbroadcast'?2:1;
             return rank(a)-rank(b)||(a.directProbeAt||0)-(b.directProbeAt||0);
