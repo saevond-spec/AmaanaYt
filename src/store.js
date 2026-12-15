@@ -1007,7 +1007,10 @@ async function recordYoutubeQuotaAttempt(date,method,bucket,units){
  ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()`,[key,bucket,units]);
 }
 // Atomic admission across workers and process restarts; counts local attempts only.
-async function reserveYoutubeQuotaAttempt(date,method,bucket,units,limit){
+async function reserveYoutubeQuotaAttempt(date,method,bucket,units,limit,bot='unattributed'){
+ const quota=require('./youtube-quota');
+ quota.validateBotQuotaScope(bot);
+ const botLimit=quota.botQuotaLimit(bucket);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\w+\.\w+$/.test(method)||!['general','search','upload'].includes(bucket)||!Number.isInteger(units)||units<1||units>500||!Number.isInteger(limit)||limit<1||limit>10000)throw Error('Invalid quota admission');
  await init();
  const client=await pool.connect();
@@ -1026,9 +1029,15 @@ async function reserveYoutubeQuotaAttempt(date,method,bucket,units,limit){
    }
   }
   if(used+units>limit){await client.query('COMMIT');return {admitted:false,used,limit};}
+  // Use a separate key prefix so bot counters never double-count global usage.
+  const botKey='youtube_bot_quota:'+date+':'+bucket+':'+bot;
+  const botResult=await client.query("SELECT COALESCE((SELECT (value->>'estimatedUnits')::int FROM amaana_state WHERE key=$1),0)::int AS used",[botKey]);
+  const botUsed=botResult.rows[0].used;
+  if(botUsed+units>botLimit){await client.query('COMMIT');return {admitted:false,used,limit,botUsed,botLimit,reason:'bot_lane_reserve'};}
+  await client.query("INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'bot',$3::text,'attempts',1,'estimatedUnits',$4::int)) ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'bot',$3::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$4::int),updated_at=NOW()",[botKey,bucket,bot,units]);
   const key='youtube_quota_attempt:'+date+':'+method;
   await client.query("INSERT INTO amaana_state(key,value) VALUES($1,jsonb_build_object('bucket',$2::text,'attempts',1,'estimatedUnits',$3::int)) ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('bucket',$2::text,'attempts',COALESCE((amaana_state.value->>'attempts')::int,0)+1,'estimatedUnits',COALESCE((amaana_state.value->>'estimatedUnits')::int,0)+$3::int),updated_at=NOW()",[key,bucket,units]);
-  await client.query('COMMIT');return {admitted:true,used:used+units,limit};
+  await client.query('COMMIT');return {admitted:true,used:used+units,limit,botUsed:botUsed+units,botLimit};
  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
 }
 async function youtubeQuotaAttemptSummary(date){
