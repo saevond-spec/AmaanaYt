@@ -97,3 +97,21 @@ test('VOD evidence prioritizes unresolved archives while reserving oldest-first 
  assert.equal(state.automaticWrites,false);
  assert.equal(state.items.find(v=>v.id==='4').metadataApplied,false);
 });
+
+test('25 archive completion simulation preserves restart state, bounded requests and exact readback',async()=>{
+ let t=Date.parse('2026-12-15T03:00:00Z'),state=null,perCycle=0;
+ const owner='7',videos=Array.from({length:25},(_,i)=>({id:String(100+i),user_id:owner,type:'archive',viewable:'public',language:'en',created_at:'2026-12-14T00:00:00Z',view_count:10,title:i<14?'GTA VI gameplay':'Gameplay',description:''}));
+ const store={getTwitchVodDiscoveryState:async()=>state,saveTwitchVodDiscoveryState:async s=>{state=JSON.parse(JSON.stringify(s));}};
+ const twitch={isConnected:async()=>true,listRecentArchivedVods:async()=>({ownerId:owner,videos}),listClipsForVod:async v=>{
+  perCycle++;return Number(v.id)>=114?[{id:'FixtureClip'+v.id,video_id:v.id,broadcaster_id:owner,view_count:3},{id:'ForeignClip',video_id:v.id,broadcaster_id:'8',view_count:99}]:[];
+ }};
+ const run=async()=>{perCycle=0;await createTwitchVodDiscovery({store,twitch,now:()=>t,logger:{}}).run();assert.ok(perCycle<=3);assert.equal(state.automaticWrites,false);};
+ const progress=[];
+ for(let i=0;i<7;i++){await run();progress.push(state.draftsReady);if(i<6)t+=3600000;}
+ assert.deepEqual(progress,[14,16,18,20,22,24,25]);
+ assert.equal(state.evidenceNeeded,0);assert.equal(state.observedMatchingEdits,0);
+ for(const item of state.items){assert.equal(item.metadataApplied,false);assert.ok(!JSON.stringify(item.proposedChanges).includes('ForeignClip'));Object.assign(videos.find(v=>v.id===item.id),item.proposedChanges);}
+ // Fixture-only external edit: no worker write capability is supplied.
+ t+=3600000;await run();assert.equal(state.observedMatchingEdits,25);
+ assert.ok(state.items.every(v=>v.editReceipt?.automatedWrite===false&&v.metadataApplied===false));
+});
