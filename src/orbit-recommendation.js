@@ -38,14 +38,14 @@ function createOrbit({store,youtube,clock=Date.now,logger=console}){
    if(!await store.claimOrbitDay(day)){next=now+3600000;return {state:'already_checked'};}
    next=now+86400000;
    const windows=youtubeSearchComparisonWindows(new Date(now),3,28);
-   let report={name:'Orbit',checkedAt:new Date(now).toISOString(),windows,state:'unavailable',automaticEdits:false,attributionVerified:false};
+   let report={name:'Orbit',checkedAt:new Date(now).toISOString(),windows,state:'unavailable',automaticEdits:false,attributionVerified:false,dataApiCalls:0,analyticsChannelId:CHANNEL,authorizationBoundary:'explicit_channel_ownership_enforced_by_analytics'};
    try{
     if(!await youtube.hasAnalyticsReadAccess())report.state='analytics_authorization_required';
     else{
-     const owned=await youtube.ownedChannel();
-     if(owned.id!==CHANNEL)report.state='channel_mismatch';
-     else{
-      const rows=await Promise.all([windows.current,windows.previous].map(w=>youtube.orbitTrafficReport(w.startDate,w.endDate)));
+     // The Analytics endpoint itself enforces ownership of the pinned channel.
+     // Never substitute channel==MINE or consult the Data API for this report.
+     {
+      const rows=await Promise.all([windows.current,windows.previous].map(w=>youtube.orbitTrafficReport(w.startDate,w.endDate,CHANNEL)));
       const current=summarize(rows[0]),previous=summarize(rows[1]);
       const changes=compare(current,previous);
       report={...report,state:changes?'observed':'insufficient_data',current,previous,changes,
