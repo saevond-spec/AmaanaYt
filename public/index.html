@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#090b11">
   <title>Amaana | Saevond Video Manager</title>
   <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js?v=channel-monetization-action-queue-20261211" defer></script>
+  <script src="/app.js?v=dual-channel-20261215" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -77,7 +77,13 @@
           </div>
           <p id="connectionHelp" class="muted">Checking your encrypted YouTube authorization.</p>
         </div>
-        <button id="connectButton" class="youtube" type="button">Connect YouTube</button>
+        <button id="connectButton" class="youtube" type="button">Connect Main YouTube</button>
+      </section>
+      <section class="card connection-card">
+        <div><p class="eyebrow">SAEVOND SHORTS — SEPARATE CHANNEL</p>
+        <strong id="shortsConnectionText" role="status">Checking…</strong>
+        <p class="muted">Select Saevond Shorts in Google's channel chooser. Main channel workers remain unchanged. New uploads use the separate private-upload route.</p></div>
+        <button id="connectShortsButton" class="youtube" type="button">Connect Shorts Channel</button>
       </section>
 
       <section class="card" aria-labelledby="monetizationTitle">
