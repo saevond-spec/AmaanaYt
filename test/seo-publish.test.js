@@ -1220,3 +1220,25 @@ test('SEO local general reserve denial pauses repeated live requests without per
  await worker.run();await worker.run();await worker.run();
  assert.equal(reads,1);assert.equal(saves,0);assert.equal(worker.scheduleOfflineBacklog(),false);
 });
+
+
+test('description-only publication preserves live lossless creator normalization and rejects other drift',async()=>{
+ const channelId='UC8C-RJ78JgAYHcNzptz2r7w';
+ for(const liveTags of [['ARC Raiders','@saevond'],['@saevond']]){
+  const row=item({status:'ready'});
+  row.source={...row.source,channelId,title:'ARC Raiders extraction',
+   description:'Here is a longer account of the session and some of our experiences during the evening.\\nARC Raiders extraction takes us through the northern sector with our squad before the final encounter.'.replace('\\n','\n'),
+   tags:['ARC Raiders','Saevond']};
+  row.package=require('../src/local-description-fallback').localDescriptionPackage(row.source);
+  assert.ok(row.package);
+  let written=null,applied=null;
+  const store={getSeoVideo:async()=>row,getSeoSyncState:async()=>({channelId}),markSeoAutoResult:async()=>{},
+    markSeoApplied:async(_id,r)=>{applied=r;},upsertSeoVideo:async()=>{}};
+  const youtube={ownedChannel:async()=>({id:channelId}),assertTargetChannel:async()=>{},
+    getVideo:async()=>({id:row.videoId,etag:'version',snippet:{...row.source,categoryId:'20',tags:liveTags},status:{privacyStatus:'public'}}),
+    updateVideoSeo:async(id,_video,edit)=>{written=edit;return {id,snippet:{...edit,channelId}};}};
+  await createSeoPublisher({store,youtube,logger:{info(){},warn(){}}}).publishVideo(row.videoId,[{...row.source,videoId:row.videoId}],{catalogComplete:true});
+  if(liveTags.length===2){assert.ok(written);assert.deepEqual(written.tags,liveTags);assert.deepEqual(applied.tags,liveTags);assert.equal(written.description,row.package.description);}
+  else{assert.equal(written,null);assert.equal(applied,null);}
+ }
+});
