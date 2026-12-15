@@ -39,3 +39,23 @@ test('fresh owned channel counter reconciles baseline without attribution or ext
   assert.equal(summarizeCampaign({channelCounter:sample},now).currentLifetimeViews,null);
  }
 });
+
+test('campaign labels tracked Shorts separately from full channel inventory',()=>{
+ const report=summarizeCampaign({catalogPublicShorts28d:1,publicShorts:1});
+ assert.equal(report.catalogPublicShorts28d,1);
+ assert.match(report.evidenceScope,/owner-approved evidence Shorts/);
+ assert.match(report.evidenceScope,/not a complete channel-wide Shorts inventory/);
+ assert.equal(report.automaticPublication,false);
+});
+test('both read-only receipt queries include approved evidence and uncertain preview uploads',()=>{
+ const sql=require('node:fs').readFileSync(require.resolve('../src/store'),'utf8');
+ for(const name of ['auditAmbiguousUploadCandidates','millionViewCampaignCoverage']){
+  const start=sql.indexOf('async function '+name+'('),end=sql.indexOf('\nasync function ',start+1);
+  assert.ok(start>=0&&end>start);
+  const query=sql.slice(start,end);
+  assert.match(query,/'owner_approved_evidence_short'/);
+  assert.match(query,/'preview_upload_uncertain'/);
+  assert.match(query,/NULLIF\(payload->>'youtubeVideoId',''\) IS NULL/);
+  assert.match(query,/excluded_by_owner/);
+ }
+});
