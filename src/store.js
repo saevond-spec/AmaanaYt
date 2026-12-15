@@ -2451,7 +2451,7 @@ async function claimSeoVideo(channelId = null) {
   await init();
   const token = crypto.randomUUID();
   const result = await pool.query(`WITH candidate AS (
-      SELECT video_id FROM amaana_seo_packages
+      SELECT p.video_id FROM amaana_seo_packages p
       WHERE ($2::text IS NULL OR source->>'channelId' = $2)
         AND source->>'privacyStatus' IN ('public', 'private', 'unlisted')
         AND (source->>'privacyStatus' = 'public' OR
@@ -2469,6 +2469,14 @@ async function claimSeoVideo(channelId = null) {
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day' THEN 0 ELSE 1 END,
         CASE WHEN last_attempt_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' THEN 1 ELSE 0 END,
+        CASE WHEN $2='UC8C-RJ78JgAYHcNzptz2r7w' AND p.source->>'privacyStatus'='public' AND EXISTS(
+          SELECT 1 FROM amaana_recent_public_review r
+          LEFT JOIN amaana_video_analysis a ON a.video_id=r.video_id
+          WHERE r.video_id=p.video_id AND r.channel_id=$2
+          AND r.fingerprint=${recentReviewFingerprint}
+          AND r.result->>'state'='draft_ready' AND r.result->>'substantive'='true'
+          AND r.result->>'automaticPublication'='false'
+        ) THEN 0 ELSE 1 END,
         CASE WHEN (source->>'publishedAt')::timestamptz >= NOW() - INTERVAL '14 days'
           AND (source->>'publishedAt')::timestamptz <= NOW() + INTERVAL '1 day'
           THEN (source->>'publishedAt')::timestamptz END DESC NULLS LAST,
@@ -2476,7 +2484,7 @@ async function claimSeoVideo(channelId = null) {
         CASE WHEN source->>'viewCount' ~ '^[0-9]+$'
           THEN (source->>'viewCount')::numeric END ASC NULLS LAST,
         source->>'publishedAt' ASC NULLS LAST, created_at ASC
-      LIMIT 1 FOR UPDATE SKIP LOCKED
+      LIMIT 1 FOR UPDATE OF p SKIP LOCKED
     )
     UPDATE amaana_seo_packages p SET status = 'generating', claim_token = $1,
       claimed_at = NOW(), last_attempt_at = NOW(), attempts = attempts + 1, updated_at = NOW()
