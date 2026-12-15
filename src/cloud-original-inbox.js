@@ -75,6 +75,19 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     // Do not recurse, enumerate other folders, or access the Dropbox account root.
     folder='';listing=await list(folder);
    }
+   // Also check the confirmed dedicated app root when Originals exists
+   // but is empty. Never recurse, and retain the original empty-folder
+   // result if root discovery is incomplete or has no exact candidates.
+   let rootFallbackChecked=false;
+   if(folder==='/Originals'&&listing.complete&&listing.entries.length===0){
+    try{
+     const root=await list('');
+     rootFallbackChecked=root.complete;
+     if(root.complete&&selectCandidates(root.entries,'').length){
+      folder='';listing=root;
+     }
+    }catch{/* Root discovery is optional; no transfer on uncertain scope. */}
+   }
    const {entries,complete}=listing;
    stage='candidate_inventory';
    const candidates=complete?selectCandidates(entries,folder):[];
@@ -83,7 +96,7 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     const v=await store.getSeoVideo(x.videoId);
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
-   report={state:complete?(folder===''&&!candidates.length?'originals_folder_missing':'inbox_observed'):'listing_limit',sourceFolder:folder===''?'app_root':'originals',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   report={state:complete?(folder===''&&!candidates.length?'originals_folder_missing':'inbox_observed'):'listing_limit',sourceFolder:folder===''?'app_root':'originals',refreshVerified:true,rootFallbackChecked,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
    // Only inspect archives explicitly placed in the dedicated AmaanaYT folder.
    // No cross-app listing, extraction, or automatic upload.
    if(complete&&folder==='/Originals'){

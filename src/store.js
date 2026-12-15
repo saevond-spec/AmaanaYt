@@ -2455,6 +2455,18 @@ async function finishLumenGemma(claim,channelId,state,advice){
 // shared budget denial. The actual claim remains transactional and authoritative.
 // Advisory only: do not spend model budget or acquire a durable claim before
 // rendering. The transactional claim remains the sole authority.
+async function lumenReviewCoverage(channelId){
+ if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w')throw Error('Invalid Lumen review channel');
+ await init();
+ const r=await pool.query(`SELECT COUNT(*) FILTER(WHERE model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS "sharedAttempts24h",
+ COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v2:%' AND model_attempt AND claimed_at>=NOW()-INTERVAL '24 hours')::integer AS "creativeAttempts24h",
+ COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v2:%' AND state='lumen_advice_ready' AND finished_at IS NOT NULL AND draft->>'method'='bounded_model_finished_image_review_v1' AND jsonb_typeof(draft->'selectedIndex')='number')::integer AS "completedAcceptedReviews",
+ COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v2:%' AND state='held' AND finished_at IS NOT NULL)::integer AS "completedHeldReviews",
+ COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v2:%' AND state LIKE 'provider_%' AND finished_at IS NOT NULL)::integer AS "providerFailures",
+ COUNT(*) FILTER(WHERE fingerprint LIKE 'lumen-v2:%' AND state='claimed')::integer AS "unresolvedClaims"
+ FROM amaana_offline_gemma_jobs WHERE channel_id=$1`,[channelId]);
+ return {...r.rows[0],scope:'durable_creative_review_receipts',publicationVerified:false};
+}
 async function lumenRenderAdmission(item,channelId){
  if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||typeof item.title!=='string')return 'review_unavailable';
  await init();
@@ -3151,6 +3163,7 @@ module.exports = {
   finishLumenGemma,
   lumenReviewClaimState,
   lumenRenderAdmission,
+  lumenReviewCoverage,
   listOfflineYoutubeCandidates,
   saveOfflineYoutubePreparation,
   saveOfflinePublicBatch,
