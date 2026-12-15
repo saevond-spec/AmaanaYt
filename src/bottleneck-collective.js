@@ -195,9 +195,210 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments
     FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
     WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
-    AND COALESCE(p.source->>'title','') ~* $2 AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
+    AND p.video_id ~ '^[A-Za-z0-9_-]{11}
+   const candidates=rows.filter(r=>/^[A-Za-z0-9_-]{11}$/.test(r.videoId||'')&&Number.isSafeInteger(r.moments)&&r.moments>=0);
+   note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
+   note(14,'worker_returned',{sourcePlatform:'youtube',scope:'owned_public_cached_analysis_sample',sampleLimit:10,candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
+  }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
+  // Only query the already configured AmaanaYT pool; never log identity strings.
+  try{
+   const configured=new URL(backlogStore.pool.options?.connectionString);
+   const {rows}=await backlogStore.pool.query("SELECT current_database() AS db,current_user AS role,COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls");
+   if(rows.length!==1||typeof rows[0].tls!=='boolean')throw Error('database identity evidence unavailable');
+   const expectedDb=decodeURIComponent(configured.pathname.replace(/^\//,'')),expectedRole=decodeURIComponent(configured.username);
+   if(!expectedDb||!expectedRole)throw Error('configured identity unavailable');
+   dbReceipt={sourceAt:at,configuredIdentityMatches:rows[0].db===expectedDb&&rows[0].role===expectedRole,tls:rows[0].tls};
+  }catch{dbReceipt=null;}
+  }
+  try{
+   const {totalCount,idleCount,waitingCount}=backlogStore.pool;
+   if(![totalCount,idleCount,waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)||idleCount>totalCount)throw Error('Pool counters unavailable');
+   note(36,'worker_returned',{connections:totalCount,idle:idleCount,waiting:waitingCount,consecutiveBusySamples:pressureSamples,phase:startup?'startup':'steady_sample',catalogAdmitted:allowCatalog});
+  }catch{note(36,'read_errors',{});}
+  try{
+   const cpu=process.cpuUsage(),now=clock(),elapsed=previousCpu?now-previousCpu.at:0;
+   const percent=elapsed>0?Math.round(1000*((cpu.user+cpu.system)-(previousCpu.user+previousCpu.system))/(elapsed*1000))/10:null;
+   previousCpu={...cpu,at:now};
+   note(34,'worker_returned',{processCpuPercent:Number.isFinite(percent)&&percent>=0?percent:null,rssBytes:process.memoryUsage().rss,hostCpuVerified:false});
+  }catch{note(34,'read_errors',{});}
+  localExecution={at,results,catalogAdmitted:allowCatalog,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
+  logger.info?.(JSON.stringify({event:'amaana_collective_local_execution',...localExecution}));
+ }
+ function dispatch(id,worker){
+  try{worker.schedule();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};}
+  catch{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};logger.warn?.('Collective scheduler check failed for role '+id);}
+ }
+ function delegate(id){
+  const action=id===9?shortViewCheck:id===12?()=>seo.schedule():id===24?()=>offline.start():Object.prototype.hasOwnProperty.call(existingTriggers,id)?existingTriggers[id]:null;
+  if(!triggerIds.has(id)||typeof action!=='function')throw Error('Unknown collective trigger');
+  try{const result=action();lastDispatch[id]={at:new Date(clock()).toISOString(),state:'scheduler_checked'};
+   if(result&&typeof result.then==='function')return result.then(value=>{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'worker_returned'};return value;},error=>{lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};throw error;});
+   return result;}
+  catch(error){lastDispatch[id]={at:new Date(clock()).toISOString(),state:'dispatch_failed'};throw error;}
+ }
+ function checkAccessibility(){
+  if(!accessibility?.run)return;
+  void Promise.resolve().then(()=>accessibility.run()).then(result=>{
+   lastDispatch[29]={at:new Date(clock()).toISOString(),state:result.state==='observed'?'worker_returned':result.state==='blocked'||result.state==='quota_hold'?'dependency_blocked':result.state==='retry'||result.state==='receipt_not_saved'?'read_errors':'scheduler_checked'};
+   const state=lastDispatch[29].state;
+   hanaReceipt={state:state==='scheduler_checked'?'await_local_execution':state,sourceAt:lastDispatch[29].at,studioFeaturesVerified:false,publication:false};
+   if(['observed','blocked','retry','receipt_not_saved'].includes(result.state))logger.info?.(JSON.stringify({event:'amaana_hana_execution_receipt',state:result.state}));
+  }).catch(()=>logger.warn?.('Accessibility audit unavailable'));
+ }
+ // Probe installed capabilities once per process; do not download a font,
+ // modify configuration, publish a thumbnail or invoke external providers.
+ let japaneseFontProbeStarted=false;
+ async function probeJapaneseThumbnailCapability(){
+  if(japaneseFontProbeStarted)return;
+  japaneseFontProbeStarted=true;
+  const result={event:'amaana_lumen_japanese_capability',fontPresent:false,pinnedFontVerified:false,drawtextAvailable:false,renderVerified:false,visualReviewVerified:false,publication:false,additionalExternalApiCalls:0};
+  let tmp=null;
+  const fs=require('node:fs/promises'),path=require('node:path');
+  try{
+   const pinned=require('../scripts/provision-japanese-font');
+   try{
+    result.pinnedFontVerified=pinned.validFont(await fs.readFile(pinned.fontPath))&&pinned.validLicense(await fs.readFile(pinned.licensePath));
+   }catch{}
+   result.fontPresent=result.pinnedFontVerified;
+   const candidates=['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf'];
+   if(!result.fontPresent)for(const file of candidates){
+    try{const info=await fs.stat(file);if(info.isFile()&&info.size>0){result.fontPresent=true;break;}}catch{}
+   }
+   const ffmpeg=require('ffmpeg-static');
+   const exec=require('node:util').promisify(require('node:child_process').execFile);
+   if(ffmpeg){
+    const {stdout}=await exec(ffmpeg,['-hide_banner','-filters'],{timeout:5000,maxBuffer:262144});
+    result.drawtextAvailable=/\bdrawtext\b/.test(stdout);
+   }
+   result.rasterizerVerified=false;
+   try{result.rasterizerVerified=(await fs.readFile(path.join(path.dirname(pinned.fontPath),'renderer','verified'),'utf8')).trim()==='0.1.80';}catch{}
+   result.state=!result.pinnedFontVerified?'pinned_font_unavailable':!result.rasterizerVerified?'rasterizer_unavailable':'synthetic_render_pending';
+   if(result.pinnedFontVerified&&result.rasterizerVerified&&ffmpeg){
+    tmp=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'amaana-lumen-jp-'));
+    const source=path.join(tmp,'source.jpg'),out=path.join(tmp,'synthetic.jpg');
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-f','lavfi','-i','color=c=0x202020:s=1280x720:d=0.04','-frames:v','1','-threads','1','-q:v','3','-y',source],{timeout:15000,maxBuffer:262144});
+    const quality=await require('./video').createJapaneseThumbnailFromImage(source,out,{headline:'GTA 6 ゲーム実況'});
+    result.renderVerified=quality.width===1280&&quality.height===720&&quality.decoded===true&&quality.lightPixels>=100;
+    result.width=quality.width;result.height=quality.height;result.bytes=quality.bytes;result.lightPixels=quality.lightPixels;result.renderer=quality.renderer;
+    result.state=result.renderVerified?'synthetic_render_decoded':'synthetic_render_verification_failed';
+   }
+  }catch{result.state='probe_unavailable';}
+  finally{if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});}
+  lumenReceipt={state:result.renderVerified?'worker_returned':'dependency_blocked',sourceAt:new Date(clock()).toISOString(),renderVerified:result.renderVerified===true,syntheticOnly:true,visualReviewVerified:false,publication:false};
+  lastDispatch[21]={at:lumenReceipt.sourceAt,state:lumenReceipt.state};
+  logger.info?.(JSON.stringify(result));
+ }
+ function start(){
+  if(timers.length)return;
+  void probeJapaneseThumbnailCapability();
+  // Replace the two existing periodic timers, preserving their original
+  // cadence. Never force a worker, never retry a publication.
+  for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
+   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)checkAccessibility();if(id===11)void (backlogStore?.saveCollectiveRoleBacklog?refreshBacklog():status()).then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
+  }
+  checkAccessibility();
+  if(backlogStore?.saveCollectiveRoleBacklog)void refreshBacklog();
+ }
+ function stop(){for(const t of timers)clearTimer(t);timers=[];}
+ async function evaluateAll(){
+  const get=async f=>{try{return await f()||{};}catch{return {};}};
+  const off=await get(()=>offline.status());
+  const ja=await get(()=>japanese.getState());
+  const mon=await get(()=>monetization.inventoryStatus());
+  const nat=await get(()=>native.status());
+  const readback=typeof localReadback==='function'?await get(localReadback):{};
+  const archive=typeof archiveStatus==='function'?await get(archiveStatus):{};
+  if(Number.isSafeInteger(readback.unchecked)&&Number.isSafeInteger(readback.other))readback.unresolved=readback.unchecked+readback.other;
+  const held=Object.fromEntries((Array.isArray(off.heldReasons)?off.heldReasons:[])
+    .filter(r=>typeof r.reason==='string'&&Number.isFinite(r.count)).map(r=>[r.reason,r.count]));
+  const snap={offline:off,localization:ja,monetization:mon,native:nat,readback,archive,uploads:off.uploadReconciliation,
+   campaign:off.millionViewCampaign,queue:off.queue,copy:off.publicCopyCoverage,coverage:off.channelCoverage,
+   held,process:{rssBytes:process.memoryUsage().rss,uptimeSeconds:Math.floor(process.uptime())}};
+  if(backlogStore?.pool?.query){
+   const stamp=clock(),at=new Date(stamp).toISOString(),results=snapshotRoleReceipts(snap,stamp,previousProcess);
+   previousProcess={...snap.process};
+   let runtime={};try{if(typeof runtimeEvidence==='function')runtime=runtimeEvidence()||{};}catch{}
+   Object.assign(results,remainingRoleReceipts(snap,stamp,runtime,dbReceipt));
+   results[21]=lumenReceipt||{state:'await_local_execution',reason:'render_probe_pending'};
+   results[29]=hanaReceipt||{state:'await_local_execution',reason:'accessibility_receipt_pending'};
+   for(const [id,result] of Object.entries(results)){
+    // Observations are not dispatches. Preserve the actual scheduler receipt;
+    // expose fresh evidence separately so stale observations cannot overwrite it.
+    if(['worker_returned','dependency_blocked','read_errors'].includes(result.state)&&
+       (!lastDispatch[id]||lastDispatch[id].origin==='snapshot')&&
+       Date.parse(result.sourceAt||at)>=Date.parse(lastDispatch[id]?.at||'1970-01-01T00:00:00Z'))
+      lastDispatch[id]={at:result.sourceAt||at,state:result.state,origin:'snapshot'};
+    else if(result.state==='await_local_execution'&&lastDispatch[id]?.origin==='snapshot')delete lastDispatch[id];
+   }
+   localExecution={...localExecution,at,results:{...localExecution?.results,...results},additionalExternalApiCalls:0,publication:false,repairVerified:false};
+   logger.info?.(JSON.stringify({event:'amaana_collective_snapshot_execution',at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false}));
+  }
+  const handoffs=shortsHandoffs(off,nat,clock());
+  logger.info?.(JSON.stringify({event:'amaana_shorts_handoffs',...handoffs}));
+  const roles=definitions.map(d=>({...evaluateRole(d,snap,clock()),...(lastDispatch[d[0]]?{dispatch:lastDispatch[d[0]]}:{})}));
+  const reasoning=require('./evidence-reasoning').councilReasoning(snap,clock());
+  const adaptive=require('./adaptive-reasoning').adaptiveReasoning(reasoning,snap,clock());
+  logger.info?.(JSON.stringify({event:'amaana_adaptive_reasoning',primary:adaptive.primary,eligible:adaptive.ranked.filter(p=>p.eligible).length,creativeVariants:adaptive.variants.length,learning:adaptive.learning,externalApiCalls:0}));
+  logger.info?.(JSON.stringify({event:'amaana_reasoning_council',primary:reasoning.primary,fresh:reasoning.fresh,feasible:reasoning.ranked.filter(p=>p.feasible).length,creativeHypotheses:reasoning.creative.length,additionalExternalApiCalls:0}));
+  const forge=require('./forge-diagnostics').forgeDiagnostics(snap,clock());
+  logger.info?.(JSON.stringify({event:'amaana_forge_diagnostics',findings:forge.findings,codeRepairRecipes:forge.codeRepairRecipes,automaticMerge:false}));
+  return {version:3,reasoning,adaptive,forge,roleCount:roles.length,scheduledRoleCount:scheduledIds.size,triggerRoleCount:triggerIds.size,subtaskRoleCount:seoSubtaskIds.length,diagnosticRoleCount:roles.length-scheduledIds.size-triggerIds.size-seoSubtaskIds.length,
+   checkedAt:new Date(clock()).toISOString(),running:timers.length>0,additionalExternalApiCalls:0,roles,handoffs,priorities:rankRoles(roles),tasks:roles.map(taskForRole)};
+ }
+ async function status(){
+  if(!assessment||clock()-Date.parse(assessment.checkedAt)>=ASSESSMENT_TTL){
+   if(!inFlight)inFlight=evaluateAll().then(result=>{assessment=result;return result;}).finally(()=>{inFlight=null;});
+   await inFlight;
+  }
+  const subtasks=seo?.collectiveTaskStatus?.()||{};
+  const roles=assessment.roles.map(r=>{
+   const {dispatch:cached,...base}=r;
+   const candidate=lastDispatch[r.id],subtask=seoSubtaskIds.includes(r.id)?subtasks[r.id]:null;
+   const receipt=subtask&&(!candidate||Date.parse(subtask.at)>=Date.parse(candidate.at))?subtask:candidate;
+   return {...base,...(receipt?{dispatch:receipt}:{})};
+  });
+  return {...assessment,running:timers.length>0,...(localExecution?{localExecution}:{}),...(backlogStore?{backlog,backlogPersistence:backlogError?'unavailable':backlog?'persisted':'pending'}:{}),roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
+ }
+ async function refreshBacklog(){
+  if(!backlogStore?.saveCollectiveRoleBacklog)return status();
+  if(backlogFlight)return backlogFlight;
+  backlogFlight=(async()=>{
+   await executeLocalRoles();
+   const report=await status();
+   try{
+    backlog=await backlogStore.saveCollectiveRoleBacklog(report);
+    backlogError=false;
+    logger.info?.(JSON.stringify({event:'amaana_collective_backlog_saved',roleCount:backlog.roleCount,pendingRoleCount:backlog.pendingRoleCount,executableRoleCount:backlog.executableRoleCount,counts:backlog.counts,completedRepairCount:backlog.completedRepairCount}));
+   }catch{
+    backlogError=true;
+    logger.warn?.('Collective backlog persistence unavailable');
+   }
+   if(typeof backlogStore.localizationReconciliationCoverage==='function'){
+    try{
+     const evidence=await backlogStore.localizationReconciliationCoverage('UC8C-RJ78JgAYHcNzptz2r7w');
+     logger.info?.(JSON.stringify({event:'amaana_work_localization_reconciliation',...evidence}));
+    }catch{logger.warn?.('Localization reconciliation unavailable');}
+   }
+   if(typeof backlogStore.growthTrackingCoverage==='function'){
+    try{const growth=await backlogStore.growthTrackingCoverage('UC8C-RJ78JgAYHcNzptz2r7w');logger.info?.(JSON.stringify({event:'amaana_bloom_growth_tracking',...growth}));}
+    catch{logger.warn?.('Growth tracking unavailable');}
+   }
+   if(typeof backlogStore.communityOutreachCandidates==='function'){
+    try{
+     const candidates=await backlogStore.communityOutreachCandidates('UC8C-RJ78JgAYHcNzptz2r7w');
+     logger.info?.(JSON.stringify({event:'amaana_ribbon_outreach_candidates',state:'destination_permission_required',candidateCount:candidates.length,games:[...new Set(candidates.map(c=>c.game))],postingEnabled:false}));
+    }catch{logger.warn?.('Community outreach candidate preparation unavailable');}
+   }
+   return status();
+  })().finally(()=>{backlogFlight=null;});
+  return backlogFlight;
+ }
+ return {start,stop,status,delegate,refreshBacklog};
+}
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs};
+
     ORDER BY moments DESC,a.analyzed_at DESC,p.video_id LIMIT 10`,
-    ['UC8C-RJ78JgAYHcNzptz2r7w','(gta|grand[[:space:]_.-]+theft[[:space:]_.-]+auto)']);
+    ['UC8C-RJ78JgAYHcNzptz2r7w']);
    const candidates=rows.filter(r=>/^[A-Za-z0-9_-]{11}$/.test(r.videoId||'')&&Number.isSafeInteger(r.moments)&&r.moments>=0);
    note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
    note(14,'worker_returned',{candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,videoIds:candidates.filter(r=>r.moments>0).map(r=>r.videoId),clipTimestampsVerified:false});
