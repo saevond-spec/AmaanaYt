@@ -86,3 +86,21 @@ test('an absent video never inherits a prior eligible view count', async () => {
   assert.equal(store.records.get('a').youtubeViews, null);
   assert.equal(sent, false);
 });
+
+
+test('local general reserve denial stops view refreshes without replacing previous evidence',async()=>{
+ let clock=Date.parse('2026-12-15T19:00:00Z'),reads=0,sends=0;
+ const retryAt=clock+3600000;
+ const store=fakeStore([{id:'a',sourceType:'twitch_highlight_short',youtubeVideoId:'yt-a',youtubeViews:100,youtubeViewsCheckedAt:'previous',tiktokAutoSendConsent:true}]);
+ const monitor=createShortViewMonitor({store,now:()=>clock,logger:{},youtube:{getVideoViews:async()=>{
+   reads++;if(clock<retryAt)throw Object.assign(Error('Amaana general quota reserve reached'),{code:'AMAANA_LOCAL_QUOTA_RESERVE',localQuotaRetryAt:retryAt,status:429});
+   return [video('yt-a',101)];
+ }},onEligible:async()=>{sends++;}});
+ assert.equal(await monitor.refreshAll(),0);
+ assert.equal(await monitor.refreshOne('a'),null);
+ assert.equal(await monitor.refreshAll(),0);
+ assert.equal(reads,1);assert.equal(store.records.get('a').youtubeViews,100);
+ assert.equal(store.records.get('a').youtubeViewsCheckedAt,'previous');assert.equal(sends,0);
+ clock=retryAt;assert.equal(await monitor.refreshAll(),1);
+ assert.equal(reads,2);assert.equal(store.records.get('a').youtubeViews,101);
+});
