@@ -324,8 +324,13 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    results[21]=lumenReceipt||{state:'await_local_execution',reason:'render_probe_pending'};
    results[29]=hanaReceipt||{state:'await_local_execution',reason:'accessibility_receipt_pending'};
    for(const [id,result] of Object.entries(results)){
-    if(['worker_returned','dependency_blocked','read_errors'].includes(result.state))
-      lastDispatch[id]={at:result.sourceAt||at,state:result.state};
+    // Observations are not dispatches. Preserve the actual scheduler receipt;
+    // expose fresh evidence separately so stale observations cannot overwrite it.
+    if(['worker_returned','dependency_blocked','read_errors'].includes(result.state)&&
+       (!lastDispatch[id]||lastDispatch[id].origin==='snapshot')&&
+       Date.parse(result.sourceAt||at)>=Date.parse(lastDispatch[id]?.at||'1970-01-01T00:00:00Z'))
+      lastDispatch[id]={at:result.sourceAt||at,state:result.state,origin:'snapshot'};
+    else if(result.state==='await_local_execution'&&lastDispatch[id]?.origin==='snapshot')delete lastDispatch[id];
    }
    localExecution={...localExecution,at,results:{...localExecution?.results,...results},additionalExternalApiCalls:0,publication:false,repairVerified:false};
    logger.info?.(JSON.stringify({event:'amaana_collective_snapshot_execution',at,results,additionalExternalApiCalls:0,publication:false,repairVerified:false}));
@@ -342,7 +347,12 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    await inFlight;
   }
   const subtasks=seo?.collectiveTaskStatus?.()||{};
-  const roles=assessment.roles.map(r=>({...r,...(lastDispatch[r.id]?{dispatch:lastDispatch[r.id]}:seoSubtaskIds.includes(r.id)&&subtasks[r.id]?{dispatch:subtasks[r.id]}:{})}));
+  const roles=assessment.roles.map(r=>{
+   const {dispatch:cached,...base}=r;
+   const candidate=lastDispatch[r.id],subtask=seoSubtaskIds.includes(r.id)?subtasks[r.id]:null;
+   const receipt=subtask&&(!candidate||Date.parse(subtask.at)>=Date.parse(candidate.at))?subtask:candidate;
+   return {...base,...(receipt?{dispatch:receipt}:{})};
+  });
   return {...assessment,running:timers.length>0,...(localExecution?{localExecution}:{}),...(backlogStore?{backlog,backlogPersistence:backlogError?'unavailable':backlog?'persisted':'pending'}:{}),roles:roles.map(role=>({...role,personality:personalityForRole(role)})),tasks:roles.map(taskForRole)};
  }
  async function refreshBacklog(){
