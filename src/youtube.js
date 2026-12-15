@@ -149,6 +149,16 @@ async function getVideo(videoId) {
   return response.data.items?.[0] || null;
 }
 
+// Independent visibility readback: do not request owner-only processingDetails.
+async function getVideoVisibility(videoId) {
+  if(typeof videoId!=='string'||!/^[A-Za-z0-9_-]{11}$/.test(videoId))throw Error('Invalid visibility readback ID');
+  const youtube=await service();
+  const response=await youtube.videos.list({part:['snippet','status'],id:[videoId],
+    fields:'items(id,snippet(channelId,publishedAt),status(privacyStatus))'});
+  if(!Array.isArray(response.data?.items)||response.data.items.length>1)throw Error('Unexpected visibility response');
+  return response.data.items[0]||null;
+}
+
 async function updateVideoSeo(videoId, video, edit) {
   if (!video.etag) {
     const error = new Error('YouTube did not return a video version; refresh before saving');
@@ -708,7 +718,7 @@ async function enablePublicBroadcastAds(broadcast) {
 }
 
 module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizationUrl, exchangeCode, uploadPrivate, setThumbnail, publish,
-  getVideo, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
+  getVideo, getVideoVisibility, updateVideoSeo, updateJapaneseVideoLocalization, updateVideoTags, channelSeo, updateChannelSeo, updateJapaneseChannelLocalization, assertTargetChannel,
   getVideoViews, orbitTrafficReport, googleSearchTraffic, videoQualityReports, ownedChannel, uploadsPage, videoMetadata, listAccessibilityCaptionTracks, readAccessibilityCaptionText, ownedVideosPage, ownedVideosCursorPage,
   listOwnedBroadcasts, enablePublicBroadcastAds, completedBroadcastPage, getBroadcastMonetization, getBroadcastMonetizationBatch, monetizationVideoMetadata, probeRegularVideoMonetization, enableArchivedBroadcastAds, archivedMonetizationRequest, recentGameVideos,
   buildRecentGameVideoSearchQueries, uniqueRecentGameVideoIds,
