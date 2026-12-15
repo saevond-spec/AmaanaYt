@@ -640,6 +640,14 @@ function createSeoPublisher({ store, youtube, logger = console, fetchImpl = fetc
         throw problem('Livestream has not ended; SEO will retry later', 425);
       }
       assertVideoMatchesCatalog(video, channel.id, item);
+      // A source-only description reorder must not undo a concurrently
+      // observed lossless creator-tag normalization. The live catalog guard
+      // above rejects all other metadata drift.
+      if (edit && item.package?.localDescriptionOnly === true &&
+          channel.id === 'UC8C-RJ78JgAYHcNzptz2r7w' &&
+          require('./seo-tag-drift').losslessCreatorNormalization(edit.tags, video.snippet.tags)) {
+        edit = { ...edit, tags: video.snippet.tags.slice() };
+      }
     } catch (error) {
       const staleMetadata = Number(error?.status || error?.response?.status || error?.code) === 409 &&
         /metadata changed since the package was generated/i.test(String(error?.message || ''));
