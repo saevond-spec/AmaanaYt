@@ -20,6 +20,14 @@ function selectCandidates(entries,folder='/Originals'){
  }
  return [...seen.values()].filter(Boolean);
 }
+// Rotate the bounded ownership checks across the complete dedicated listing.
+function rotatingCandidateBatch(candidates,now,limit=25){
+ if(!Array.isArray(candidates)||!Number.isFinite(now)||now<0||!Number.isSafeInteger(limit)||limit<1||limit>25)throw Error('Invalid candidate rotation');
+ const sorted=[...candidates].sort((a,b)=>a.videoId.localeCompare(b.videoId));
+ if(!sorted.length)return [];
+ const offset=Math.floor(now/86400000)%sorted.length;
+ return Array.from({length:Math.min(limit,sorted.length)},(_,i)=>sorted[(offset+i)%sorted.length]);
+}
 function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,logger=console,video,youtube,canRender=()=>false}){
  let busy=false,next=0,report={state:'awaiting_probe',publication:false},access=null;
  async function call(url,options){
@@ -78,12 +86,14 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
    const {entries,complete}=listing;
    stage='candidate_inventory';
    const candidates=complete?selectCandidates(entries,folder):[];
+   // Preserve explicit upload selection behavior. Rotation is for read-only prospect coverage.
+   const batch=env.AMAANA_CLOUD_PRIVATE_UPLOAD_ENABLED==='true'?candidates.slice(0,25):rotatingCandidateBatch(candidates,now);
    const scoped=[];
-   for(const x of candidates.slice(0,25)){
+   for(const x of batch){
     const v=await store.getSeoVideo(x.videoId);
     if(v?.source?.channelId===CHANNEL&&v.source.privacyStatus==='public')scoped.push(x);
    }
-   report={state:complete?(folder===''&&!candidates.length?'originals_folder_missing':'inbox_observed'):'listing_limit',sourceFolder:folder===''?'app_root':'originals',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:Math.min(candidates.length,25),cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
+   report={state:complete?(folder===''&&!candidates.length?'originals_folder_missing':'inbox_observed'):'listing_limit',sourceFolder:folder===''?'app_root':'originals',refreshVerified:true,checkedAt:new Date(clock()).toISOString(),entries:entries.length,filenameCandidates:candidates.length,inspected:batch.length,inventoryListingComplete:complete,ownershipChecksRotated:env.AMAANA_CLOUD_PRIVATE_UPLOAD_ENABLED!=='true',cachedOwnedCandidates:scoped.length,sourceBytesVerified:false,liveOwnershipVerified:false,additionalYoutubeApiCalls:0,publication:false};
    // Only inspect archives explicitly placed in the dedicated AmaanaYT folder.
    // No cross-app listing, extraction, or automatic upload.
    if(complete&&folder==='/Originals'){
@@ -140,4 +150,4 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
  }
  return {run,status:()=>report};
 }
-module.exports={createCloudInbox,selectCandidates,config};
+module.exports={createCloudInbox,selectCandidates,config,rotatingCandidateBatch};
