@@ -57,3 +57,21 @@ test('original frame extraction decodes real FFmpeg HD landscape media and rejec
   await assert.rejects(extractOwnedThumbnailFrame(input,path.join(root,'bad.jpg'),3),/Original landscape HD frame required/);
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });
+
+
+test('source-bound prospect receipt distinguishes rendered motion candidates from semantic approval',async()=>fixture(async(opts)=>{
+ opts.video.planOwnedHdShort=async()=>({start:2,length:15,scannedSeconds:60,coverageFraction:.1,windowsScanned:3,windowsAttempted:3,motionProspects:[{start:2,end:17,score:.8,motionProspect:true}]});
+ const r=await probeCloudRender(opts);
+ assert.equal(r.prospectScan.state,'motion_prospect_preview_rendered');
+ assert.equal(r.prospectScan.contentHash,candidate.contentHash);
+ assert.equal(r.prospectScan.coverageFraction,.1);
+ assert.equal(r.prospectScan.semanticGameplayVerified,false);
+ assert.equal(r.prospectScan.viralProbability,null);
+ assert.equal(r.prospectScan.publication,false);
+}));
+test('missing or inconsistent scan evidence cannot be credited as a prospect',()=>{
+ const {prospectReceipt}=require('../src/cloud-verified-render-probe');
+ assert.equal(prospectReceipt({start:2},candidate,15).state,'scan_evidence_unavailable');
+ const plan={start:2,scannedSeconds:0,coverageFraction:0,windowsScanned:0,windowsAttempted:3,motionProspects:[{start:2,end:17,score:.8,motionProspect:true}]};
+ assert.equal(prospectReceipt(plan,candidate,15).state,'scan_evidence_unavailable');
+});

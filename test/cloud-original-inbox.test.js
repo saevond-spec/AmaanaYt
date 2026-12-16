@@ -47,3 +47,17 @@ test('missing Originals falls back only to direct files in confirmed dedicated a
  assert.deepEqual(paths,['/Originals','']);assert.equal(r.sourceFolder,'app_root');assert.equal(r.cachedOwnedCandidates,1);assert.equal(r.publication,false);
  assert.equal(selectCandidates([rootFile]).length,0);assert.equal(selectCandidates([rootFile],'/other').length,0);
 });
+
+
+test('read-only rotation covers every original while keeping ownership checks bounded',()=>{
+ const {rotatingCandidateBatch}=require('../src/cloud-original-inbox');
+ const rows=Array.from({length:61},(_,i)=>({videoId:'id'+String(i).padStart(9,'0')}));
+ const first=new Set();
+ for(let day=0;day<61;day++){
+  const batch=rotatingCandidateBatch(rows,day*86400000);
+  assert.equal(batch.length,25);assert.equal(new Set(batch.map(x=>x.videoId)).size,25);
+  first.add(batch[0].videoId);
+  assert.deepEqual(batch,rotatingCandidateBatch([...rows].reverse(),day*86400000));
+ }
+ assert.equal(first.size,61);assert.deepEqual(rotatingCandidateBatch([],0),[]);
+});
