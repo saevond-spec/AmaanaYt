@@ -32,8 +32,15 @@ function rankWindows(scans,duration,maxLength=60){
    const average=inside.length?inside.reduce((a,s)=>a+s.change,0)/inside.length:0;
    const peak=inside.reduce((a,s)=>Math.max(a,s.change),0);
    const hook=inside.filter(s=>s.time<c.start+4).reduce((a,s)=>Math.max(a,s.change),0);
-   const score=.45*average+.35*peak+.2*hook;
-   candidates.push({start:scan.start+c.start,end:scan.start+c.end,score,signal:inside.length?'distributed_pixel_motion':'unscored_window'});
+   // Sustained local contrast beats constant camera motion; an isolated flash is not evidence.
+   const ordered=inside.map(s=>s.change).sort((a,b)=>a-b);
+   const baseline=ordered.length?ordered[Math.floor(ordered.length/2)]:0;
+   const sustained=inside.reduce((best,s,i)=>i>0&&s.time-inside[i-1].time<=1?Math.max(best,Math.min(s.change,inside[i-1].change)):best,0);
+   const contrast=Math.max(0,sustained-baseline);
+   const score=.30*average+.15*peak+.10*hook+.45*Math.min(1,contrast/.20);
+   const motionProspect=sustained>=.06&&contrast>=.04;
+   candidates.push({start:scan.start+c.start,end:scan.start+c.end,score,signal:inside.length?'distributed_pixel_motion':'unscored_window',
+    motionProspect,contrast,sustained,semanticGameplayVerified:false});
   }
  }
  return candidates.sort((a,b)=>b.score-a.score||a.start-b.start);
@@ -45,10 +52,19 @@ async function distributedPlan({duration,sample,maxLength=60}){
   try{const samples=await sample(w.start,w.length);if(!coveredSamples(samples,w.length))continue;scans.push({...w,samples});}
   catch{/* skip failed window, never pretend it was scanned */}
  }
- if(duration<=20&&!scans.length)return {start:0,length:Math.min(duration,maxLength),signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,semanticGameplayVerified:false,publication:false};
+ if(duration<=20&&!scans.length)return {start:0,length:Math.min(duration,maxLength),signal:'full_window_unscored',scannedSeconds:0,windowsScanned:0,windowsAttempted:windows.length,candidateCount:1,coverageFraction:0,motionProspects:[],reviewRequired:true,viralProbability:null,semanticGameplayVerified:false,publication:false};
  if(!scans.length)throw Error('No motion scan completed');
  const ranked=rankWindows(scans,duration,maxLength),best=ranked[0];
  if(!best)throw Error('No suitable preview window');
- return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds:scans.reduce((n,w)=>n+w.length,0),windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,semanticGameplayVerified:false,publication:false};
+ const scannedSeconds=scans.reduce((n,w)=>n+w.length,0),prospects=[];
+ // Do not report overlapping windows as independent events. These are review candidates only.
+ for(const candidate of ranked){
+  if(!candidate.motionProspect||prospects.some(p=>p.start<candidate.end&&candidate.start<p.end))continue;
+  prospects.push(candidate);
+  if(prospects.length===3)break;
+ }
+ return {start:best.start,length:best.end-best.start,signal:best.signal,scannedSeconds,coverageFraction:Math.min(1,scannedSeconds/duration),
+  windowsScanned:scans.length,windowsAttempted:windows.length,candidateCount:ranked.length,motionProspects:prospects,
+  reviewRequired:true,viralProbability:null,semanticGameplayVerified:false,publication:false};
 }
 module.exports={scanWindows,rankWindows,distributedPlan};
