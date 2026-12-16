@@ -43,3 +43,26 @@ test('partial scans and duplicate timestamps cannot masquerade as completed cove
 test('rejects entirely incomplete long-source coverage',async()=>{
  await assert.rejects(distributedPlan({duration:600,maxLength:15,sample:async()=>samples(.9).slice(0,3)}),/No motion scan/);
 });
+
+test('sustained surprise outranks constant high motion, without claiming semantic verification',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:20,sample:async(start)=>
+  start===0?samples(.65):start===580?Array.from({length:39},(_,i)=>({time:(i+1)/2,change:i>=12&&i<=16?.85:.02})):samples(.03)});
+ assert.equal(r.start,580);
+ assert.equal(r.motionProspects.length,1);
+ assert.equal(r.motionProspects[0].start,580);
+ assert.equal(r.coverageFraction,.1);
+ assert.equal(r.viralProbability,null);
+ assert.equal(r.reviewRequired,true);
+ assert.equal(r.semanticGameplayVerified,false);
+});
+test('uniform motion and isolated flashes do not count as review prospects',async()=>{
+ const r=await distributedPlan({duration:600,sample:async(start)=>start===0?samples(.9):Array.from({length:39},(_,i)=>({time:(i+1)/2,change:i===12?.99:.02}))});
+ assert.equal(r.motionProspects.length,0);
+ assert.equal(r.viralProbability,null);
+});
+test('overlapping windows are not counted as distinct prospects',async()=>{
+ const r=await distributedPlan({duration:600,maxLength:15,sample:async(start)=>
+  Array.from({length:39},(_,i)=>({time:(i+1)/2,change:i>=12&&i<=16?.9:.01}))});
+ assert.equal(r.motionProspects.length,3);
+ assert.ok(r.motionProspects.every((p,i,a)=>a.every((q,j)=>i===j||p.end<=q.start||q.end<=p.start)));
+});
