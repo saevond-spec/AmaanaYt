@@ -121,7 +121,7 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
     const uploadRequested=renderRequested&&Boolean(youtube)&&Boolean(require('./cloud-private-upload').approvedSource(env,candidate));
     if(renderRequested&&(!video||!await canRender()))report.integrityProbe='render_resource_gate_closed';
-    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||prior.renderProbe==='decoded_hd_preview')&&(!uploadRequested||['verified_private','upload_uncertain','existing_upload_intent'].includes(prior.uploadStage))){
+    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||(prior.renderProbe==='decoded_hd_preview'&&(uploadRequested||prior.prospectScan)))&&(!uploadRequested||['verified_private','upload_uncertain','existing_upload_intent'].includes(prior.uploadStage))){
      report.integrityProbe='previously_verified';
     }else if(await store.claimCloudIntegrityProbe(new Date(now).toISOString().slice(0,10))){
      try{
