@@ -8,6 +8,23 @@ function growthReviewPlan(growth){
  const coverage=Number.isSafeInteger(observed)&&observed>0&&Number.isSafeInteger(comparable)&&
    comparable>=0&&comparable<=observed?comparable/observed:null;
  const seen=new Set(),candidates=[];
+ // A short-window observation is a review lead, not a proven creative outcome.
+ const hourly=growth?.shortWindowComparableVideos;
+ if(Number.isSafeInteger(hourly)&&hourly>0&&Number.isSafeInteger(observed)&&hourly<=observed){
+  for(const item of (Array.isArray(growth.shortWindowGrowth)?growth.shortWindowGrowth:[]).slice(0,10)){
+   if(!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||seen.has(item.videoId)||
+      !Number.isSafeInteger(item.netViews)||item.netViews<3||
+      !Number.isFinite(item.windowHours)||item.windowHours<0.5||item.windowHours>3||
+      !Number.isSafeInteger(item.observedViews)||item.observedViews<item.netViews)continue;
+   const end=Date.parse(item.observedAt),start=Date.parse(item.previousObservedAt);
+   if(!Number.isFinite(end)||!Number.isFinite(start)||Math.abs((end-start)/3600000-item.windowHours)>1e-6)continue;
+   seen.add(item.videoId);
+   candidates.push({videoId:item.videoId,observedNetViews:item.netViews,windowHours:item.windowHours,
+     averageNetViewsPerHour:Number((item.netViews/item.windowHours).toFixed(3)),
+     evidenceWindow:'short_window',observedAt:item.observedAt,
+     action:'review_verified_footage_for_followup_or_short',mode:'review_only'});
+  }
+ }
  if(coverage!==null&&comparable>=3){
   for(const item of (Array.isArray(growth.topGrowingVideos)?growth.topGrowingVideos:[]).slice(0,5)){
    if(!/^[A-Za-z0-9_-]{11}$/.test(item?.videoId||'')||seen.has(item.videoId)||
@@ -28,7 +45,7 @@ function growthReviewPlan(growth){
    actions.push('review_counter_corrections_before_attributing_growth');
  return {state:candidates.length?'review_candidates_available':'insufficient_positive_evidence',
    coverage,scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
-   candidates,actions,automaticEdits:false,attributionVerified:false};
+   candidates:candidates.slice(0,10),actions,automaticEdits:false,attributionVerified:false};
 }
 // Conditional pace scenarios based solely on a recent owned-channel counter pair.
 // These are arithmetic scenarios, not predicted views or promised growth.
