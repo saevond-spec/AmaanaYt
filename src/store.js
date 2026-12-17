@@ -73,6 +73,13 @@ async function initializeSchema() {
         subscribers BIGINT, public_videos BIGINT,
         PRIMARY KEY(channel_id,subject_id,sample_day)
       );
+      CREATE TABLE IF NOT EXISTS amaana_growth_hourly_samples (
+        channel_id TEXT NOT NULL, subject_id TEXT NOT NULL, sample_hour TIMESTAMP NOT NULL,
+        sampled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), views BIGINT NOT NULL,
+        PRIMARY KEY(channel_id,subject_id,sample_hour)
+      );
+      CREATE INDEX IF NOT EXISTS amaana_growth_hourly_recent_idx
+        ON amaana_growth_hourly_samples(channel_id,sample_hour);
       CREATE TABLE IF NOT EXISTS amaana_drafts (
         id UUID PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -2165,14 +2172,28 @@ async function recordGrowthSamples(channelId,samples){
   if(channelId!=='UC8C-RJ78JgAYHcNzptz2r7w'||!Array.isArray(samples)||samples.length>50)throw Error('Invalid growth tracking scope');
   if(!samples.length)return 0;
   await init();
-  const result=await pool.query(`INSERT INTO amaana_growth_samples(channel_id,subject_id,sample_day,views,subscribers,public_videos)
-    SELECT $1,s."subjectId",(NOW() AT TIME ZONE 'UTC')::date,s.views::bigint,s.subscribers::bigint,s."publicVideos"::bigint
-    FROM jsonb_to_recordset($2::jsonb) AS s("subjectId" text,views text,subscribers text,"publicVideos" text)
+  // Keep the daily baseline and reuse the same actual API observations for recent uploads.
+  // One row per UTC hour; no separate API requests or inferred observations.
+  const result=await pool.query(`WITH accepted AS MATERIALIZED (
+    SELECT s.* FROM jsonb_to_recordset($2::jsonb) AS s("subjectId" text,views text,subscribers text,"publicVideos" text)
     WHERE s.views ~ '^[0-9]{1,15}$' AND (s."subjectId"=$1 OR (s."subjectId" ~ '^[A-Za-z0-9_-]{11}$'
       AND EXISTS(SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=s."subjectId" AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public')))
-    ON CONFLICT(channel_id,subject_id,sample_day) DO NOTHING`,[channelId,JSON.stringify(samples)]);
+  ), hourly AS (
+    INSERT INTO amaana_growth_hourly_samples(channel_id,subject_id,sample_hour,views)
+    SELECT $1,s."subjectId",date_trunc('hour',NOW() AT TIME ZONE 'UTC'),s.views::bigint
+    FROM accepted s WHERE s."subjectId"<>$1
+      AND EXISTS(SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=s."subjectId"
+        AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
+        AND left(p.source->>'publishedAt',19) BETWEEN
+          to_char((NOW() AT TIME ZONE 'UTC')-INTERVAL '7 days','YYYY-MM-DD"T"HH24:MI:SS')
+          AND to_char(NOW() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS'))
+    ON CONFLICT(channel_id,subject_id,sample_hour) DO NOTHING
+  ) INSERT INTO amaana_growth_samples(channel_id,subject_id,sample_day,views,subscribers,public_videos)
+    SELECT $1,s."subjectId",(NOW() AT TIME ZONE 'UTC')::date,s.views::bigint,s.subscribers::bigint,s."publicVideos"::bigint
+    FROM accepted s ON CONFLICT(channel_id,subject_id,sample_day) DO NOTHING`,[channelId,JSON.stringify(samples)]);
   if(result.rowCount&&samples.some(s=>s.subjectId===channelId)){
     await pool.query("DELETE FROM amaana_growth_samples WHERE channel_id=$1 AND sample_day<(NOW() AT TIME ZONE 'UTC')::date-35",[channelId]);
+    await pool.query("DELETE FROM amaana_growth_hourly_samples WHERE channel_id=$1 AND sample_hour<(NOW() AT TIME ZONE 'UTC')-INTERVAL '2 days'",[channelId]);
   }
   return result.rowCount;
 }
@@ -2188,8 +2209,15 @@ async function growthTrackingCoverage(channelId){
     SELECT prior.* FROM latest e JOIN LATERAL(SELECT p.* FROM eligible p WHERE p.subject_id=e.subject_id
     AND p.sampled_at<=e.sampled_at-INTERVAL '20 hours' AND p.sampled_at>=e.sampled_at-INTERVAL '8 days'
     ORDER BY p.sampled_at DESC LIMIT 1) prior ON TRUE
+  ), combined AS (
+    SELECT subject_id,sampled_at,views,subscribers,public_videos FROM pairs
+    UNION
+    SELECT h.subject_id,h.sampled_at,h.views,NULL::bigint,NULL::bigint
+    FROM amaana_growth_hourly_samples h WHERE h.channel_id=$1
+      AND h.sample_hour>=date_trunc('hour',NOW() AT TIME ZONE 'UTC')-INTERVAL '8 hours'
+      AND EXISTS(SELECT 1 FROM amaana_seo_packages p WHERE p.video_id=h.subject_id AND p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public')
   ) SELECT subject_id AS "subjectId",sampled_at::text AS "sampledAt",views::text,subscribers::text,public_videos::text AS "publicVideos"
-    FROM pairs LIMIT 10003`,[channelId]);
+    FROM combined LIMIT 10003`,[channelId]);
   return require('./channel-growth-tracking').summarizeGrowth(r.rows);
 }
 async function millionViewCampaignCoverage(channelId) {
