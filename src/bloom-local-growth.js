@@ -38,13 +38,15 @@ function growthReviewPlan(growth){
  }
  candidates.sort((a,b)=>b.averageNetViewsPerHour-a.averageNetViewsPerHour||a.videoId.localeCompare(b.videoId));
  const actions=[];
+ const hourlyCoverage=Number.isSafeInteger(hourly)&&hourly>=0&&Number.isSafeInteger(observed)&&observed>0&&hourly<=observed?hourly/observed:null;
+ if(hourlyCoverage===null||hourly<3)actions.push('collect_distinct_recent_hourly_observations');
  if(coverage===null||comparable<3||coverage<0.5)actions.push('collect_more_comparable_owned_video_samples');
  if(growth?.ctr==null||growth?.impressions==null)actions.push('obtain_authorized_impressions_and_ctr');
  if(growth?.retention==null)actions.push('obtain_authorized_retention');
  if(Number.isSafeInteger(growth?.negativeCounterChanges)&&growth.negativeCounterChanges>0)
    actions.push('review_counter_corrections_before_attributing_growth');
  return {state:candidates.length?'review_candidates_available':'insufficient_positive_evidence',
-   coverage,scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
+   coverage,hourlyCoverage,hourlyState:hourlyCoverage!==null&&hourly>=3?'comparable_samples_observed':'insufficient_hourly_samples',scope:'observed_owned_public_video_subset',metric:'average_net_counter_change_per_hour_not_live_vph',
    candidates:candidates.slice(0,10),actions,automaticEdits:false,attributionVerified:false};
 }
 // Conditional pace scenarios based solely on a recent owned-channel counter pair.
@@ -87,6 +89,7 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
    const hour=new Date(now).toISOString().slice(0,13);
    if(!await store.claimBloomHour(hour))return {state:'already_checked'};
    const growth=await store.growthTrackingCoverage(CHANNEL);
+   const reviewPlan=growthReviewPlan(growth);
    const state=growth.channel||growth.freshPublicVideoSamples>0?'cached_evidence_observed':'no_fresh_cached_evidence';
    let audience=null,analyticsApiCalls=0;
    if(youtube&&typeof youtube.bloomAudienceReport==='function'&&typeof store.claimBloomAudienceDay==='function'){
@@ -95,8 +98,8 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
      const sync=await store.getSeoSyncState();
      const day=new Date(now).toISOString().slice(0,10);
      if(sync?.channelId===CHANNEL&&await store.claimBloomAudienceDay(day)){
-      const result=await youtube.bloomAudienceReport(now);
-      analyticsApiCalls=result.analyticsApiCalls===1?1:0;
+      const result=await youtube.bloomAudienceReport(now,reviewPlan.candidates[0]?.videoId);
+      analyticsApiCalls=Number.isSafeInteger(result.analyticsApiCalls)&&result.analyticsApiCalls>=0&&result.analyticsApiCalls<=2?result.analyticsApiCalls:0;
       audience={...result,checkedAt:new Date(now).toISOString()};
       await store.saveBloomAudienceReport(audience);
      }
@@ -133,10 +136,11 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
      }else monetaryEvidenceState='already_checked';
     }catch{monetaryEvidenceState='report_unavailable';}
    }
-   const report={name:'Bloom',state,monetaryEvidenceState,checkedAt:new Date(now).toISOString(),growth,reviewPlan:growthReviewPlan(growth),targetScenarios:growthTargetScenarios(growth,now),audience,reach,reportingApiCalls,
+   const report={name:'Bloom',state,monetaryEvidenceState,checkedAt:new Date(now).toISOString(),growth,reviewPlan,targetScenarios:growthTargetScenarios(growth,now),audience,reach,reportingApiCalls,
+    viralMomentEvidence:{hourlyState:reviewPlan.hourlyState,retentionState:audience?.retentionCurve?.state||'not_observed',retentionVideoId:audience?.retentionCurve?.videoId||null,retentionReviewLeadCount:audience?.retentionCurve?.state==='reported'?audience.retentionCurve.reviewLeads.length:0,semanticGameplayVerified:false,timestampVerified:false,learningValidated:false},
     dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
-   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,monetaryEvidenceState,reportingApiCalls}));
+   logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,monetaryEvidenceState,reportingApiCalls,viralMomentEvidence:report.viralMomentEvidence}));
    return {state};
   }catch{logger.warn?.('Amaana Bloom local growth unavailable');return {state:'unavailable'};}
   finally{busy=false;}
