@@ -168,12 +168,47 @@ function remainingRoleReceipts(snap,stamp,runtime={},db=null){
  return out;
 }
 
+// Review-only catalog leads. Private IDs never enter the shared role receipt or logs.
+async function ownedMomentCandidates(pool){
+ const {rows}=await pool.query(`SELECT q."videoId",v.visibility,q.moments,q.highlights,q."hasAnalysis"
+ FROM (VALUES ('public'),('private')) v(visibility)
+ CROSS JOIN LATERAL (
+  SELECT p.video_id AS "videoId",
+   CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments,
+   CASE WHEN jsonb_typeof(a.analysis->'gameplayHighlights')='array' THEN jsonb_array_length(a.analysis->'gameplayHighlights') ELSE 0 END AS highlights,
+   a.video_id IS NOT NULL AS "hasAnalysis"
+  FROM amaana_seo_packages p LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
+  WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'=v.visibility
+   AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
+  ORDER BY highlights DESC,moments DESC,a.analyzed_at DESC NULLS LAST,p.source->>'publishedAt' DESC NULLS LAST,p.video_id
+  LIMIT 10
+ ) q`,['UC8C-RJ78JgAYHcNzptz2r7w']);
+ const groups={public:[],private:[]},seen=new Set();
+ for(const r of rows){
+  if(!r||!['public','private'].includes(r.visibility)||!(/^[A-Za-z0-9_-]{11}$/).test(r.videoId||'')||
+   seen.has(r.videoId)||typeof r.hasAnalysis!=='boolean'||!Number.isSafeInteger(r.moments)||r.moments<0||
+   !Number.isSafeInteger(r.highlights)||r.highlights<0||(!r.hasAnalysis&&(r.moments||r.highlights))||groups[r.visibility].length>=10)continue;
+  seen.add(r.videoId);groups[r.visibility].push({videoId:r.videoId,visibility:r.visibility,
+   moments:r.moments,highlights:r.highlights,evidence:r.hasAnalysis?'cached_advisory':'catalog_only',
+   sourceMediaVerified:false,clipTimestampsVerified:false,nextAction:'obtain_authorized_media_for_visual_review'});
+ }
+ return groups;
+}
+function momentCandidateCounts(items){
+ return {candidates:items.length,cachedAdvisoryCandidates:items.filter(r=>r.evidence==='cached_advisory').length,
+ catalogOnlyCandidates:items.filter(r=>r.evidence==='catalog_only').length,
+ candidatesWithApproximateMoments:items.filter(r=>r.moments>0).length,
+ candidatesWithGameplayHighlights:items.filter(r=>r.highlights>0).length,
+ approximateGameplayHighlightCount:items.reduce((sum,r)=>sum+r.highlights,0)};
+}
+
 function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,runtimeEvidence,clock=Date.now,
  setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  // Local role execution on the existing ledger cadence; no new timers or providers.
+ let momentReview=null;
  let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0,previousProcess=null,lumenReceipt=null,hanaReceipt=null,dbReceipt=null;
  async function executeLocalRoles(){
   if(!backlogStore?.pool?.query)return;
@@ -191,18 +226,17 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   const note=(id,state,data)=>{results[id]={state,...data};lastDispatch[id]={at,state,finishedAt:new Date(clock()).toISOString()};};
   if(allowCatalog){lastLocalExecution=stamp;
   try{
-   const {rows}=await backlogStore.pool.query(`SELECT p.video_id AS "videoId",
-    CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments,
-    CASE WHEN jsonb_typeof(a.analysis->'gameplayHighlights')='array' THEN jsonb_array_length(a.analysis->'gameplayHighlights') ELSE 0 END AS highlights
-    FROM amaana_seo_packages p JOIN amaana_video_analysis a ON a.video_id=p.video_id
-    WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='public'
-    AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
-    ORDER BY highlights DESC,moments DESC,a.analyzed_at DESC,p.video_id LIMIT 10`,
-    ['UC8C-RJ78JgAYHcNzptz2r7w']);
-   const candidates=rows.filter(r=>/^[A-Za-z0-9_-]{11}$/.test(r.videoId||'')&&Number.isSafeInteger(r.moments)&&r.moments>=0);
-   note(5,'worker_returned',{cachedPublicCandidates:candidates.length,sourceMediaVerified:false});
-   note(14,'worker_returned',{sourcePlatform:'youtube',scope:'owned_public_cached_analysis_sample',sampleLimit:10,candidatesWithApproximateMoments:candidates.filter(r=>r.moments>0).length,candidatesWithGameplayHighlights:candidates.filter(r=>Number.isSafeInteger(r.highlights)&&r.highlights>0).length,approximateGameplayHighlightCount:candidates.reduce((sum,r)=>sum+(Number.isSafeInteger(r.highlights)&&r.highlights>=0?r.highlights:0),0),videoIds:candidates.filter(r=>r.moments>0||(Number.isSafeInteger(r.highlights)&&r.highlights>0)).map(r=>r.videoId),clipTimestampsVerified:false,sourceMediaVerified:false});
-  }catch{note(5,'read_errors',{});note(14,'read_errors',{});}
+   const groups=await ownedMomentCandidates(pool);
+   momentReview={checkedAt:at,groups};
+   const pub=momentCandidateCounts(groups.public),priv=momentCandidateCounts(groups.private);
+   note(5,'worker_returned',{cachedPublicCandidates:pub.cachedAdvisoryCandidates,privateReviewCandidates:priv.candidates,sourceMediaVerified:false});
+   note(14,'worker_returned',{sourcePlatform:'youtube',scope:'owned_public_and_private_catalog_review',sampleLimitPerVisibility:10,
+    public:pub,private:priv,candidatesWithApproximateMoments:pub.candidatesWithApproximateMoments+priv.candidatesWithApproximateMoments,
+    candidatesWithGameplayHighlights:pub.candidatesWithGameplayHighlights+priv.candidatesWithGameplayHighlights,
+    approximateGameplayHighlightCount:pub.approximateGameplayHighlightCount+priv.approximateGameplayHighlightCount,
+    videoIds:groups.public.filter(r=>r.moments>0||r.highlights>0).map(r=>r.videoId),
+    clipTimestampsVerified:false,sourceMediaVerified:false,automaticPublication:false});
+  }catch{momentReview=null;note(5,'read_errors',{});note(14,'read_errors',{});}
   // Only query the already configured AmaanaYT pool; never log identity strings.
   try{
    const configured=new URL(backlogStore.pool.options?.connectionString);
@@ -405,6 +439,11 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   })().finally(()=>{backlogFlight=null;});
   return backlogFlight;
  }
- return {start,stop,status,delegate,refreshBacklog};
+ function ownerMomentReview(){
+  const age=clock()-Date.parse(momentReview?.checkedAt||'');
+  if(!Number.isFinite(age)||age<0||age>3600000)return {state:'awaiting_fresh_catalog_review',automaticPublication:false};
+  return {state:'review_only',checkedAt:momentReview.checkedAt,groups:momentReview.groups,automaticPublication:false,sourceMediaVerified:false};
+ }
+ return {start,stop,status,delegate,refreshBacklog,ownerMomentReview};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts};

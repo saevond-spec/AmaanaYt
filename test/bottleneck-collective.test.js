@@ -236,3 +236,31 @@ test('newer real SEO subtask receipt takes precedence over cached assessment dis
  t+=1000;await assert.rejects(subtasks.run(15,async()=>{throw Error('fixture');}));
  assert.equal((await c.status()).roles.find(r=>r.id===15).dispatch.state,'dispatch_failed');
 });
+
+test('Lens reads bounded owned public and private candidates without inventing moments',async()=>{
+ const {ownedMomentCandidates,momentCandidateCounts}=require('../src/bottleneck-collective');
+ const row=(videoId,visibility,moments,highlights,hasAnalysis)=>({videoId,visibility,moments,highlights,hasAnalysis});
+ const rows=[row('abcdefghijk','public',2,1,true),row('bcdefghijkl','private',3,2,true),
+ row('cdefghijklm','private',0,0,false),row('defghijklmn','unlisted',3,2,true),
+ row('efghijklmno','private',4,3,false),row('bad','public',3,2,true),
+ row('abcdefghijk','public',2,1,true)];
+ let reads=0;
+ const groups=await ownedMomentCandidates({query:async(sql,args)=>{
+  reads++;assert.deepEqual(args,['UC8C-RJ78JgAYHcNzptz2r7w']);
+  assert.match(sql,/VALUES \('public'\),\('private'\)/);assert.match(sql,/privacyStatus'=v.visibility/);
+  assert.match(sql,/channelId'=\$1/);assert.match(sql,/LEFT JOIN amaana_video_analysis/);assert.match(sql,/LIMIT 10/);
+  return {rows};
+ }});
+ assert.equal(reads,1);assert.equal(groups.public.length,1);assert.equal(groups.private.length,2);
+ assert.equal(groups.private[1].evidence,'catalog_only');
+ assert.ok([...groups.public,...groups.private].every(r=>!r.sourceMediaVerified&&!r.clipTimestampsVerified));
+ assert.deepEqual(momentCandidateCounts(groups.private),{candidates:2,cachedAdvisoryCandidates:1,catalogOnlyCandidates:1,candidatesWithApproximateMoments:1,candidatesWithGameplayHighlights:1,approximateGameplayHighlightCount:2});
+});
+test('Lens candidate caps are per visibility and duplicate IDs are not counted twice',async()=>{
+ const {ownedMomentCandidates}=require('../src/bottleneck-collective');
+ const rows=['public','private'].flatMap((visibility,j)=>Array.from({length:25},(_,i)=>({
+ videoId:String(j*100+i).padStart(11,'0'),visibility,moments:0,highlights:0,hasAnalysis:false
+ })));
+ const groups=await ownedMomentCandidates({query:async()=>({rows})});
+ assert.equal(groups.public.length,10);assert.equal(groups.private.length,10);
+});
