@@ -126,3 +126,33 @@ test('Bloom records target scenarios without additional provider calls',async()=
  assert.equal(report.dataApiCalls+report.analyticsApiCalls,0);
  assert.equal(report.targetScenarios.forecastValidated,false);
 });
+
+test('hourly evidence gap is independent of strong daily coverage',()=>{
+ const r=growthReviewPlan({freshPublicVideoSamples:42,comparablePublicVideoSamples:42,shortWindowComparableVideos:0});
+ assert.equal(r.hourlyCoverage,0);assert.equal(r.hourlyState,'insufficient_hourly_samples');
+ assert.ok(r.actions.includes('collect_distinct_recent_hourly_observations'));
+});
+test('retention parser finds bounded organic replay leads but never claims exact timestamps',()=>{
+ const {retentionQuery,parseRetentionReport}=require('../src/bloom-audience-report');
+ const q=retentionQuery(Date.parse('2026-12-18T18:00:00Z'),'abcdefghijk');
+ assert.equal(q.ids,'channel=='+CHANNEL);assert.equal(q.filters,'video==abcdefghijk;audienceType==ORGANIC');
+ const columnHeaders=['elapsedVideoTimeRatio','audienceWatchRatio','relativeRetentionPerformance'].map((name,i)=>({name,columnType:i?'METRIC':'DIMENSION'}));
+ const rows=Array.from({length:100},(_,i)=>[(i+1)/100,i===30?1.3:.8,.7]);
+ const r=parseRetentionReport({columnHeaders,rows},q);
+ assert.equal(r.reviewLeads.length,1);assert.equal(r.reviewLeads[0].startRatio,.3);assert.equal(r.reviewLeads[0].endRatio,.31);
+ assert.equal(r.timestampVerified,false);assert.equal(r.viralProbability,null);assert.equal(r.automaticPublication,false);
+ assert.equal(parseRetentionReport({columnHeaders,rows:rows.slice(1)},q),null);
+ assert.equal(parseRetentionReport({columnHeaders,rows}, {...q,ids:'channel==foreign'}),null);
+ assert.equal(parseRetentionReport({columnHeaders,rows:rows.map((r,i)=>i===30?[.31,NaN,.7]:r)},q),null);
+ assert.equal(parseRetentionReport({columnHeaders,rows:rows.map(r=>[r[0],.8,.7])},q).reviewLeads.length,0);
+});
+test('Bloom passes only a ranked candidate to daily audience report and counts both calls',async()=>{
+ let report,audience,calls=0;
+ const store={claimBloomHour:async()=>true,claimBloomAudienceDay:async()=>true,getSeoSyncState:async()=>({channelId:CHANNEL}),
+ getBloomAudienceReport:async()=>null,saveBloomAudienceReport:async r=>{audience=r;},saveBloomReport:async r=>{report=r;},
+ growthTrackingCoverage:async()=>({freshPublicVideoSamples:5,comparablePublicVideoSamples:5,shortWindowComparableVideos:0,topGrowingVideos:[{videoId:'abcdefghijk',netCounterChange:10,elapsedHours:24}]})};
+ const youtube={bloomAudienceReport:async(now,id)=>{calls++;assert.equal(id,'abcdefghijk');return {state:'reported',analyticsApiCalls:2,retentionCurve:{state:'reported',videoId:id,reviewLeads:[{startRatio:.3,endRatio:.31}]}};}};
+ await createBloom({store,youtube,logger:{}}).run();assert.equal(calls,1);assert.equal(report.analyticsApiCalls,2);
+ assert.equal(report.viralMomentEvidence.retentionReviewLeadCount,1);assert.equal(report.viralMomentEvidence.timestampVerified,false);
+ assert.equal(report.viralMomentEvidence.learningValidated,false);assert.equal(report.dataApiCalls,0);assert.equal(audience.retentionCurve.videoId,'abcdefghijk');
+});
