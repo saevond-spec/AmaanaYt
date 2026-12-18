@@ -137,7 +137,7 @@ function createBloom({store,youtube=null,clock=Date.now,logger=console}){
     }catch{monetaryEvidenceState='report_unavailable';}
    }
    const report={name:'Bloom',state,monetaryEvidenceState,checkedAt:new Date(now).toISOString(),growth,reviewPlan,targetScenarios:growthTargetScenarios(growth,now),audience,reach,reportingApiCalls,
-    viralMomentEvidence:{hourlyState:reviewPlan.hourlyState,retentionState:audience?.retentionCurve?.state||'not_observed',retentionVideoId:audience?.retentionCurve?.videoId||null,retentionReviewLeadCount:audience?.retentionCurve?.state==='reported'?audience.retentionCurve.reviewLeads.length:0,semanticGameplayVerified:false,timestampVerified:false,learningValidated:false},
+    viralMomentEvidence:{hourlyState:reviewPlan.hourlyState,retentionState:audience?.retentionCurve?.state||'not_observed',retentionVideoId:audience?.retentionCurve?.videoId||null,retentionReviewLeadCount:audience?.retentionCurve?.state==='reported'&&Array.isArray(audience.retentionCurve.reviewLeads)?audience.retentionCurve.reviewLeads.length:0,semanticGameplayVerified:false,timestampVerified:false,learningValidated:false},
     dataApiCalls:0,analyticsApiCalls,automaticPublication:false,liveRefresh:false,attributionVerified:false};
    await store.saveBloomReport(report);
    logger.info?.(JSON.stringify({event:'amaana_bloom_local_growth',state,checkedAt:report.checkedAt,freshPublicVideoSamples:growth.freshPublicVideoSamples,comparablePublicVideoSamples:growth.comparablePublicVideoSamples,audienceState:audience?.state||null,reachState:reach?.state||null,monetaryEvidenceState,reportingApiCalls,viralMomentEvidence:report.viralMomentEvidence}));
