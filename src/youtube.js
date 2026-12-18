@@ -543,7 +543,7 @@ async function monetaryEvidenceReport(now){
  }
 }
 
-async function bloomAudienceReport(now){
+async function bloomAudienceReport(now,videoId){
   if(!await hasAnalyticsReadAccess())return {state:'analytics_authorization_required',analyticsApiCalls:0};
   const {audienceQuery,parseAudienceReport}=require('./bloom-audience-report');
   const query=audienceQuery(now);
@@ -551,7 +551,20 @@ async function bloomAudienceReport(now){
   const analytics=google.youtubeAnalytics({version:'v2',auth});
   try{
     const response=await analytics.reports.query(query,{timeout:15000,retry:false});
-    return {...(parseAudienceReport(response.data,query)||{state:'report_empty_or_invalid',startDate:query.startDate,endDate:query.endDate}),analyticsApiCalls:1};
+    const report={...(parseAudienceReport(response.data,query)||{state:'report_empty_or_invalid',startDate:query.startDate,endDate:query.endDate}),analyticsApiCalls:1};
+    if(report.state!=='reported'||!(/^[A-Za-z0-9_-]{11}$/).test(videoId||''))return report;
+    // Share the existing once-per-day admission; at most one extra Analytics request, never a Data API request.
+    const {retentionQuery,parseRetentionReport}=require('./bloom-audience-report');
+    const rq=retentionQuery(now,videoId);
+    try{
+      report.analyticsApiCalls++;
+      const rr=await analytics.reports.query(rq,{timeout:15000,retry:false});
+      report.retentionCurve=parseRetentionReport(rr.data,rq)||{state:'report_empty_or_invalid',videoId};
+    }catch(error){
+      const code=Number(error?.response?.status||error?.code);
+      report.retentionCurve={state:code===401||code===403?'analytics_access_denied':code===429?'analytics_rate_limited':'analytics_unavailable',videoId};
+    }
+    return report;
   }catch(error){
     const code=Number(error?.response?.status||error?.code);
     return {state:code===401||code===403?'analytics_access_denied':code===429?'analytics_rate_limited':'analytics_unavailable',analyticsApiCalls:1};
