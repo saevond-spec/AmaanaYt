@@ -891,6 +891,11 @@ app.get('/sentinel',admin,(_req,res)=>{
   res.set('Cache-Control','no-store');
   res.type('html').send('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentinel reputation watch</title><link rel="stylesheet" href="/edit-review.css"></head><body><main><h1>Sentinel · Saevond reputation watch</h1><p>Daily public-source checks. Findings are unverified keyword signals, not established facts. Unavailable sources do not establish absence of mentions.</p><p><a href="/api/sentinel/status">Read latest reputation report and source links</a> · <a href="/">AmaanaYT dashboard</a></p></main></body></html>');
 });
+app.get('/api/lens/owned-moment-review', admin, (_req, res) => {
+ res.set('Cache-Control','private, no-store');
+ res.set('Referrer-Policy','no-referrer');
+ return res.json(bottleneckCollective.ownerMomentReview());
+});
 app.get('/api/collective/status', admin, async (_req, res, next) => {
   try { res.set('Cache-Control', 'no-store'); res.json(await bottleneckCollective.status()); } catch (error) { next(error); }
 });
