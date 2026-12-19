@@ -169,7 +169,9 @@ function remainingRoleReceipts(snap,stamp,runtime={},db=null){
 }
 
 // Review-only catalog leads. Private IDs never enter the shared role receipt or logs.
-async function ownedMomentCandidates(pool){
+async function ownedMomentCandidates(pool,cursor={public:'',private:''}){
+ const valid=value=>typeof value==='string'&&(/^(?:[A-Za-z0-9_-]{11})?$/).test(value);
+ if(!valid(cursor.public)||!valid(cursor.private))throw Error('Invalid Lens cursor');
  const {rows}=await pool.query(`SELECT q."videoId",v.visibility,q.moments,q.highlights,q."hasAnalysis"
  FROM (VALUES ('public'),('private')) v(visibility)
  CROSS JOIN LATERAL (
@@ -180,9 +182,10 @@ async function ownedMomentCandidates(pool){
   FROM amaana_seo_packages p LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
   WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'=v.visibility
    AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
-  ORDER BY highlights DESC,moments DESC,a.analyzed_at DESC NULLS LAST,p.source->>'publishedAt' DESC NULLS LAST,p.video_id
+  AND p.video_id COLLATE "C" > (CASE WHEN v.visibility='public' THEN $2 ELSE $3 END) COLLATE "C"
+  ORDER BY p.video_id COLLATE "C"
   LIMIT 10
- ) q`,['UC8C-RJ78JgAYHcNzptz2r7w']);
+ ) q`,['UC8C-RJ78JgAYHcNzptz2r7w',cursor.public,cursor.private]);
  const groups={public:[],private:[]},seen=new Set();
  for(const r of rows){
   if(!r||!['public','private'].includes(r.visibility)||!(/^[A-Za-z0-9_-]{11}$/).test(r.videoId||'')||
@@ -194,6 +197,26 @@ async function ownedMomentCandidates(pool){
  }
  return groups;
 }
+function nextMomentCursor(groups){
+ const next={};
+ for(const visibility of ['public','private']){
+  const items=groups[visibility];
+  next[visibility]=items.length===10?items[items.length-1].videoId:'';
+ }
+ return next;
+}
+function catalogPoolRoom(pool){
+ return [pool.totalCount,pool.idleCount,pool.waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)&&
+  pool.idleCount<=pool.totalCount&&pool.waitingCount===0&&(pool.totalCount===0||pool.idleCount>0);
+}
+async function catalogRoomAfterContention(pool,sleep){
+ if(catalogPoolRoom(pool))return true;
+ // Synchronized worker ticks can use all three connections briefly.
+ // One delayed recheck only; never queue catalog work behind existing waiters.
+ if(!Number.isSafeInteger(pool.totalCount)||pool.totalCount<=0||pool.idleCount!==0||pool.waitingCount!==0)return false;
+ await sleep(25000);
+ return catalogPoolRoom(pool);
+}
 function momentCandidateCounts(items){
  return {candidates:items.length,cachedAdvisoryCandidates:items.filter(r=>r.evidence==='cached_advisory').length,
  catalogOnlyCandidates:items.filter(r=>r.evidence==='catalog_only').length,
@@ -203,12 +226,12 @@ function momentCandidateCounts(items){
 }
 
 function createBottleneckCollective({japanese,monetization,offline,native,seo,shortViewCheck,existingTriggers={},localReadback,archiveStatus,backlogStore,accessibility,runtimeEvidence,clock=Date.now,
- setTimer=setInterval,clearTimer=clearInterval,logger=console}={}){
+ setTimer=setInterval,clearTimer=clearInterval,catalogSleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),logger=console}={}){
  if(!japanese?.schedule||!monetization?.schedule||!offline?.status||!native?.status)throw Error('Collective requires existing AmaanaYT workers');
  let timers=[],lastDispatch={},assessment=null,inFlight=null,backlog=null,backlogFlight=null,backlogError=false;
  const ASSESSMENT_TTL=300000;
  // Local role execution on the existing ledger cadence; no new timers or providers.
- let momentReview=null;
+ let momentReview=null,momentCursor={public:'',private:''};
  let localExecution=null,lastLocalExecution=null,previousCpu=null,lastPoolSample=null,pressureSamples=0,previousProcess=null,lumenReceipt=null,hanaReceipt=null,dbReceipt=null;
  async function executeLocalRoles(){
   if(!backlogStore?.pool?.query)return;
@@ -220,13 +243,15 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   if(lastPoolSample!==null&&stamp-lastPoolSample<300000)return;
   const startup=lastPoolSample===null;lastPoolSample=stamp;
   pressureSamples=busy?pressureSamples+1:0;
-  const allowCatalog=!startup&&!busy&&(lastLocalExecution===null||stamp-lastLocalExecution>=1800000);
+  const due=!startup&&(lastLocalExecution===null||stamp-lastLocalExecution>=1800000);
+  const allowCatalog=due&&await catalogRoomAfterContention(pool,catalogSleep);
   logger.info?.(JSON.stringify({event:'amaana_flow_admission',phase:startup?'startup':'steady_sample',connections:known?pool.totalCount:null,idle:known?pool.idleCount:null,waiting:known?pool.waitingCount:null,consecutiveBusySamples:pressureSamples,catalogAdmitted:allowCatalog,additionalExternalApiCalls:0}));
   const at=new Date(stamp).toISOString(),results={...(localExecution?.results||{})};
   const note=(id,state,data)=>{results[id]={state,...data};lastDispatch[id]={at,state,finishedAt:new Date(clock()).toISOString()};};
   if(allowCatalog){lastLocalExecution=stamp;
   try{
-   const groups=await ownedMomentCandidates(pool);
+   const groups=await ownedMomentCandidates(pool,momentCursor);
+   momentCursor=nextMomentCursor(groups);
    momentReview={checkedAt:at,groups};
    const pub=momentCandidateCounts(groups.public),priv=momentCandidateCounts(groups.private);
    note(5,'worker_returned',{cachedPublicCandidates:pub.cachedAdvisoryCandidates,privateReviewCandidates:priv.candidates,sourceMediaVerified:false});
@@ -446,4 +471,4 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  }
  return {start,stop,status,delegate,refreshBacklog,ownerMomentReview};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts,nextMomentCursor,catalogRoomAfterContention};
