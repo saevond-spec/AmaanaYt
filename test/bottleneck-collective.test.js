@@ -246,7 +246,7 @@ test('Lens reads bounded owned public and private candidates without inventing m
  row('abcdefghijk','public',2,1,true)];
  let reads=0;
  const groups=await ownedMomentCandidates({query:async(sql,args)=>{
-  reads++;assert.deepEqual(args,['UC8C-RJ78JgAYHcNzptz2r7w']);
+  reads++;assert.deepEqual(args,['UC8C-RJ78JgAYHcNzptz2r7w','','']);
   assert.match(sql,/VALUES \('public'\),\('private'\)/);assert.match(sql,/privacyStatus'=v.visibility/);
   assert.match(sql,/channelId'=\$1/);assert.match(sql,/LEFT JOIN amaana_video_analysis/);assert.match(sql,/LIMIT 10/);
   return {rows};
@@ -263,4 +263,31 @@ test('Lens candidate caps are per visibility and duplicate IDs are not counted t
  })));
  const groups=await ownedMomentCandidates({query:async()=>({rows})});
  assert.equal(groups.public.length,10);assert.equal(groups.private.length,10);
+});
+
+test('Lens rechecks a briefly busy pool once, never adds pressure behind waiting work',async()=>{
+ const {catalogRoomAfterContention}=require('../src/bottleneck-collective');
+ const pool={totalCount:3,idleCount:0,waitingCount:0};let waits=0;
+ const sleep=async ms=>{waits++;assert.equal(ms,25000);pool.idleCount=3;};
+ assert.equal(await catalogRoomAfterContention(pool,sleep),true);assert.equal(waits,1);
+ pool.idleCount=0;pool.waitingCount=1;
+ assert.equal(await catalogRoomAfterContention(pool,sleep),false);assert.equal(waits,1);
+ pool.waitingCount=0;
+ assert.equal(await catalogRoomAfterContention(pool,async()=>{waits++;}),false);assert.equal(waits,2);
+});
+test('Lens keyset rotation advances independently through both visibility groups',async()=>{
+ const {ownedMomentCandidates,nextMomentCursor}=require('../src/bottleneck-collective');
+ const make=(visibility,i)=>({videoId:String(i).padStart(11,'0'),visibility,moments:0,highlights:0,hasAnalysis:false});
+ const all=[...Array.from({length:15},(_,i)=>make('public',i+1)),...Array.from({length:23},(_,i)=>make('private',i+100))];
+ const pool={query:async(sql,args)=>{
+  assert.ok(sql.includes('ORDER BY p.video_id COLLATE "C"'));assert.ok(sql.includes('THEN $2 ELSE $3 END'));
+  return {rows:['public','private'].flatMap((v,i)=>all.filter(r=>r.visibility===v&&r.videoId>args[i+1]).slice(0,10))};
+ }};
+ const first=await ownedMomentCandidates(pool),second=await ownedMomentCandidates(pool,nextMomentCursor(first));
+ assert.equal(first.public.length,10);assert.equal(second.public.length,5);
+ assert.equal(second.private.length,10);assert.equal(nextMomentCursor(second).public,'');
+ assert.ok(second.private.every(r=>!first.private.some(p=>p.videoId===r.videoId)));
+ const third=await ownedMomentCandidates(pool,nextMomentCursor(second));
+ assert.equal(third.private.length,3);assert.equal(nextMomentCursor(third).private,'');
+ await assert.rejects(ownedMomentCandidates(pool,{public:'bad',private:''}),/Invalid Lens cursor/);
 });
