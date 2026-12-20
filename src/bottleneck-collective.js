@@ -169,14 +169,33 @@ function remainingRoleReceipts(snap,stamp,runtime={},db=null){
 }
 
 // Review-only catalog leads. Private IDs never enter the shared role receipt or logs.
+// Cached model ranges are review leads, never verified clip timestamps.
+function advisoryHighlightRanges(videoId,items){
+ if(!/^[A-Za-z0-9_-]{11}$/.test(videoId||'')||!Array.isArray(items))return [];
+ const types=new Set(['clutch','combat','comeback','rare_loot','funny','unexpected','skill']),seen=new Set(),out=[];
+ for(const h of items.slice(0,24)){
+  if(!h||h.approximate!==true||h.mediaVerified!==false||
+   !Number.isSafeInteger(h.startSeconds)||!Number.isSafeInteger(h.endSeconds)||h.startSeconds<0||
+   h.endSeconds-h.startSeconds<5||h.endSeconds-h.startSeconds>60||!types.has(h.type)||
+   !['evidence','hook','payoff'].every(k=>typeof h[k]==='string'&&h[k].trim()))continue;
+  const key=h.startSeconds+':'+h.endSeconds;if(seen.has(key))continue;seen.add(key);
+  out.push({startSeconds:h.startSeconds,endSeconds:h.endSeconds,type:h.type,
+   evidence:h.evidence.slice(0,240),hook:h.hook.slice(0,120),payoff:h.payoff.slice(0,180),
+   url:'https://www.youtube.com/watch?v='+videoId+'&t='+h.startSeconds+'s',
+   approximate:true,mediaVerified:false,accepted:false});
+  if(out.length===5)break;
+ }
+ return out;
+}
 async function ownedMomentCandidates(pool){
- const {rows}=await pool.query(`SELECT q."videoId",v.visibility,q.moments,q.highlights,q."hasAnalysis"
+ const {rows}=await pool.query(`SELECT q."videoId",v.visibility,q.moments,q.highlights,q."hasAnalysis",q."highlightRanges"
  FROM (VALUES ('public'),('private')) v(visibility)
  CROSS JOIN LATERAL (
   SELECT p.video_id AS "videoId",
    CASE WHEN jsonb_typeof(a.analysis->'moments')='array' THEN jsonb_array_length(a.analysis->'moments') ELSE 0 END AS moments,
    CASE WHEN jsonb_typeof(a.analysis->'gameplayHighlights')='array' THEN jsonb_array_length(a.analysis->'gameplayHighlights') ELSE 0 END AS highlights,
-   a.video_id IS NOT NULL AS "hasAnalysis"
+   a.video_id IS NOT NULL AS "hasAnalysis",
+   CASE WHEN jsonb_typeof(a.analysis->'gameplayHighlights')='array' THEN a.analysis->'gameplayHighlights' ELSE '[]'::jsonb END AS "highlightRanges"
   FROM amaana_seo_packages p LEFT JOIN amaana_video_analysis a ON a.video_id=p.video_id
   WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'=v.visibility
    AND p.video_id ~ '^[A-Za-z0-9_-]{11}$'
@@ -189,7 +208,7 @@ async function ownedMomentCandidates(pool){
    seen.has(r.videoId)||typeof r.hasAnalysis!=='boolean'||!Number.isSafeInteger(r.moments)||r.moments<0||
    !Number.isSafeInteger(r.highlights)||r.highlights<0||(!r.hasAnalysis&&(r.moments||r.highlights))||groups[r.visibility].length>=10)continue;
   seen.add(r.videoId);groups[r.visibility].push({videoId:r.videoId,visibility:r.visibility,
-   moments:r.moments,highlights:r.highlights,evidence:r.hasAnalysis?'cached_advisory':'catalog_only',
+   moments:r.moments,highlights:r.highlights,advisoryRanges:r.hasAnalysis?advisoryHighlightRanges(r.videoId,r.highlightRanges):[],acceptedCandidates:0,evidence:r.hasAnalysis?'cached_advisory':'catalog_only',
    sourceMediaVerified:false,clipTimestampsVerified:false,nextAction:'obtain_authorized_media_for_visual_review'});
  }
  return groups;
@@ -235,7 +254,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     candidatesWithGameplayHighlights:pub.candidatesWithGameplayHighlights+priv.candidatesWithGameplayHighlights,
     approximateGameplayHighlightCount:pub.approximateGameplayHighlightCount+priv.approximateGameplayHighlightCount,
     videoIds:groups.public.filter(r=>r.moments>0||r.highlights>0).map(r=>r.videoId),
-    clipTimestampsVerified:false,sourceMediaVerified:false,automaticPublication:false});
+    publicAdvisoryRanges:groups.public.flatMap(r=>r.advisoryRanges.map(h=>({videoId:r.videoId,startSeconds:h.startSeconds,endSeconds:h.endSeconds,type:h.type,url:h.url,approximate:true,accepted:false}))),
+    acceptedCandidates:0,acceptanceState:'failed_unverified_media_and_timestamps',clipTimestampsVerified:false,sourceMediaVerified:false,automaticPublication:false});
   }catch{momentReview=null;note(5,'read_errors',{});note(14,'read_errors',{});}
   // Only query the already configured AmaanaYT pool; never log identity strings.
   try{
@@ -442,8 +462,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  function ownerMomentReview(){
   const age=clock()-Date.parse(momentReview?.checkedAt||'');
   if(!Number.isFinite(age)||age<0||age>3600000)return {state:'awaiting_fresh_catalog_review',automaticPublication:false};
-  return {state:'review_only',checkedAt:momentReview.checkedAt,groups:momentReview.groups,automaticPublication:false,sourceMediaVerified:false};
+  return {state:'review_only',checkedAt:momentReview.checkedAt,groups:momentReview.groups,acceptedCandidates:0,acceptanceState:'failed_unverified_media_and_timestamps',automaticPublication:false,sourceMediaVerified:false};
  }
  return {start,stop,status,delegate,refreshBacklog,ownerMomentReview};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts,advisoryHighlightRanges};
