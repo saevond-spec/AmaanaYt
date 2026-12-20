@@ -1,6 +1,25 @@
 'use strict';
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {verifyCloudOriginal}=require('./cloud-original-integrity');
+// Keep technical preview handoff distinct from visual or viral approval.
+function prospectReceipt(plan,candidate,length){
+ const base={videoId:candidate.videoId,revision:candidate.revision,contentHash:candidate.contentHash,
+  selectedStart:plan.start,selectedLength:length,semanticGameplayVerified:false,viralProbability:null,publication:false};
+ if(!Number.isFinite(plan.scannedSeconds)||plan.scannedSeconds<0||plan.scannedSeconds>60||
+ !Number.isFinite(plan.coverageFraction)||plan.coverageFraction<0||plan.coverageFraction>1||
+ !Number.isInteger(plan.windowsScanned)||!Number.isInteger(plan.windowsAttempted)||plan.windowsScanned<0||
+ plan.windowsAttempted<1||plan.windowsAttempted>3||plan.windowsScanned>plan.windowsAttempted||
+ !Array.isArray(plan.motionProspects)||plan.motionProspects.length>3)return {...base,state:'scan_evidence_unavailable'};
+ const prospects=plan.motionProspects.filter(p=>p?.motionProspect===true&&Number.isFinite(p.start)&&p.start>=0&&
+ Number.isFinite(p.end)&&p.end-p.start>=10&&p.end-p.start<=60&&Number.isFinite(p.score)&&p.score>=0&&p.score<=1)
+ .map(p=>({start:p.start,end:p.end,score:p.score}));
+ if(prospects.length!==plan.motionProspects.length||prospects.some((p,i)=>prospects.slice(0,i).some(q=>p.start<q.end&&q.start<p.end)))return {...base,state:'scan_evidence_unavailable'};
+ if((plan.scannedSeconds===0)!==(plan.windowsScanned===0)||(plan.scannedSeconds===0)!==(plan.coverageFraction===0)||(!plan.scannedSeconds&&prospects.length))return {...base,state:'scan_evidence_unavailable'};
+ const selected=prospects.some(p=>Math.abs(p.start-plan.start)<.001&&Math.abs(p.end-p.start-length)<.001);
+ return {...base,state:selected?'motion_prospect_preview_rendered':plan.scannedSeconds?'technical_preview_only':'unscored_preview',
+  scannedSeconds:plan.scannedSeconds,coverageFraction:plan.coverageFraction,windowsScanned:plan.windowsScanned,
+  windowsAttempted:plan.windowsAttempted,prospects,selectedProspectRendered:selected,editorReviewRequired:true};
+}
 async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,root=os.tmpdir(),onRendered}){
  if(!await canRender())throw Error('Render resource gate closed');
  const dir=await fs.mkdtemp(path.join(root,'amaana-cloud-probe-'));
@@ -51,7 +70,7 @@ async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,
     {state:'no_valid_frame',publication:false};
   }
   const upload=onRendered?await onRendered({candidate,integrity,render:result,output}):null;
-  return {...integrity,thumbnailFrame,uploadStage:upload?.state||'not_requested',renderProbe:'decoded_hd_preview',width:result.width,height:result.height,durationSeconds:result.durationSeconds,layout:result.layout,visualReviewVerified:false,previewRetained:false,publication:false};
+  return {...integrity,prospectScan:prospectReceipt(plan,candidate,length),thumbnailFrame,uploadStage:upload?.state||'not_requested',renderProbe:'decoded_hd_preview',width:result.width,height:result.height,durationSeconds:result.durationSeconds,layout:result.layout,visualReviewVerified:false,previewRetained:false,publication:false};
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 }
-module.exports={probeCloudRender};
+module.exports={probeCloudRender,prospectReceipt};
