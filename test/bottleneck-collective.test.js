@@ -264,3 +264,23 @@ test('Lens candidate caps are per visibility and duplicate IDs are not counted t
  const groups=await ownedMomentCandidates({query:async()=>({rows})});
  assert.equal(groups.public.length,10);assert.equal(groups.private.length,10);
 });
+
+test('Lens returns actual cached advisory ranges, rejects invalid ranges, never accepts unverified moments',async()=>{
+ const {ownedMomentCandidates,advisoryHighlightRanges}=require('../src/bottleneck-collective');
+ const h={startSeconds:83,endSeconds:103,type:'funny',evidence:'Unexpected fall',hook:'Clutch',payoff:'Fall',approximate:true,mediaVerified:false};
+ const bad=[{...h,endSeconds:82},{...h,startSeconds:-1},{...h,approximate:false},{...h,mediaVerified:true},{...h,startSeconds:'83'},{...h,evidence:''}];
+ assert.deepEqual(advisoryHighlightRanges('bad',[h]),[]);
+ assert.deepEqual(advisoryHighlightRanges('abcdefghijk',bad),[]);
+ const groups=await ownedMomentCandidates({query:async(sql)=>{
+  assert.match(sql,/AS "highlightRanges"/);
+  return {rows:[{videoId:'abcdefghijk',visibility:'public',moments:1,highlights:8,hasAnalysis:true,highlightRanges:[h,h,...bad]},
+  {videoId:'bcdefghijkl',visibility:'private',moments:1,highlights:1,hasAnalysis:true,highlightRanges:[h]}]};
+ }});
+ assert.equal(groups.public[0].advisoryRanges.length,1);
+ assert.equal(groups.public[0].advisoryRanges[0].url,'https://www.youtube.com/watch?v=abcdefghijk&t=83s');
+ assert.equal(groups.public[0].advisoryRanges[0].endSeconds,103);
+ assert.equal(groups.public[0].advisoryRanges[0].accepted,false);
+ assert.equal(groups.public[0].acceptedCandidates,0);
+ assert.equal(groups.private[0].acceptedCandidates,0);
+ assert.equal(groups.private[0].advisoryRanges[0].mediaVerified,false);
+});
