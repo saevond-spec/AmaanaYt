@@ -213,6 +213,26 @@ async function ownedMomentCandidates(pool){
  }
  return groups;
 }
+// A single read-only priority turn after repeated starvation; never jump a queued waiter.
+function lensAdmission({startup,known,totalCount,idleCount,waitingCount,pressureSamples,due,connectAvailable,connectionTimeoutMillis}){
+ if(startup||!known||!due||waitingCount!==0)return 'deferred';
+ if(totalCount===0||idleCount>0)return 'normal';
+ return pressureSamples>=3&&connectAvailable&&Number.isFinite(connectionTimeoutMillis)&&connectionTimeoutMillis>0&&connectionTimeoutMillis<=10000?'priority':'deferred';
+}
+async function boundedLensRead(pool){
+ const client=await pool.connect();let begun=false,discard=false;
+ try{
+  await client.query('BEGIN READ ONLY');begun=true;
+  await client.query("SET LOCAL statement_timeout = '3000ms'");
+  const groups=await ownedMomentCandidates(client);
+  await client.query('COMMIT');begun=false;
+  return groups;
+ }catch(error){
+  if(begun){try{await client.query('ROLLBACK');}catch{discard=true;}}
+  else discard=true;
+  throw error;
+ }finally{client.release(discard);}
+}
 function momentCandidateCounts(items){
  return {candidates:items.length,cachedAdvisoryCandidates:items.filter(r=>r.evidence==='cached_advisory').length,
  catalogOnlyCandidates:items.filter(r=>r.evidence==='catalog_only').length,
@@ -239,13 +259,15 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   if(lastPoolSample!==null&&stamp-lastPoolSample<300000)return;
   const startup=lastPoolSample===null;lastPoolSample=stamp;
   pressureSamples=busy?pressureSamples+1:0;
-  const allowCatalog=!startup&&!busy&&(lastLocalExecution===null||stamp-lastLocalExecution>=1800000);
-  logger.info?.(JSON.stringify({event:'amaana_flow_admission',phase:startup?'startup':'steady_sample',connections:known?pool.totalCount:null,idle:known?pool.idleCount:null,waiting:known?pool.waitingCount:null,consecutiveBusySamples:pressureSamples,catalogAdmitted:allowCatalog,additionalExternalApiCalls:0}));
+  const admission=lensAdmission({startup,known,totalCount:pool.totalCount,idleCount:pool.idleCount,waitingCount:pool.waitingCount,pressureSamples,
+   due:lastLocalExecution===null||stamp-lastLocalExecution>=1800000,connectAvailable:typeof pool.connect==='function',connectionTimeoutMillis:pool.options?.connectionTimeoutMillis});
+  const allowCatalog=admission!=='deferred';
+  logger.info?.(JSON.stringify({event:'amaana_flow_admission',phase:startup?'startup':'steady_sample',connections:known?pool.totalCount:null,idle:known?pool.idleCount:null,waiting:known?pool.waitingCount:null,consecutiveBusySamples:pressureSamples,catalogAdmitted:allowCatalog,lensAdmission:admission,additionalExternalApiCalls:0}));
   const at=new Date(stamp).toISOString(),results={...(localExecution?.results||{})};
   const note=(id,state,data)=>{results[id]={state,...data};lastDispatch[id]={at,state,finishedAt:new Date(clock()).toISOString()};};
   if(allowCatalog){lastLocalExecution=stamp;
   try{
-   const groups=await ownedMomentCandidates(pool);
+   const groups=admission==='priority'?await boundedLensRead(pool):await ownedMomentCandidates(pool);
    momentReview={checkedAt:at,groups};
    const pub=momentCandidateCounts(groups.public),priv=momentCandidateCounts(groups.private);
    note(5,'worker_returned',{cachedPublicCandidates:pub.cachedAdvisoryCandidates,privateReviewCandidates:priv.candidates,sourceMediaVerified:false});
@@ -257,8 +279,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
     publicAdvisoryRanges:groups.public.flatMap(r=>r.advisoryRanges.map(h=>({videoId:r.videoId,startSeconds:h.startSeconds,endSeconds:h.endSeconds,type:h.type,url:h.url,approximate:true,accepted:false}))),
     acceptedCandidates:0,acceptanceState:'failed_unverified_media_and_timestamps',clipTimestampsVerified:false,sourceMediaVerified:false,automaticPublication:false});
   }catch{momentReview=null;note(5,'read_errors',{});note(14,'read_errors',{});}
-  // Only query the already configured AmaanaYT pool; never log identity strings.
-  try{
+  // A priority Lens turn replaces optional identity diagnostics.
+  if(admission==='normal')try{
    const configured=new URL(backlogStore.pool.options?.connectionString);
    const {rows}=await backlogStore.pool.query("SELECT current_database() AS db,current_user AS role,COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls");
    if(rows.length!==1||typeof rows[0].tls!=='boolean')throw Error('database identity evidence unavailable');
@@ -278,7 +300,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    previousCpu={...cpu,at:now};
    note(34,'worker_returned',{processCpuPercent:Number.isFinite(percent)&&percent>=0?percent:null,rssBytes:process.memoryUsage().rss,hostCpuVerified:false});
   }catch{note(34,'read_errors',{});}
-  localExecution={at,results,catalogAdmitted:allowCatalog,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
+  localExecution={at,results,catalogAdmitted:allowCatalog,lensAdmission:admission,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
   logger.info?.(JSON.stringify({event:'amaana_collective_local_execution',...localExecution}));
  }
  function dispatch(id,worker){
@@ -422,6 +444,10 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   backlogFlight=(async()=>{
    await executeLocalRoles();
    const report=await status();
+   if(localExecution?.lensAdmission==='priority'&&clock()-Date.parse(localExecution.at)<300000){
+    logger.info?.(JSON.stringify({event:'amaana_optional_diagnostics_deferred',reason:'lens_priority_turn',additionalExternalApiCalls:0}));
+    return report;
+   }
    try{
     backlog=await backlogStore.saveCollectiveRoleBacklog(report);
     backlogError=false;
@@ -466,4 +492,4 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
  }
  return {start,stop,status,delegate,refreshBacklog,ownerMomentReview};
 }
-module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts,advisoryHighlightRanges};
+module.exports={createBottleneckCollective,evaluateRole,definitions,rankRoles,snapshotRoleReceipts,remainingRoleReceipts,shortsHandoffs,ownedMomentCandidates,momentCandidateCounts,advisoryHighlightRanges,lensAdmission,boundedLensRead};
