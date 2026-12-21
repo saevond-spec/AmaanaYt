@@ -109,10 +109,22 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     }
     const prior=await store.getCloudIntegrityReport();
     const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
+    // Read the producer's existing encrypted receipt only within the authorized
+    // originals lane. Explicit owner-approved uploads retain their priority.
+    let directHandoff=null;
+    if(renderRequested&&env.AMAANA_CLOUD_PRIVATE_UPLOAD_ENABLED!=='true'&&typeof store.getLensDirectReview==='function'&&(!store.pool||store.pool.waitingCount===0)){
+     try{
+      directHandoff=require('./lens-cloud-handoff').selectLensHandoff(await store.getLensDirectReview(),scoped,now);
+      if(directHandoff){
+       candidate=directHandoff.candidate;
+       report.lensHandoff={state:directHandoff.state,receiptAt:directHandoff.receiptAt,sourceMediaVerified:false,publication:false};
+      }
+     }catch{report.lensHandoff={state:'receipt_read_deferred',sourceMediaVerified:false,publication:false};}
+    }
     const uploadRequested=renderRequested&&Boolean(youtube)&&Boolean(require('./cloud-private-upload').approvedSource(env,candidate));
     // Advisory analysis only; never use a private/non-owned source or another project.
-    let reviewRange=null;
-    if(renderRequested&&!uploadRequested&&typeof store.getVideoAnalysis==='function'){
+    let reviewRange=directHandoff?.range||null;
+    if(!reviewRange&&renderRequested&&!uploadRequested&&typeof store.getVideoAnalysis==='function'){
      try{reviewRange=require('./lens-owned-temporal-review').chooseReviewRange(candidate.videoId,(await store.getVideoAnalysis(candidate.videoId))?.analysis);}catch{}
     }
     const sameReview=reviewRange&&prior?.gameplayReview?.range?.startSeconds===reviewRange.startSeconds&&prior.gameplayReview.range.endSeconds===reviewRange.endSeconds&&prior.gameplayReview.distinctFrameCount===5;
@@ -127,12 +139,14 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
        :await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
       await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
       report.integrityProbe=result.renderProbe||'storage_bytes_verified';
+      if(directHandoff)report.lensHandoff.consumerResult=result.gameplayReview?.state||'review_unavailable';
       report.uploadStage=result.uploadStage||'not_requested';
       if(result.gameplayReview)report.gameplayReview={state:result.gameplayReview.state,decodedFrames:result.gameplayReview.frames?.length||0,distinctFrameCount:result.gameplayReview.distinctFrameCount||0,semanticGameplayVerified:result.gameplayReview.semanticGameplayVerified===true,exceptionalGameplayVerified:false,exactTimestampsVerified:false,paidProviderCalls:0,publication:false};
       if(uploadRequested)report.additionalYoutubeApiCalls=null;
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
    }
+   if(report.lensHandoff?.state==='review_lead_received')report.lensHandoff.integrityOutcome=report.integrityProbe||'not_attempted';
    stage='receipt_storage';
    await store.saveCloudInboxReport({...report,candidates:scoped});
    logger.info?.(JSON.stringify({event:'amaana_cloud_original_inbox',...report}));
