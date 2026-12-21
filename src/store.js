@@ -372,6 +372,7 @@ async function claimLensDirectReview(day,lead){
  return r.rowCount===1;
 }
 const saveLensDirectReview=value=>saveEncryptedState('amaana_lens_direct_review_v1',value);
+const getLensDirectReview=()=>getEncryptedState('amaana_lens_direct_review_v1');
 const savePippinLocalReport=value=>saveEncryptedState('amaana_pippin_local_report_v1',value);
 const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
 const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
@@ -3093,7 +3094,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport, claimBloomAudienceDay, getBloomAudienceReport, saveBloomAudienceReport, claimBloomReachDay, claimBloomReachCreate, getBloomReachReport, saveBloomReachReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
-  claimLensDirectReview, saveLensDirectReview, getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
+  claimLensDirectReview, saveLensDirectReview, getLensDirectReview, getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
