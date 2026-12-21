@@ -372,6 +372,9 @@ function createJapaneseLocalizationWorker({
       if (remaining() > 0 && await stateIsEnabled()) {
         const channel = await callYouTubeDataApi(store, () => youtube.channelSeo(), now());
         if (channel?.id && channel.title?.trim() && channel.description?.trim() &&
+            // Studio confirmed this Japanese profile even when the API omitted it.
+            // Keep profile edits manual here. Videos and playlists remain automatic.
+            channel.id !== 'UC8C-RJ78JgAYHcNzptz2r7w' &&
             !hasJapaneseLocalization(channel)) {
           const translated = await makeTranslations([{
             id: CHANNEL_TRANSLATION_ID,

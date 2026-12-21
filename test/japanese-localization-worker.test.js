@@ -385,3 +385,17 @@ test('Japan market priority is date bounded, public only and distinguishes GTA v
  assert.deepEqual(prioritizeLocalizationCandidates([unknown,gta5,privateGta,gta6,apex],{marketEnabled:true,now}),[gta6,apex,gta5,unknown,privateGta]);
  assert.deepEqual(prioritizeLocalizationCandidates([unknown,gta5,gta6]),[unknown,gta5,gta6]);
 });
+
+test('protect Studio-confirmed Japanese profile when API omits it and continue video work', async () => {
+  const {youtube,updates}=connectedYouTube({
+    channel:{id:'UC8C-RJ78JgAYHcNzptz2r7w',etag:'v',title:'saevond',description:'Gaming',localizations:{}},
+    videos:[{id:'aaaaaaaaaaa',etag:'a',snippet:{channelId:CHANNEL_ID,title:'Video A',description:'Gameplay'}}]
+  });
+  const worker=createJapaneseLocalizationWorker({
+    store:memoryStore({enabled:true}),youtube,translate,now:()=>FIXED_NOW,
+    env:{SEO_AI_API_KEY:'configured',SEO_AI_MODEL:'test-model'}
+  });
+  const result=await worker.run();
+  assert.equal(result.status,'monitoring');
+  assert.deepEqual(updates.map(u=>u.kind),['video']);
+});
