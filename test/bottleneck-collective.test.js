@@ -284,3 +284,24 @@ test('Lens returns actual cached advisory ranges, rejects invalid ranges, never 
  assert.equal(groups.private[0].acceptedCandidates,0);
  assert.equal(groups.private[0].advisoryRanges[0].mediaVerified,false);
 });
+
+test('Lens priority admission is bounded and never jumps an existing waiter',()=>{
+ const {lensAdmission}=require('../src/bottleneck-collective');
+ const args={startup:false,known:true,totalCount:3,idleCount:0,waitingCount:0,pressureSamples:3,due:true,connectAvailable:true,connectionTimeoutMillis:10000};
+ assert.equal(lensAdmission(args),'priority');
+ for(const change of [{startup:true},{known:false},{waitingCount:1},{pressureSamples:2},{due:false},{connectAvailable:false},{connectionTimeoutMillis:0},{connectionTimeoutMillis:20000}])assert.equal(lensAdmission({...args,...change}),'deferred');
+ assert.equal(lensAdmission({...args,idleCount:1}),'normal');
+});
+test('Lens priority query is read only, time limited and always releases its connection',async()=>{
+ const {boundedLensRead}=require('../src/bottleneck-collective');
+ for(const failed of [false,true]){
+  const calls=[];let releases=0;
+  const client={query:async(sql)=>{calls.push(sql);if(sql.startsWith('SELECT q.')){if(failed)throw Error('timeout');return {rows:[]};}return {rows:[]};},release:()=>{releases++;}};
+  const promise=boundedLensRead({connect:async()=>client});
+  if(failed)await assert.rejects(promise,/timeout/);else assert.deepEqual(await promise,{public:[],private:[]});
+  assert.equal(calls[0],'BEGIN READ ONLY');
+  assert.equal(calls[1],"SET LOCAL statement_timeout = '3000ms'");
+  assert.equal(calls.at(-1),failed?'ROLLBACK':'COMMIT');
+  assert.equal(releases,1);
+ }
+});
