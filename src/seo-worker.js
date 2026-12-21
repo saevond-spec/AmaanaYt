@@ -86,6 +86,7 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
   // Explicit, bounded owner-content review; shares the existing analysis slot and provider cooldown.
   let reviewedTarget = null;
   let nextTargetReviewAt = 0;
+  let nextDirectLensCheckAt = 0;
   function needsGameplayHighlightRefresh(cached, source) {
     return Boolean(cached?.analysis && typeof cached.analysis === 'object' &&
       !Object.hasOwn(cached.analysis, 'gameplayHighlights') &&
@@ -656,8 +657,9 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         let staged = 0;
         let lensSlots=0;
         const lens=require('./lens-direct-youtube-review');
-        if(lens.reviewEnabled(env)&&channel.id==='UC8C-RJ78JgAYHcNzptz2r7w'&&store.pool?.query&&typeof store.claimLensDirectReview==='function'&&typeof store.saveLensDirectReview==='function'&&store.pool.waitingCount===0){
+        if(Date.now()>=nextDirectLensCheckAt&&lens.reviewEnabled(env)&&channel.id==='UC8C-RJ78JgAYHcNzptz2r7w'&&store.pool?.query&&typeof store.claimLensDirectReview==='function'&&typeof store.saveLensDirectReview==='function'&&store.pool.waitingCount===0){
           try{
+            nextDirectLensCheckAt=Date.now()+3600000;
             const groups=await require('./bottleneck-collective').ownedMomentCandidates(store.pool);
             for(const lead of lens.publicLeads(groups)){
               if(!await store.claimLensDirectReview(new Date().toISOString().slice(0,10),lead))continue;
