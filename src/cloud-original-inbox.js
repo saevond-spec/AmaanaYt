@@ -110,17 +110,25 @@ function createCloudInbox({store,env=process.env,fetcher=fetch,clock=Date.now,lo
     const prior=await store.getCloudIntegrityReport();
     const renderRequested=env.AMAANA_CLOUD_RENDER_PROBE_ENABLED==='true';
     const uploadRequested=renderRequested&&Boolean(youtube)&&Boolean(require('./cloud-private-upload').approvedSource(env,candidate));
+    // Advisory analysis only; never use a private/non-owned source or another project.
+    let reviewRange=null;
+    if(renderRequested&&!uploadRequested&&typeof store.getVideoAnalysis==='function'){
+     try{reviewRange=require('./lens-owned-temporal-review').chooseReviewRange(candidate.videoId,(await store.getVideoAnalysis(candidate.videoId))?.analysis);}catch{}
+    }
+    const sameReview=reviewRange&&prior?.gameplayReview?.range?.startSeconds===reviewRange.startSeconds&&prior.gameplayReview.range.endSeconds===reviewRange.endSeconds&&prior.gameplayReview.distinctFrameCount===5;
+    const renderComplete=reviewRange?sameReview:prior?.renderProbe==='decoded_hd_preview';
     if(renderRequested&&(!video||!await canRender()))report.integrityProbe='render_resource_gate_closed';
-    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||prior.renderProbe==='decoded_hd_preview')&&(!uploadRequested||['verified_private','upload_uncertain','existing_upload_intent'].includes(prior.uploadStage))){
+    else if(prior?.storageBytesVerified===true&&prior.videoId===candidate.videoId&&prior.revision===candidate.revision&&prior.contentHash===candidate.contentHash&&(!renderRequested||renderComplete)&&(!uploadRequested||['verified_private','upload_uncertain','existing_upload_intent'].includes(prior.uploadStage))){
      report.integrityProbe='previously_verified';
     }else if(await store.claimCloudIntegrityProbe(new Date(now).toISOString().slice(0,10))){
      try{
       const result=renderRequested
-       ?await require('./cloud-verified-render-probe').probeCloudRender({candidate,bearer,fetcher,video,canRender,onRendered:uploadRequested?args=>require('./cloud-private-upload').stageCloudUpload({...args,store,youtube,env,canRender,clock}):undefined})
+       ?await require('./cloud-verified-render-probe').probeCloudRender({candidate,bearer,fetcher,video,canRender,reviewRange,env,onRendered:uploadRequested?args=>require('./cloud-private-upload').stageCloudUpload({...args,store,youtube,env,canRender,clock}):undefined})
        :await require('./cloud-original-integrity').verifyCloudOriginal({candidate,bearer,fetcher});
       await store.saveCloudIntegrityReport({...result,checkedAt:new Date(clock()).toISOString()});
       report.integrityProbe=result.renderProbe||'storage_bytes_verified';
       report.uploadStage=result.uploadStage||'not_requested';
+      if(result.gameplayReview)report.gameplayReview={state:result.gameplayReview.state,decodedFrames:result.gameplayReview.frames?.length||0,distinctFrameCount:result.gameplayReview.distinctFrameCount||0,semanticGameplayVerified:result.gameplayReview.semanticGameplayVerified===true,exceptionalGameplayVerified:false,exactTimestampsVerified:false,paidProviderCalls:0,publication:false};
       if(uploadRequested)report.additionalYoutubeApiCalls=null;
      }catch{report.integrityProbe='unavailable_or_mismatch';}
     }else report.integrityProbe='daily_probe_limit';
