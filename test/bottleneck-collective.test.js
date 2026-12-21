@@ -305,3 +305,40 @@ test('Lens priority query is read only, time limited and always releases its con
   assert.equal(releases,1);
  }
 });
+
+test('simulated Lens production cycle tolerates early ticks, retrieves ranges, and blocks unverified Shorts',async()=>{
+ const base=Date.parse('2026-12-20T12:00:00Z');let now=base,reads=0,releases=0,backlogWrites=0;
+ const logs=[];
+ const h={startSeconds:83,endSeconds:103,type:'funny',evidence:'fixture event',hook:'fixture setup',payoff:'fixture payoff',approximate:true,mediaVerified:false};
+ const publicId='abcdefghijk',privateId='ZYXWVUTSRQP';
+ const client={query:async(sql)=>{
+  if(sql.startsWith('SELECT q.')){reads++;return {rows:[
+   {videoId:publicId,visibility:'public',moments:1,highlights:1,hasAnalysis:true,highlightRanges:[h]},
+   {videoId:privateId,visibility:'private',moments:1,highlights:1,hasAnalysis:true,highlightRanges:[h]}]};}
+  return {rows:[]};
+ },release:()=>{releases++;}};
+ const pool={totalCount:3,idleCount:0,waitingCount:0,options:{connectionTimeoutMillis:10000},query:async()=>{throw Error('unbounded query not allowed');},connect:async()=>client};
+ const c=createBottleneckCollective({
+  japanese:{schedule(){},getState:async()=>({})},
+  monetization:{schedule(){},inventoryStatus:async()=>({})},
+  offline:{status:()=>({checkedAt:new Date(now).toISOString(),quotaBlockedUntil:null})},
+  native:{status:()=>({ready:true,publishing:false})},
+  clock:()=>now,logger:{info:x=>logs.push(x),warn(){}},
+  backlogStore:{pool,saveCollectiveRoleBacklog:async()=>{backlogWrites++;return {roleCount:42,pendingRoleCount:42,executableRoleCount:42,counts:{},completedRepairCount:0};}}
+ });
+ await c.refreshBacklog();assert.equal(reads,0);
+ now+=299950;await c.refreshBacklog();assert.equal(reads,0);
+ now+=299950;const report=await c.refreshBacklog();
+ assert.equal(reads,1);assert.equal(releases,1);assert.equal(backlogWrites,2);
+ const review=c.ownerMomentReview();
+ assert.equal(review.groups.public[0].advisoryRanges[0].url,'https://www.youtube.com/watch?v=abcdefghijk&t=83s');
+ assert.equal(review.groups.private[0].videoId,privateId);
+ assert.equal(review.acceptedCandidates,0);assert.equal(review.automaticPublication,false);
+ assert.equal(report.localExecution.results[14].acceptedCandidates,0);
+ assert.equal(report.localExecution.results[14].publicAdvisoryRanges.length,1);
+ assert.equal(report.handoffs.links.find(x=>x.from===21).state,'await_visual_and_source_verification');
+ assert.equal(report.handoffs.publication,false);
+ assert.ok(!JSON.stringify(logs).includes(privateId));assert.ok(!JSON.stringify(report).includes(privateId));
+ now+=1000;await c.refreshBacklog();assert.equal(reads,1);
+ now+=299950;await c.refreshBacklog();assert.equal(reads,1);assert.equal(backlogWrites,3);
+});
