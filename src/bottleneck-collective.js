@@ -256,7 +256,8 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   const pool=backlogStore.pool,stamp=clock();
   const known=[pool.totalCount,pool.idleCount,pool.waitingCount].every(v=>Number.isSafeInteger(v)&&v>=0)&&pool.idleCount<=pool.totalCount;
   const busy=!known||pool.waitingCount>0||(pool.totalCount>0&&pool.idleCount===0);
-  if(lastPoolSample!==null&&stamp-lastPoolSample<300000)return;
+  // A timer can fire milliseconds before its nominal interval. Do not lose an entire turn.
+  if(lastPoolSample!==null&&stamp-lastPoolSample<299000)return;
   const startup=lastPoolSample===null;lastPoolSample=stamp;
   pressureSamples=busy?pressureSamples+1:0;
   const admission=lensAdmission({startup,known,totalCount:pool.totalCount,idleCount:pool.idleCount,waitingCount:pool.waitingCount,pressureSamples,
@@ -300,7 +301,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
    previousCpu={...cpu,at:now};
    note(34,'worker_returned',{processCpuPercent:Number.isFinite(percent)&&percent>=0?percent:null,rssBytes:process.memoryUsage().rss,hostCpuVerified:false});
   }catch{note(34,'read_errors',{});}
-  localExecution={at,results,catalogAdmitted:allowCatalog,lensAdmission:admission,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
+  localExecution={at,results,catalogAdmitted:allowCatalog,lensAdmission:admission,lensAdmissionAt:at,catalogLastAttemptAt:lastLocalExecution===null?null:new Date(lastLocalExecution).toISOString(),additionalExternalApiCalls:0,publication:false,repairVerified:false};
   logger.info?.(JSON.stringify({event:'amaana_collective_local_execution',...localExecution}));
  }
  function dispatch(id,worker){
@@ -367,13 +368,18 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   lastDispatch[21]={at:lumenReceipt.sourceAt,state:lumenReceipt.state};
   logger.info?.(JSON.stringify(result));
  }
+ function logAssessment(report){logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}));}
  function start(){
   if(timers.length)return;
   void probeJapaneseThumbnailCapability();
   // Replace the two existing periodic timers, preserving their original
   // cadence. Never force a worker, never retry a publication.
   for(const [id,worker,ms] of [[2,japanese,900000],[11,monetization,300000]]){
-   const timer=setTimer(()=>{dispatch(id,worker);if(id===11)checkAccessibility();if(id===11)void (backlogStore?.saveCollectiveRoleBacklog?refreshBacklog():status()).then(report=>logger.info?.(JSON.stringify({event:'amaana_collective_assessment',roles:report.roleCount,states:report.roles.reduce((out,r)=>(out[r.state]=(out[r.state]||0)+1,out),{}),priorities:report.priorities.slice(0,5)}))).catch(()=>logger.warn?.('Collective assessment unavailable'));},ms);timer?.unref?.();timers.push(timer);
+   const timer=setTimer(()=>{
+    // Start the bounded Lens read before dispatching other database users; neither worker is skipped.
+    if(id===11&&backlogStore?.saveCollectiveRoleBacklog)void refreshBacklog().then(logAssessment).catch(()=>logger.warn?.('Collective assessment unavailable'));
+    dispatch(id,worker);if(id===11){checkAccessibility();if(!backlogStore?.saveCollectiveRoleBacklog)void status().then(logAssessment).catch(()=>logger.warn?.('Collective assessment unavailable'));}
+   },ms);timer?.unref?.();timers.push(timer);
   }
   checkAccessibility();
   if(backlogStore?.saveCollectiveRoleBacklog)void refreshBacklog();
@@ -444,7 +450,7 @@ function createBottleneckCollective({japanese,monetization,offline,native,seo,sh
   backlogFlight=(async()=>{
    await executeLocalRoles();
    const report=await status();
-   if(localExecution?.lensAdmission==='priority'&&clock()-Date.parse(localExecution.at)<300000){
+   if(localExecution?.lensAdmission==='priority'&&clock()-Date.parse(localExecution.lensAdmissionAt)<299000){
     logger.info?.(JSON.stringify({event:'amaana_optional_diagnostics_deferred',reason:'lens_priority_turn',additionalExternalApiCalls:0}));
     return report;
    }
