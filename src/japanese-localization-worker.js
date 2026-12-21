@@ -302,6 +302,7 @@ function createJapaneseLocalizationWorker({
 
     async function apply(kind, item, localization) {
       if (!item.etag) {
+        logger.info?.(JSON.stringify({event:'amaana_ja_conflict',kind,id:item.id,reason:'missing_etag'}));
         stats.conflicts += 1;
         return false;
       }
@@ -310,15 +311,15 @@ function createJapaneseLocalizationWorker({
         if (kind === 'channel') {
           if(targetChannelId && item.id!==targetChannelId) throw Object.assign(new Error('Japanese channel identity mismatch'),{status:403});
           await callYouTubeDataApi(store, () => youtube.updateJapaneseChannelLocalization(
-            { id: item.id, etag: item.etag }, localization), now());
+            { id: item.id, etag: item.etag }, localization, item), now());
           stats.channel += 1;
         } else if (kind === 'video') {
           await callYouTubeDataApi(store, () => youtube.updateJapaneseVideoLocalization(
-            { id: item.id, etag: item.etag }, localization), now());
+            { id: item.id, etag: item.etag }, localization, item), now());
           stats.videos += 1;
         } else {
           await callYouTubeDataApi(store, () => youtube.updateJapanesePlaylistLocalization(
-            { id: item.id, etag: item.etag }, localization), now());
+            { id: item.id, etag: item.etag }, localization, item), now());
           stats.playlists += 1;
         }
         state.updatesToday += 1;
@@ -347,6 +348,7 @@ function createJapaneseLocalizationWorker({
         return true;
       } catch (error) {
         if (isConflict(error)) {
+          logger.info?.(JSON.stringify({event:'amaana_ja_conflict',kind,id:item.id,status:Number(error.status || error.code),reason:error.jaReason || 'resource_or_write_conflict'}));
           stats.conflicts += 1;
           await persistProgress();
           return false;

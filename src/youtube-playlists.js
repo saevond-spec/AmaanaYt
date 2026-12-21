@@ -190,7 +190,7 @@ function createYouTubePlaylistClient(getService) {
       privacyStatus: item.status?.privacyStatus || playlist.privacyStatus };
   }
 
-  async function updateJapanesePlaylistLocalization(expected, edit) {
+  async function updateJapanesePlaylistLocalization(expected, edit, catalogSource) {
     const playlistId = String(expected?.id || '').trim();
     if (!playlistId || playlistId.length > 255) throw inputError('A valid playlist ID is required');
     const youtube = await getService();
@@ -216,8 +216,9 @@ function createYouTubePlaylistClient(getService) {
       error.status = 403;
       throw error;
     }
-    if (!expected?.etag || !current.etag || expected.etag !== current.etag) {
+    if (!require('./japanese-write-guard').canLocalize(expected, current, catalogSource)) {
       const error = new Error('Playlist settings changed; refresh before saving the Japanese localization');
+      error.jaReason = Object.hasOwn(current.localizations || {}, 'ja') ? 'already_localized' : 'source_or_version_changed';
       error.status = 409;
       throw error;
     }

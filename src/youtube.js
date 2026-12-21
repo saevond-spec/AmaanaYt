@@ -193,7 +193,7 @@ async function updateVideoSeo(videoId, video, edit) {
   return response.data;
 }
 
-async function updateJapaneseVideoLocalization(expected, edit) {
+async function updateJapaneseVideoLocalization(expected, edit, catalogSource) {
   const videoId = String(expected?.id || '').trim();
   if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
     const error = new Error('A valid 11-character YouTube video ID is required');
@@ -223,8 +223,9 @@ async function updateJapaneseVideoLocalization(expected, edit) {
     error.status = 403;
     throw error;
   }
-  if (!expected?.etag || !current.etag || expected.etag !== current.etag) {
+  if (!require('./japanese-write-guard').canLocalize(expected, current, catalogSource)) {
     const error = new Error('Video settings changed; refresh before saving the Japanese localization');
+    error.jaReason = Object.hasOwn(current.localizations || {}, 'ja') ? 'already_localized' : 'source_or_version_changed';
     error.status = 409;
     throw error;
   }
@@ -327,11 +328,12 @@ async function updateChannelSeo(expected, edit) {
   return { id: current.id, title: current.title, ...edit };
 }
 
-async function updateJapaneseChannelLocalization(expected, edit) {
+async function updateJapaneseChannelLocalization(expected, edit, catalogSource) {
   const localization = normalizeJapaneseChannelLocalization(edit);
   const current = await channelSeo();
-  if (!expected?.id || !expected?.etag || current.id !== expected.id || current.etag !== expected.etag) {
+  if (!require('./japanese-write-guard').canLocalize(expected, current, catalogSource)) {
     const error = new Error('Channel settings changed; refresh before saving the Japanese localization');
+    error.jaReason = Object.hasOwn(current.localizations || {}, 'ja') ? 'already_localized' : 'source_or_version_changed';
     error.status = 409;
     throw error;
   }
