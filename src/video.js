@@ -221,6 +221,24 @@ async function sampleGameplayFrames(inputPath, directory, count = 5) {
   return frames;
 }
 
+// Bounded YouTube-owned source review. Requested seek offsets are not exact PTS.
+async function sampleOwnedGameplayWindow(inputPath,directory,{start,end,canRender=()=>true}={}){
+ const media=await inspectMedia(inputPath);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end-start<5||end-start>60||end>media.durationSeconds+.001)throw Error('Invalid source review interval');
+ const frames=[];
+ for(let i=0;i<5;i++){
+  if(!await canRender())throw Error('Render resource gate closed');
+  const timestampSeconds=Number((start+(end-start)*(i+1)/6).toFixed(3));
+  const file=require('path').join(directory,'lens-source-'+i+'.jpg');
+  await runFfmpeg(['-nostdin','-v','error','-xerror','-n','-ss',String(timestampSeconds),'-threads','1','-i',inputPath,'-map','0:v:0','-vf','scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2','-frames:v','1','-threads','1','-q:v','4',file],15000);
+  const bytes=await fs.promises.readFile(file);
+  const {width,height}=require('./thumbnail-output-verification').jpegGeometry(bytes);
+  if(width!==640||height!==360||bytes.length>256*1024)throw Error('Invalid gameplay sample');
+  frames.push({mimeType:'image/jpeg',data:bytes.toString('base64'),timestampSeconds,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')});
+ }
+ return {durationSeconds:media.durationSeconds,frames};
+}
+
 function gameplayVisionStatus(env = process.env) {
   return getGameplayVisionStatus(env);
 }
@@ -678,7 +696,7 @@ async function createJapaneseThumbnailFromImage(inputPath,outputPath,{headline,s
   return {...quality,language:'ja',decoded:true,lightPixels,renderer:'canvas',publicationVerified:false};
 }
 
-module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames,
+module.exports = { convertLandscapeToShort, ownedHdShortLayout, renderOwnedHdShort, planOwnedHdShort, assembleHighlights, shortFromHighlight, inspectMedia, sampleGameplayFrames, sampleOwnedGameplayWindow,
   verifyGameplay, combineLiveScreenSegments, gameplayVisionStatus,
   validateHighlight, validateShort, createThumbnail, createThumbnailFromImage, thumbnailHeadline,
   thumbnailDimensions, thumbnailTextLayout, thumbnailOverlay, creativeThumbnailOverlay, japaneseThumbnailHeadline, createJapaneseThumbnailFromImage, inspectThumbnailSource, createLumenVisionSample, thumbnailReadbackSample, extractOwnedThumbnailFrame };
