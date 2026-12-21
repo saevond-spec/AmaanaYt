@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {verifyCloudOriginal}=require('./cloud-original-integrity');
-async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,root=os.tmpdir(),onRendered}){
+async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,root=os.tmpdir(),onRendered,reviewRange,env=process.env}){
  if(!await canRender())throw Error('Render resource gate closed');
  const dir=await fs.mkdtemp(path.join(root,'amaana-cloud-probe-'));
  try{
@@ -15,6 +15,11 @@ async function probeCloudRender({candidate,bearer,fetcher=fetch,video,canRender,
    }});
   }finally{await handle.close();}
   if(!await canRender())throw Error('Render resource gate closed');
+  // A cached Lens range is a review lead, not a verified event or source identity.
+  const gameplayReview=reviewRange?await require('./lens-owned-temporal-review').reviewOwnedRange({candidate,integrity,range:reviewRange,video,input,directory:dir,canRender,env}):null;
+  // Keep a targeted review separate from the existing explicit owner upload lane.
+  // Do not turn an advisory range into an upload, even if it decodes.
+  if(gameplayReview)return {...integrity,gameplayReview,uploadStage:'review_required',renderProbe:'targeted_frame_review',previewRetained:false,visualReviewVerified:false,publication:false};
   const plan=await video.planOwnedHdShort(input,{maxLength:15});
   if(!Number.isFinite(plan?.start)||plan.start<0||!Number.isFinite(plan.length)||plan.length<10)throw Error('Invalid clip plan');
   if(!await canRender())throw Error('Render resource gate closed');
