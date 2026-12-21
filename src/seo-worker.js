@@ -654,7 +654,23 @@ function createSeoWorker({ store, youtube, env = process.env, logger = console, 
         }
         let analyzed = 0;
         let staged = 0;
-        for (const candidate of (candidates || []).slice(0, limit)) {
+        let lensSlots=0;
+        const lens=require('./lens-direct-youtube-review');
+        if(lens.reviewEnabled(env)&&channel.id==='UC8C-RJ78JgAYHcNzptz2r7w'&&store.pool?.query&&typeof store.claimLensDirectReview==='function'&&typeof store.saveLensDirectReview==='function'&&store.pool.waitingCount===0){
+          try{
+            const groups=await require('./bottleneck-collective').ownedMomentCandidates(store.pool);
+            for(const lead of lens.publicLeads(groups)){
+              if(!await store.claimLensDirectReview(new Date().toISOString().slice(0,10),lead))continue;
+              lensSlots=1;
+              const live=await callYouTubeDataApi(store,()=>youtube.getVideo(lead.videoId));
+              const result=await lens.reviewDirect({lead,live,durationSeconds:normalizeSource(live).durationSeconds,env,beforeRequest:beforeAiRequest});
+              await store.saveLensDirectReview({...result,checkedAt:new Date().toISOString()});
+              logger.info?.(JSON.stringify({event:'amaana_lens_direct_youtube_review',...result}));
+              break;
+            }
+          }catch{logger.warn?.(JSON.stringify({event:'amaana_lens_direct_youtube_review',state:'read_or_admission_failed',publication:false}));}
+        }
+        for (const candidate of (candidates || []).slice(0, Math.max(0,limit-lensSlots))) {
           if (candidate.source?.channelId !== channel.id || candidate.source?.privacyStatus !== 'public') continue;
           try {
             if (!candidate.ownerContentReview && typeof youtube.getVideo === 'function') {
