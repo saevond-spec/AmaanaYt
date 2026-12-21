@@ -364,6 +364,14 @@ async function claimCloudIntegrityProbe(day){
  const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_cloud_integrity_day_v1',jsonb_build_object('day',$1::text)) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW() WHERE amaana_state.value->>'day' < $1 RETURNING key",[day]);
  return r.rowCount===1;
 }
+async function claimLensDirectReview(day,lead){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!/^[A-Za-z0-9_-]{11}$/.test(lead?.videoId||'')||!Number.isSafeInteger(lead.startSeconds)||!Number.isSafeInteger(lead.endSeconds))throw Error('Invalid Lens claim');
+ const key=lead.videoId+':'+lead.startSeconds+':'+lead.endSeconds;
+ await init();
+ const r=await pool.query("INSERT INTO amaana_state(key,value) VALUES('amaana_lens_direct_daily_v1',jsonb_build_object('day',$1::text,'attempted',jsonb_build_array($2::text))) ON CONFLICT(key) DO UPDATE SET value=jsonb_build_object('day',$1::text,'attempted',COALESCE(amaana_state.value->'attempted','[]'::jsonb)||jsonb_build_array($2::text)),updated_at=NOW() WHERE amaana_state.value->>'day' < $1 AND NOT (COALESCE(amaana_state.value->'attempted','[]'::jsonb) ? $2) AND jsonb_array_length(COALESCE(amaana_state.value->'attempted','[]'::jsonb))<1000 RETURNING key",[day,key]);
+ return r.rowCount===1;
+}
+const saveLensDirectReview=value=>saveEncryptedState('amaana_lens_direct_review_v1',value);
 const savePippinLocalReport=value=>saveEncryptedState('amaana_pippin_local_report_v1',value);
 const getPippinReport=()=>getEncryptedState('amaana_pippin_report_v1');
 const savePippinReport=value=>saveEncryptedState('amaana_pippin_report_v1',value);
@@ -3085,7 +3093,7 @@ module.exports = {
   claimBloomHour, getBloomReport, saveBloomReport, claimBloomAudienceDay, getBloomAudienceReport, saveBloomAudienceReport, claimBloomReachDay, claimBloomReachCreate, getBloomReachReport, saveBloomReachReport,
   claimPippinDay, getPippinReport, savePippinReport,
   claimPippinLocalHour, getPippinLocalReport, savePippinLocalReport,
-  getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
+  claimLensDirectReview, saveLensDirectReview, getCloudOwnerGrant, saveCloudOwnerGrant, saveCloudInboxReport, getCloudIntegrityReport, saveCloudIntegrityReport, claimCloudIntegrityProbe, claimCloudUpload, saveCloudUpload, getCloudUpload, claimCloudPublish,
   claimSentinelDay, getSentinelReport, saveSentinelReport,
   pool,
   databaseConnectionString,
