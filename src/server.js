@@ -2079,6 +2079,7 @@ store.init()
     }).catch(() => {});
     const port = process.env.PORT || 3000;
     app.listen(port, async () => {
+      if (process.env.AMAANA_OWNER_LOCALE_BATCH) void youtube.runOwnerLocaleBatch();
       console.log(`AmaanaYt listening on port ${port}`);
       const shortsRecovery=require('./shorts-recovery').createShortsRecovery({channel:shortsChannel,store});
       const recoverShorts=async()=>{
