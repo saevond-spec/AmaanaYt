@@ -4,7 +4,7 @@ const {isDeepStrictEqual: same} = require('node:util');
 const owner = 'UC8C-RJ78JgAYHcNzptz2r7w';
 // The digest binds the target, English baseline, translations and a private nonce.
 const approved = 'b07cc96c98534573180d37b673a83ef9cd987d7d56949f002cabcf94a4a58973';
-const deadline = Date.parse('2026-12-31T23:59:00Z');
+const deadline = Date.parse('2027-01-03T23:59:00Z');
 
 async function apply(client, encoded) {
   if (Date.now() >= deadline || createHash('sha256').update(encoded).digest('hex') !== approved)
