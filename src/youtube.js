@@ -837,3 +837,5 @@ module.exports = { isConnected, canApprove, hasAnalyticsReadAccess, authorizatio
   addVideoToPlaylist: playlistClient.addVideoToPlaylist,
   listPlaylistItemsForVideo: playlistClient.listPlaylistItemsForVideo,
   removeVerifiedPlaylistItem: playlistClient.removeVerifiedPlaylistItem };
+
+module.exports.runOwnerLocaleBatch = () => require('./owner-locale-batch').run(service);
