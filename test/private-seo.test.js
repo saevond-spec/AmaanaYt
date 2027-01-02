@@ -100,3 +100,35 @@ test('lookahead stops at eight, counts reasons, and never forces an audio defaul
  assert.equal(r.skipped.audio_language_unset,8);assert.equal(r.requests,9);
  assert.equal(r.attempted,0);assert.equal(r.state,'held_for_review');
 });
+test('language exception requires a closed owner review window and unchanged historical audio skips',async()=>{
+ const {approvalWindow}=require('../src/private-seo');
+ const now=Date.parse('2027-01-03T00:00:00Z');
+ for(const w of [undefined,'','no','start,end','2027-01-02,2027-01-01','2027-01-02,2027-01-03','2027-01-01,2027-01-02'])assert.equal(approvalWindow(w,now),null);
+ const win=approvalWindow('2027-01-01T00:00:00Z,2027-01-01T00:06:00Z',now);
+ assert.equal(win.length,2);
+ const j=journal({query:async(sql,args)=>{
+  assert.deepEqual(args.slice(2),win);
+  for(const gate of ["value->>'reason'='audio_language_unset'",'a.fp=r.fingerprint','a.cohort_size<=16','r.reviewed_at < $3','updated_at BETWEEN'])assert.ok(sql.includes(gate));
+  return {rows:[]};
+ }},win);await j.list();
+});
+test('approved cohort only fills missing audio, verifies each save and stops before unrelated IDs',async()=>{
+ const f=fake();
+ const ids=['record00001','record00002','record00003'];
+ const videos=ids.map((id,i)=>({...structuredClone(f.video),id}));
+ delete videos[0].snippet.defaultAudioLanguage;
+ f.input.book.list=async()=>ids.map((id,i)=>({id,source,englishApproved:i<2}));
+ f.input.youtube.getVideo=async k=>structuredClone(videos[ids.indexOf(k)]);
+ const langs=[];
+ f.input.youtube.updateVideoSeo=async(k,video,edit)=>{
+  langs.push(video.snippet.defaultAudioLanguage);
+  Object.assign(videos[ids.indexOf(k)].snippet,edit,{defaultAudioLanguage:video.snippet.defaultAudioLanguage});
+ };
+ const r=await runPrivateSeo(f.input);
+ assert.deepEqual(langs,['en-US','ja']);assert.equal(r.verified,2);assert.equal(r.englishDefaultsVerified,1);assert.equal(r.descriptionsFilled,2);assert.equal(r.tagUpdatesVerified,2);
+});
+test('a readback mismatch stops an approved batch immediately',async()=>{
+ const f=fake();delete f.video.snippet.defaultAudioLanguage;
+ f.input.book.list=async()=>[id,'otherAAAAAA'].map(id=>({id,source,englishApproved:true}));
+ const r=await runPrivateSeo(f.input);assert.equal(r.verified,0);assert.equal(r.state,'review_required');assert.equal(r.requests,4);
+});
