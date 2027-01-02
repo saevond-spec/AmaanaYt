@@ -107,7 +107,7 @@ test('language exception requires a closed owner review window and unchanged his
  const win=approvalWindow('2027-01-01T00:00:00Z,2027-01-01T00:06:00Z',now);
  assert.equal(win.length,2);
  const j=journal({query:async(sql,args)=>{
-  assert.deepEqual(args.slice(2),win);
+  assert.deepEqual(args.slice(2,4),win);
   for(const gate of ["value->>'reason'='audio_language_unset'",'a.fp=r.fingerprint','a.cohort_size<=16','r.reviewed_at < $3','updated_at BETWEEN'])assert.ok(sql.includes(gate));
   return {rows:[]};
  }},win);await j.list();
@@ -150,4 +150,41 @@ test('recheck prior mismatch without repeating the write or leaking metadata',as
  f.video.snippet.tags=plan(source).tags;
  const c=await runPrivateSeo(f.input);
  assert.equal(c.reconciled,1);assert.equal(c.verified,1);assert.equal(f.writes.length,1);
+});
+test('reordered tags are equivalent, missing or extra values require review',async()=>{
+ for(const mode of ['reorder','missing','extra','duplicate']){
+  const f=fake(),save=f.input.youtube.updateVideoSeo;
+  f.input.youtube.updateVideoSeo=async(...args)=>{
+    await save(...args);
+    const tags=f.video.snippet.tags=[...f.video.snippet.tags];
+    if(mode==='reorder')tags.reverse();
+    if(mode==='missing')tags.pop();
+    if(mode==='extra')tags.push('different');
+    if(mode==='duplicate')tags.push(tags[0]);
+  };
+  const r=await runPrivateSeo(f.input);
+  assert.equal(r.verified,Number(mode==='reorder'));
+  if(mode!=='reorder')assert.equal(r.tagDifference.originalIntact,true);
+ }
+});
+test('catalog refresh after write can verify reordered additions only with the prior digest',async()=>{
+ const f=fake(),save=f.input.youtube.updateVideoSeo;
+ f.input.youtube.updateVideoSeo=async(...a)=>{await save(...a);throw Error('timeout');};
+ await runPrivateSeo(f.input);
+ const tags=[...f.video.snippet.tags].reverse();
+ f.video.snippet.tags=tags;
+ const refreshed={...source,...f.video.snippet};
+ f.input.book.list=async()=>[{id,source:refreshed,prior:f.rows.get(id)}];
+ const r=await runPrivateSeo(f.input);
+ assert.equal(r.reconciled,1);assert.equal(r.reordered,1);assert.equal(f.writes.length,1);
+});
+test('only the eight unchanged historical rows with the original seven approvals and prior receipt are remembered',async()=>{
+ for(const changed of [false,true]){
+  const f=fake(),seen=[];
+  f.input.book.remember=async rows=>seen.push(...rows);
+  f.input.book.list=async()=>Array.from({length:16},(_,i)=>({id:String(i).padStart(11,'0'),source,
+   prior:i===0?{state:'review_required',expected:'unknown'}:null,englishApproved:i>=1&&i<=7,historical:i>=8&&!(changed&&i===15)}));
+  await runPrivateSeo(f.input);
+  assert.equal(seen.length,changed?0:8);assert.equal(f.writes.length,0);
+ }
 });
