@@ -57,21 +57,41 @@ function digest(s) {
 
 // One persistent journal per video. A pending request can only be read back, never replayed.
 // All SQL is confined to the existing private catalog and a separate state key prefix.
-function journal(pool) {
+// Optional one-time owner decision. Only historical pre-write skips in a
+// closed, bounded window may receive US English. No channel-wide default.
+function approvalWindow(input, now=Date.now()) {
+  if (!input || typeof input!=='string') return null;
+  const values=input.split(',').map(x=>Date.parse(x));
+  if (values.length!==2 || !values.every(Number.isFinite)) return null;
+  const [from,to]=values;
+  if (from>=to || to>=now || to-from>10*60*1000) return null;
+  return [new Date(from).toISOString(),new Date(to).toISOString()];
+}
+function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US_WINDOW)) {
   return {
     async list() {
-      const result=await pool.query(`SELECT p.video_id AS "id", p.source, r.fingerprint,
+      const result=await pool.query(`WITH approvals AS (
+          SELECT key, value->>'fingerprint' AS fp, COUNT(*) OVER () AS cohort_size
+          FROM amaana_state
+          WHERE left(key,length($2::text))=$2 AND value->>'state'='skipped'
+            AND value->>'reason'='audio_language_unset'
+            AND updated_at BETWEEN $3::timestamptz AND $4::timestamptz
+        )
+        SELECT p.video_id AS "id", p.source, r.fingerprint,
+          (a.key IS NOT NULL) AS "englishApproved",
           CASE WHEN j.value->>'state'='pending' THEN j.value END AS prior
         FROM amaana_seo_packages p
         JOIN amaana_private_review r ON r.video_id=p.video_id AND r.channel_id=$1
         LEFT JOIN amaana_state j ON j.key=$2::text || p.video_id
+        LEFT JOIN approvals a ON a.key=j.key AND a.fp=r.fingerprint AND a.cohort_size<=16
+          AND r.reviewed_at < $3::timestamptz
         WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
-          AND (j.key IS NULL OR j.value->>'state'='source_changed_or_ineligible'
+          AND (a.key IS NOT NULL OR j.key IS NULL OR j.value->>'state'='source_changed_or_ineligible'
                OR (j.value->>'state'='skipped' AND j.value->>'fingerprint' IS DISTINCT FROM r.fingerprint)
                OR (j.value->>'state'='pending' AND j.updated_at<NOW()-INTERVAL '5 minutes'))
           AND (j.key IS NOT NULL OR r.receipt->>'metadataState' IN ('draft_ready','no_change')
                OR r.receipt->>'reason'='insufficient_title_context')
-        ORDER BY (j.key IS NOT NULL) DESC, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX]);
+        ORDER BY (j.key IS NOT NULL) DESC, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX,window?.[0]||null,window?.[1]||null]);
       return result.rows;
     },
     async skip(id,reason,fingerprint) {
@@ -115,15 +135,22 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
     if ((await call(()=>youtube.ownedChannel()))?.id!==TARGET) return done('channel_mismatch');
     result.skipped={};
     // Bound the lookahead. A stale candidate must not consume an entire cycle.
-    // Only one conditional metadata write, even if multiple videos qualify.
+    // Normal runs stop at one write. For the historical owner cohort only,
+    // continue sequentially after a verified readback within this eight-row cap.
+    const approvedBatch=list[0].englishApproved===true;
+    result.englishDefaultsVerified=0;
+    result.tagUpdatesVerified=0;
+    result.descriptionsFilled=0;
     for (const row of list.slice(0,8)) {
+      if (approvedBatch && !row.englishApproved) break;
       if (!admit()) return done('deferred');
       const {id,source,prior}=row;
       const before=await call(()=>youtube.getVideo(id));
-      const verify=async (after,expected)=>{
+      const verify=async (after,expected,defaulted=false)=>{
         const ok=privateVideo(after,id) && digest(after.snippet)===expected;
         await book.finish(id,expected,ok?'verified':'review_required');
-        result.verified=Number(ok);
+        result.verified+=Number(ok);
+        if (ok && defaulted) result.englishDefaultsVerified++;
         return done(ok?'verified':'review_required');
       };
       if (prior) return await verify(before,prior.expected);
@@ -131,7 +158,7 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
       let reason;
       if (!privateVideo(before,id)) reason='identity_visibility_or_availability';
       else if (!before.etag || !s.categoryId) reason='missing_version_or_category';
-      else if (!s.defaultAudioLanguage) reason='audio_language_unset';
+      else if (!s.defaultAudioLanguage && row.englishApproved!==true) reason='audio_language_unset';
       else if (s.title!==source.title || s.description!==source.description) reason='copy_changed';
       else if (!same(s.tags||[],source.tags)) reason='tags_changed';
       const edit=reason?null:plan({...source,defaultLanguage:s.defaultLanguage});
@@ -143,19 +170,25 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
       }
       const state=await store.getSeoSyncState();
       if (state.channelId!==TARGET || state.enabled===false || !admit()) return done('deferred');
-      const expected=digest({...s,...edit});
+      const defaulted=!s.defaultAudioLanguage && row.englishApproved===true;
+      const writeSource=defaulted?{...before,snippet:{...s,defaultAudioLanguage:'en-US'}}:before;
+      const expected=digest({...writeSource.snippet,...edit});
       if (!await book.claim(id,expected)) return done('already_claimed');
-      result.attempted=1;
+      result.attempted++;
       // Existing quota-instrumented client sends snippet only with If-Match.
       // Never send status, localizations, publication or scheduling fields.
-      await call(()=>youtube.updateVideoSeo(id,before,edit));
-      return await verify(await call(()=>youtube.getVideo(id)),expected);
+      await call(()=>youtube.updateVideoSeo(id,writeSource,edit));
+      const outcome=await verify(await call(()=>youtube.getVideo(id)),expected,defaulted);
+      if (outcome.state!=='verified') return outcome;
+      if (!same(s.tags||[],edit.tags)) result.tagUpdatesVerified++;
+      if (s.description!==edit.description) result.descriptionsFilled++;
+      if (!approvedBatch) return done('verified');
     }
-    return done('held_for_review');
+    return done(result.verified?'verified':'held_for_review');
   } catch(error) {
     if (isYouTubeAuthorizationError(error)) return done('reconnect_required');
     if (error?.status===429 || error?.youtubeDataApiQuotaBlock) return done('quota_deferred');
     return done(result.attempted?'await_readback':'check_failed');
   }
 }
-module.exports={plan,runPrivateSeo,journal};
+module.exports={plan,runPrivateSeo,journal,approvalWindow};
