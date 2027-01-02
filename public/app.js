@@ -1278,6 +1278,17 @@ async function loadPrivateSeo() {
     if (Number.isInteger(update?.candidates)) parts.push(update.candidates + ' potential updates');
     if (update) {
       parts.push(update.attempted + ' writes attempted', update.verified + ' verified this cycle');
+      const labels = {
+        identity_visibility_or_availability: 'ownership, privacy or processing check failed',
+        missing_version_or_category: 'missing version or category',
+        audio_language_unset: 'audio language unset',
+        copy_changed: 'title or description changed',
+        tags_changed: 'tags changed',
+        no_live_change: 'already current'
+      };
+      for (const [reason, count] of Object.entries(update.skipped || {})) {
+        if (Number.isInteger(count) && count > 0) parts.push(count + ' skipped (' + (labels[reason] || 'review needed') + ')');
+      }
       if (update.state === 'reconnect_required') parts.push('Select Reconnect Main YouTube above to resume');
       else if (update.state) parts.push(update.state.replace(/_/g, ' '));
     } else {

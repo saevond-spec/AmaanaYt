@@ -60,20 +60,33 @@ function digest(s) {
 function journal(pool) {
   return {
     async list() {
-      const result=await pool.query(`SELECT p.video_id AS "id", p.source, j.value AS prior
+      const result=await pool.query(`SELECT p.video_id AS "id", p.source, r.fingerprint,
+          CASE WHEN j.value->>'state'='pending' THEN j.value END AS prior
         FROM amaana_seo_packages p
         JOIN amaana_private_review r ON r.video_id=p.video_id AND r.channel_id=$1
         LEFT JOIN amaana_state j ON j.key=$2::text || p.video_id
         WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
-          AND (j.key IS NULL OR (j.value->>'state'='pending' AND j.updated_at<NOW()-INTERVAL '5 minutes'))
+          AND (j.key IS NULL OR j.value->>'state'='source_changed_or_ineligible'
+               OR (j.value->>'state'='skipped' AND j.value->>'fingerprint' IS DISTINCT FROM r.fingerprint)
+               OR (j.value->>'state'='pending' AND j.updated_at<NOW()-INTERVAL '5 minutes'))
           AND (j.key IS NOT NULL OR r.receipt->>'metadataState' IN ('draft_ready','no_change')
                OR r.receipt->>'reason'='insufficient_title_context')
         ORDER BY (j.key IS NOT NULL) DESC, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX]);
       return result.rows;
     },
+    async skip(id,reason,fingerprint) {
+      // Only pre-write skips can be reconsidered on a fresh catalog review.
+      await pool.query(`INSERT INTO amaana_state(key,value) VALUES ($1,$2::jsonb)
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        WHERE amaana_state.value->>'state' IN ('source_changed_or_ineligible','skipped')`,
+        [PREFIX+id,JSON.stringify({state:'skipped',reason,fingerprint})]);
+    },
     async claim(id,expected) {
       const result=await pool.query(`INSERT INTO amaana_state(key,value)
-        VALUES ($1,$2::jsonb) ON CONFLICT(key) DO NOTHING RETURNING key`,
+        VALUES ($1,$2::jsonb) ON CONFLICT(key) DO UPDATE
+        SET value=EXCLUDED.value,updated_at=NOW()
+        WHERE amaana_state.value->>'state' IN ('source_changed_or_ineligible','skipped')
+        RETURNING key`,
         [PREFIX+id,JSON.stringify({state:'pending',expected})]);
       return result.rowCount===1;
     },
@@ -96,40 +109,49 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
     const list=(await book.list()).filter(row=>validId(row.id) && row.source?.channelId===TARGET &&
       row.source.privacyStatus==='private' && (row.prior?.state==='pending'||(!row.prior && plan(row.source))));
     result.candidates=list.length;
-    const row=list[0];
-    if (!row) return done('no_supported_changes');
+    if (!list.length) return done('no_supported_changes');
     if (!admit()) return done('deferred');
     if (!await youtube.canApprove()) return done('reconnect_required');
     if ((await call(()=>youtube.ownedChannel()))?.id!==TARGET) return done('channel_mismatch');
-    const {id,source,prior}=row;
-    const before=await call(()=>youtube.getVideo(id));
-    const verify=async (after,expected)=>{
-      const ok=privateVideo(after,id) && digest(after.snippet)===expected;
-      await book.finish(id,expected,ok?'verified':'review_required');
-      result.verified=Number(ok);
-      return done(ok?'verified':'review_required');
-    };
-    if (prior) return await verify(before,prior.expected);
-    const s=before?.snippet;
-    const hold=async reason=>{
-      if (await book.claim(id,reason)) await book.finish(id,reason,reason);
-      return done(reason);
-    };
-    if (!privateVideo(before,id) || !before.etag || !s.categoryId || !s.defaultAudioLanguage ||
-        s.title!==source.title || s.description!==source.description || !same(s.tags||[],source.tags)) {
-      return await hold('source_changed_or_ineligible');
+    result.skipped={};
+    // Bound the lookahead. A stale candidate must not consume an entire cycle.
+    // Only one conditional metadata write, even if multiple videos qualify.
+    for (const row of list.slice(0,8)) {
+      if (!admit()) return done('deferred');
+      const {id,source,prior}=row;
+      const before=await call(()=>youtube.getVideo(id));
+      const verify=async (after,expected)=>{
+        const ok=privateVideo(after,id) && digest(after.snippet)===expected;
+        await book.finish(id,expected,ok?'verified':'review_required');
+        result.verified=Number(ok);
+        return done(ok?'verified':'review_required');
+      };
+      if (prior) return await verify(before,prior.expected);
+      const s=before?.snippet;
+      let reason;
+      if (!privateVideo(before,id)) reason='identity_visibility_or_availability';
+      else if (!before.etag || !s.categoryId) reason='missing_version_or_category';
+      else if (!s.defaultAudioLanguage) reason='audio_language_unset';
+      else if (s.title!==source.title || s.description!==source.description) reason='copy_changed';
+      else if (!same(s.tags||[],source.tags)) reason='tags_changed';
+      const edit=reason?null:plan({...source,defaultLanguage:s.defaultLanguage});
+      if (!edit) {
+        reason=reason||'no_live_change';
+        await book.skip(id,reason,row.fingerprint);
+        result.skipped[reason]=(result.skipped[reason]||0)+1;
+        continue;
+      }
+      const state=await store.getSeoSyncState();
+      if (state.channelId!==TARGET || state.enabled===false || !admit()) return done('deferred');
+      const expected=digest({...s,...edit});
+      if (!await book.claim(id,expected)) return done('already_claimed');
+      result.attempted=1;
+      // Existing quota-instrumented client sends snippet only with If-Match.
+      // Never send status, localizations, publication or scheduling fields.
+      await call(()=>youtube.updateVideoSeo(id,before,edit));
+      return await verify(await call(()=>youtube.getVideo(id)),expected);
     }
-    const edit=plan({...source,defaultLanguage:s.defaultLanguage});
-    if (!edit) return await hold('no_live_change');
-    const state=await store.getSeoSyncState();
-    if (state.channelId!==TARGET || state.enabled===false || !admit()) return done('deferred');
-    const expected=digest({...s,...edit});
-    if (!await book.claim(id,expected)) return done('already_claimed');
-    result.attempted=1;
-    // Existing quota-instrumented client sends snippet only with If-Match.
-    // Never send status, localizations, publication or scheduling fields.
-    await call(()=>youtube.updateVideoSeo(id,before,edit));
-    return await verify(await call(()=>youtube.getVideo(id)),expected);
+    return done('held_for_review');
   } catch(error) {
     if (isYouTubeAuthorizationError(error)) return done('reconnect_required');
     if (error?.status===429 || error?.youtubeDataApiQuotaBlock) return done('quota_deferred');

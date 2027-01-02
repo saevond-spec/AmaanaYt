@@ -13,6 +13,7 @@ function fake(){
  const writes=[];
  const input={enabled:true,admit:()=>true,store:{getSeoSyncState:async()=>({channelId:TARGET})},
   book:{list:async()=>[{id,source,prior:rows.get(id)}],
+   skip:async(k,reason)=>rows.set(k,{state:'skipped',reason}),
    claim:async(k,expected)=>{if(rows.has(k))return false;rows.set(k,{state:'pending',expected});return true;},
    finish:async(k,expected,state)=>{assert.equal(rows.get(k).expected,expected);rows.set(k,{state,expected});}},
   youtube:{canApprove:async()=>true,ownedChannel:async()=>({id:TARGET}),getVideo:async()=>structuredClone(video),
@@ -77,7 +78,25 @@ test('journal selects reviewed private rows, writes its own state only',async()=
  const calls=[];const j=journal({query:async(sql,args)=>{calls.push({sql,args});return {rowCount:1,rows:[]};}});
  await j.list();await j.claim(id,'expected');await j.finish(id,'expected','verified');
  assert.match(calls[0].sql,/privacyStatus'='private'/);assert.equal(calls[0].args[0],TARGET);
- assert.match(calls[1].sql,/ON CONFLICT\(key\) DO NOTHING/);
+ assert.match(calls[1].sql,/WHERE amaana_state.value->>'state' IN \('source_changed_or_ineligible','skipped'\)/);
  assert.match(calls[2].sql,/UPDATE amaana_state/);
  assert.equal(calls[1].args[0],calls[2].args[0]);
+});
+test('a stale item cannot starve the next eligible private video',async()=>{
+ const f=fake();
+ f.input.book.list=async()=>[{id:'staleAAAAAA',source},{id,source},{id:'otherAAAAAA',source}];
+ const read=f.input.youtube.getVideo;
+ f.input.youtube.getVideo=async k=>k===id?read():null;
+ const r=await runPrivateSeo(f.input);
+ assert.equal(r.skipped.identity_visibility_or_availability,1);
+ assert.equal(r.verified,1);assert.equal(f.writes.length,1);
+});
+test('lookahead stops at eight, counts reasons, and never forces an audio default',async()=>{
+ const f=fake();
+ f.input.book.list=async()=>Array.from({length:20},(_,i)=>({id:String(i).padStart(11,'0'),source}));
+ delete f.video.snippet.defaultAudioLanguage;
+ f.input.youtube.getVideo=async k=>({...f.video,id:k});
+ const r=await runPrivateSeo(f.input);
+ assert.equal(r.skipped.audio_language_unset,8);assert.equal(r.requests,9);
+ assert.equal(r.attempted,0);assert.equal(r.state,'held_for_review');
 });
