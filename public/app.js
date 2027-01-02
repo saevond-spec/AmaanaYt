@@ -1265,7 +1265,32 @@ function renderSeoVideo(item) {
   return card;
 }
 
+async function loadPrivateSeo() {
+  const view = document.querySelector('#privateSeoStatus');
+  if (!view) return;
+  try {
+    const report = await api('/api/offline-youtube/status');
+    const review = report.privateReview;
+    const update = report.privateSeo;
+    const parts = [];
+    if (report.checkedAt) parts.push('Last check ' + new Date(report.checkedAt).toLocaleString());
+    if (Number.isInteger(review?.reviewed)) parts.push(review.reviewed + ' of ' + review.total + ' private records reviewed');
+    if (Number.isInteger(update?.candidates)) parts.push(update.candidates + ' potential updates');
+    if (update) {
+      parts.push(update.attempted + ' writes attempted', update.verified + ' verified this cycle');
+      if (update.state === 'reconnect_required') parts.push('Select Reconnect Main YouTube above to resume');
+      else if (update.state) parts.push(update.state.replace(/_/g, ' '));
+    } else {
+      parts.push('No private update result this cycle');
+    }
+    view.textContent = parts.join(' · ');
+  } catch {
+    view.textContent = 'Private SEO status unavailable. Use Refresh SEO to check again.';
+  }
+}
+
 async function loadSeo() {
+  void loadPrivateSeo();
   try {
     const [status, videos] = await Promise.all([
       api('/api/seo/status'), api(`/api/seo/videos?offset=${seoOffset}`)
