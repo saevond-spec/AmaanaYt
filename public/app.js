@@ -1278,6 +1278,9 @@ async function loadPrivateSeo() {
     if (Number.isInteger(update?.candidates)) parts.push(update.candidates + ' potential updates');
     if (update) {
       parts.push(update.attempted + ' writes attempted', update.verified + ' verified this cycle');
+      if (update.tagUpdatesVerified) parts.push(update.tagUpdatesVerified + ' tag updates verified');
+      if (update.descriptionsFilled) parts.push(update.descriptionsFilled + ' blank descriptions filled');
+      if (update.englishDefaultsVerified) parts.push(update.englishDefaultsVerified + ' US English settings verified');
       const labels = {
         identity_visibility_or_availability: 'ownership, privacy or processing check failed',
         missing_version_or_category: 'missing version or category',
