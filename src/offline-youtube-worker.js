@@ -268,6 +268,17 @@ function createOfflineYoutubeWorker({store,youtube,seo,monetization,channelTags,
    }
 
    if(report.quotaBlockedUntil){report.mode='offline_local_only_quota';return;}
+   // Private SEO has separate owner opt-in and per-video receipts. The catalog
+   // review above remains local even during a quota pause.
+   if (env.AMAANA_PRIVATE_SEO_CHANNEL===TARGET && channelWide && state.enabled!==false &&
+       report.privateReview && report.privateReview.state!=='audit_failed' &&
+       report.localQuotaAdmission?.blocked===false) {
+    report.privateSeo=await require('./private-seo').runPrivateSeo({
+     store,youtube,enabled:true,admit:()=>offlineMode(liveStatus(),now())==='offline'
+    });
+    report.directYouTubeApiCalls+=report.privateSeo.requests;
+    logger.info(JSON.stringify({event:'amaana_private_seo',...report.privateSeo}));
+   }
    if(state.enabled!==false&&(queue?.runnableNow>0||!state.completed)){
     if(seo.scheduleOfflineBacklog())report.dispatch.push('seo_backlog');
    }
