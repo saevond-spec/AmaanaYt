@@ -55,6 +55,10 @@ function digest(s) {
     s.categoryId,s.defaultLanguage||null,s.defaultAudioLanguage||null])).digest('hex');
 }
 
+function tagSetDigest(snippet) {
+  return digest({...snippet,tags:[...(snippet.tags||[])].sort()});
+}
+
 function compareReceipt(video,id,expected,fields) {
   if (!privateVideo(video,id)) return ['identity_or_privacy'];
   if (digest(video.snippet)===expected) return [];
@@ -140,17 +144,17 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
         WHERE amaana_state.value->>'state' IN ('source_changed_or_ineligible','skipped')`,
         [PREFIX+id,JSON.stringify({state:'skipped',reason,fingerprint})]);
     },
-    async claim(id,expected) {
+    async claim(id,expected,ordered) {
       const result=await pool.query(`INSERT INTO amaana_state(key,value)
         VALUES ($1,$2::jsonb) ON CONFLICT(key) DO UPDATE
         SET value=EXCLUDED.value,updated_at=NOW()
         WHERE amaana_state.value->>'state' IN ('source_changed_or_ineligible','skipped')
         RETURNING key`,
-        [PREFIX+id,JSON.stringify({state:'pending',expected})]);
+        [PREFIX+id,JSON.stringify({state:'pending',expected,ordered})]);
       return result.rowCount===1;
     },
     async finish(id,expected,state) {
-      const result=await pool.query(`UPDATE amaana_state SET value=$2::jsonb,updated_at=NOW()
+      const result=await pool.query(`UPDATE amaana_state SET value=amaana_state.value || $2::jsonb,updated_at=NOW()
         WHERE key=$1 AND value->>'state' IN ('pending','review_required') AND value->>'expected'=$3`,
         [PREFIX+id,JSON.stringify({state,expected}),expected]);
       if (result.rowCount!==1) throw Error('Private SEO receipt conflict');
@@ -175,7 +179,8 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
     result.skipped={};
     // Bound the lookahead. A stale candidate must not consume an entire cycle.
     // Normal runs stop at one write. For the historical owner cohort only,
-    // continue sequentially after a verified readback within this eight-row cap.
+    // allow the bounded historical batch while unchanged tags propagate.
+    // A private readback must match every other field before proceeding.
     const approvedBatch=list.find(r=>!r.prior)?.englishApproved===true;
     result.reconciled=0;
     result.englishDefaultsVerified=0;
@@ -192,7 +197,9 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
       await book.remember(historical);
       result.historicalRecorded=historical.length;
     }
-    for (const row of list.slice(0,8)) {
+    const delayed=[];
+    const limit=approvedBatch && list.length<=16 && list.every(row=>row.prior || row.englishApproved)?16:8;
+    for (const row of list.slice(0,limit)) {
       if (approvedBatch && !row.englishApproved && !row.prior) break;
       if (row.prior?.state==='pending' && row.claimAgeSeconds<300) return done('await_readback');
       if (!admit()) return done('deferred');
@@ -200,9 +207,15 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
       const before=await call(()=>youtube.getVideo(id));
       const verify=async (after,expected,defaulted=false,fields=null)=>{
         let differences=compareReceipt(after,id,expected,fields);
+        if (prior?.ordered && privateVideo(after,id) && tagSetDigest(after.snippet)===prior.ordered) {
+          if (differences.length) result.reordered=(result.reordered||0)+1;
+          differences=[];
+        }
+        let secondRead=false;
         if (differences.length && !prior && privateVideo(after,id) && admit()) {
           // Propagation can lag a successful conditional write. Retry GET only.
           await delay(2500);
+          secondRead=same(differences,['tags']) && same(after.snippet.tags||[],source.tags);
           after=await call(()=>youtube.getVideo(id));
           differences=compareReceipt(after,id,expected,fields);
         }
@@ -226,6 +239,22 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
               requestedPresent:wanted.filter(tag=>!source.tags.includes(tag)).every(tag=>actual.includes(tag))};
           }
         }
+        // Only new tags have yet to appear. A successful conditional response
+        // and two private reads with all original tags and other fields intact
+        // permit independent approved edits. Never count this as a verification.
+        const priorAddition=prior?.state==='review_required' && fields && fields.defaultAudioLanguage==='en-US' &&
+          row.claimAgeSeconds>=60 && list.length<=16 && list.every(r=>r.prior||r.englishApproved);
+        if ((priorAddition || (secondRead && !prior && row.englishApproved===true)) &&
+            approvedBatch && same(differences,['tags']) &&
+            same(after.snippet.tags||[],source.tags) && fields.tags.length>source.tags.length &&
+            same(fields.tags.slice(0,source.tags.length),source.tags)) {
+          delete result.tagDifference;
+          await book.finish(id,expected,'review_required');
+          delayed.push({id,expected,fields,defaulted,descriptionChanged:fields.description!==source.description});
+          result.awaitingTags=delayed.length;
+          if (prior) result.rechecksPending=(result.rechecksPending||0)+1;
+          return done('awaiting_tags');
+        }
         const ok=differences.length===0;
         if (!ok) {
           result.differences=differences;
@@ -248,6 +277,7 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
       if (prior) {
         const fields=reconstruct(source,before?.snippet,prior.expected);
         const outcome=await verify(before,prior.expected,false,fields);
+        if (outcome.state==='awaiting_tags') continue;
         if (outcome.state!=='verified') {
           if (privateVideo(before,id)) {
             const live=before.snippet;
@@ -282,17 +312,39 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
       const defaulted=!s.defaultAudioLanguage && row.englishApproved===true;
       const writeSource=defaulted?{...before,snippet:{...s,defaultAudioLanguage:'en-US'}}:before;
       const expected=digest({...writeSource.snippet,...edit});
-      if (!await book.claim(id,expected)) return done('already_claimed');
+      if (!await book.claim(id,expected,tagSetDigest({...writeSource.snippet,...edit}))) return done('already_claimed');
       result.attempted++;
       // Existing quota-instrumented client sends snippet only with If-Match.
       // Never send status, localizations, publication or scheduling fields.
       await call(()=>youtube.updateVideoSeo(id,writeSource,edit));
       const outcome=await verify(await call(()=>youtube.getVideo(id)),expected,defaulted,{...writeSource.snippet,...edit});
+      if (outcome.state==='awaiting_tags') continue;
       if (outcome.state!=='verified') return outcome;
       if (!same(s.tags||[],edit.tags)) result.tagUpdatesVerified++;
       if (s.description!==edit.description) result.descriptionsFilled++;
       if (!approvedBatch) return done('verified');
     }
+    // GET only. The durable receipt survives a restart, quota pause or timeout.
+    for (const wait of [30000,60000]) {
+      if (!delayed.length || !admit()) break;
+      await delay(wait);
+      for (let i=delayed.length-1;i>=0;i--) {
+        if (!admit()) return done('deferred');
+        const {id,expected,fields,defaulted,descriptionChanged}=delayed[i];
+        const video=await call(()=>youtube.getVideo(id));
+        if (!privateVideo(video,id)) return done('review_required');
+        if (tagSetDigest(video.snippet)!==tagSetDigest(fields)) continue;
+        await book.finish(id,expected,'verified');
+        if (digest(video.snippet)!==expected) result.reordered=(result.reordered||0)+1;
+        result.verified++;
+        result.englishDefaultsVerified+=Number(defaulted);
+        result.tagUpdatesVerified++;
+        result.descriptionsFilled+=Number(descriptionChanged);
+        delayed.splice(i,1);
+        result.awaitingTags=delayed.length;
+      }
+    }
+    if (delayed.length) return done('awaiting_tags');
     return done(result.verified?'verified':'held_for_review');
   } catch(error) {
     if (isYouTubeAuthorizationError(error)) return done('reconnect_required');
