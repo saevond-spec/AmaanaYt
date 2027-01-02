@@ -1,0 +1,83 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {TARGET}=require('../src/private-metadata-review');
+const {plan,runPrivateSeo,journal}=require('../src/private-seo');
+const id='abcdefghijk';
+const source={channelId:TARGET,privacyStatus:'private',title:'Apex Legends rooftop rescue',description:'',tags:['existing']};
+function fake(){
+ const rows=new Map();
+ const video={id,etag:'v1',status:{privacyStatus:'private',uploadStatus:'processed'},
+  snippet:{channelId:TARGET,categoryId:'20',defaultAudioLanguage:'ja',defaultLanguage:'en',
+   title:source.title,description:'',tags:['existing'],liveBroadcastContent:'none'}};
+ const writes=[];
+ const input={enabled:true,admit:()=>true,store:{getSeoSyncState:async()=>({channelId:TARGET})},
+  book:{list:async()=>[{id,source,prior:rows.get(id)}],
+   claim:async(k,expected)=>{if(rows.has(k))return false;rows.set(k,{state:'pending',expected});return true;},
+   finish:async(k,expected,state)=>{assert.equal(rows.get(k).expected,expected);rows.set(k,{state,expected});}},
+  youtube:{canApprove:async()=>true,ownedChannel:async()=>({id:TARGET}),getVideo:async()=>structuredClone(video),
+   updateVideoSeo:async(k,v,edit)=>{
+    assert.equal(k,id);assert.equal(v.etag,'v1');
+    assert.deepEqual(Object.keys(edit).sort(),['description','tags','title']);
+    writes.push(edit);Object.assign(video.snippet,edit);
+   }}};
+ return {input,writes,rows,video};
+}
+test('local plans use specific supported facts and never publish a title seed',()=>{
+ assert.deepEqual(plan(source),{title:source.title,description:'A rooftop rescue in Apex Legends.',tags:['existing','Apex Legends','rooftop rescue']});
+ for(const title of ['2026-12-27','GTA 5 vs GTA 6','test GTA 6','GTA 6 #giveaway','untitled Apex Legends'])assert.equal(plan({...source,title}),null);
+ for(const privacyStatus of ['unlisted','public',null])assert.equal(plan({...source,privacyStatus}),null);
+ assert.equal(plan({...source,channelId:'other'}),null);
+ assert.equal(plan({...source,defaultLanguage:'ja'}).description,'');
+ assert.equal(plan({...source,title:'GTA VI downtown'}).description,'');
+ assert.equal(plan({...source,description:'Keep this exact copy.'}).description,'Keep this exact copy.');
+ assert.equal(plan({...source,...plan(source)}),null);
+ assert.equal(plan({...source,tags:['x'.repeat(501)]}),null);
+});
+test('one verified private edit, no replay, no publication',async()=>{
+ const {input,writes,video}=fake();
+ const result=await runPrivateSeo(input);
+ assert.equal(result.verified,1);assert.equal(result.attempted,1);assert.equal(result.publication,false);
+ assert.equal(video.status.privacyStatus,'private');assert.equal(video.snippet.defaultAudioLanguage,'ja');
+ await runPrivateSeo(input);assert.equal(writes.length,1);
+});
+test('fail closed before any write for missing ownership, pause, permissions, stale data, live or scheduled uploads',async()=>{
+ for (const mutate of [
+  f=>f.input.enabled=false,f=>f.input.admit=()=>false,f=>f.input.youtube.canApprove=async()=>false,
+  f=>f.input.youtube.ownedChannel=async()=>({id:'other'}),f=>f.input.store.getSeoSyncState=async()=>({channelId:TARGET,enabled:false}),
+  f=>f.video.id='other',f=>f.video.snippet.channelId='other',f=>f.video.status.privacyStatus='public',
+  f=>f.video.status.privacyStatus='unlisted',f=>f.video.status.publishAt='2030-01-01',f=>f.video.snippet.liveBroadcastContent='live',
+  f=>delete f.video.etag,f=>delete f.video.snippet.defaultAudioLanguage,f=>f.video.status.uploadStatus='uploaded',
+  f=>f.video.snippet.title='changed',f=>f.video.snippet.description='changed',f=>f.video.snippet.tags.push('changed')
+ ]) {const f=fake();mutate(f);const r=await runPrivateSeo(f.input);assert.equal(f.writes.length,0);assert.equal(r.verified,0);}
+});
+test('bad authorization fails before a claim',async()=>{
+ const f=fake();f.input.youtube.ownedChannel=async()=>{throw Error('invalid_grant');};
+ assert.equal((await runPrivateSeo(f.input)).state,'reconnect_required');assert.equal(f.rows.size,0);
+});
+test('uncertain response reconciles by readback, no second update',async()=>{
+ const f=fake(),save=f.input.youtube.updateVideoSeo;
+ f.input.youtube.updateVideoSeo=async(...a)=>{await save(...a);throw Error('timeout');};
+ assert.equal((await runPrivateSeo(f.input)).state,'await_readback');
+ assert.equal((await runPrivateSeo(f.input)).verified,1);
+ assert.equal(f.writes.length,1);
+});
+test('readback must match metadata, language and privacy',async()=>{
+ for(const mutate of [v=>v.status.privacyStatus='unlisted',v=>v.snippet.defaultLanguage='fr',v=>v.snippet.tags=[],v=>v.snippet.description='different']){
+  const f=fake(),save=f.input.youtube.updateVideoSeo;
+  f.input.youtube.updateVideoSeo=async(...a)=>{await save(...a);mutate(f.video);};
+  const r=await runPrivateSeo(f.input);assert.equal(r.state,'review_required');assert.equal(r.verified,0);
+ }
+});
+test('claims prevent concurrent updates',async()=>{
+ const f=fake();await Promise.all([runPrivateSeo(f.input),runPrivateSeo(f.input)]);
+ assert.equal(f.writes.length,1);
+});
+test('journal selects reviewed private rows, writes its own state only',async()=>{
+ const calls=[];const j=journal({query:async(sql,args)=>{calls.push({sql,args});return {rowCount:1,rows:[]};}});
+ await j.list();await j.claim(id,'expected');await j.finish(id,'expected','verified');
+ assert.match(calls[0].sql,/privacyStatus'='private'/);assert.equal(calls[0].args[0],TARGET);
+ assert.match(calls[1].sql,/ON CONFLICT\(key\) DO NOTHING/);
+ assert.match(calls[2].sql,/UPDATE amaana_state/);
+ assert.equal(calls[1].args[0],calls[2].args[0]);
+});
