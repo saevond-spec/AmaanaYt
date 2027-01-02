@@ -55,6 +55,25 @@ function digest(s) {
     s.categoryId,s.defaultLanguage||null,s.defaultAudioLanguage||null])).digest('hex');
 }
 
+function compareReceipt(video,id,expected,fields) {
+  if (!privateVideo(video,id)) return ['identity_or_privacy'];
+  if (digest(video.snippet)===expected) return [];
+  if (!fields) return ['prior_snippet'];
+  const differences=['title','description','tags','categoryId','defaultLanguage','defaultAudioLanguage']
+    .filter(k=>!same(video.snippet[k]??(k==='tags'?[]:null),fields[k]??(k==='tags'?[]:null)));
+  return differences.length?differences:['prior_snippet'];
+}
+function reconstruct(source,live,expected) {
+  if (!live || !source) return null;
+  const edit=plan(source);
+  if (!edit) return null;
+  for (const lang of ['en-US',source.defaultAudioLanguage,live.defaultAudioLanguage]) {
+    const candidate={...live,...edit,defaultAudioLanguage:lang};
+    if (digest(candidate)===expected) return candidate;
+  }
+  return null;
+}
+
 // One persistent journal per video. A pending request can only be read back, never replayed.
 // All SQL is confined to the existing private catalog and a separate state key prefix.
 // Optional one-time owner decision. Only historical pre-write skips in a
@@ -78,8 +97,9 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
             AND updated_at BETWEEN $3::timestamptz AND $4::timestamptz
         )
         SELECT p.video_id AS "id", p.source, r.fingerprint,
+          extract(epoch FROM (now()-j.updated_at))::int AS "claimAgeSeconds",
           (a.key IS NOT NULL) AS "englishApproved",
-          CASE WHEN j.value->>'state'='pending' THEN j.value END AS prior
+          CASE WHEN j.value->>'state' IN ('pending','review_required') THEN j.value END AS prior
         FROM amaana_seo_packages p
         JOIN amaana_private_review r ON r.video_id=p.video_id AND r.channel_id=$1
         LEFT JOIN amaana_state j ON j.key=$2::text || p.video_id
@@ -88,10 +108,10 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
         WHERE p.source->>'channelId'=$1 AND p.source->>'privacyStatus'='private'
           AND (a.key IS NOT NULL OR j.key IS NULL OR j.value->>'state'='source_changed_or_ineligible'
                OR (j.value->>'state'='skipped' AND j.value->>'fingerprint' IS DISTINCT FROM r.fingerprint)
-               OR (j.value->>'state'='pending' AND j.updated_at<NOW()-INTERVAL '5 minutes'))
+               OR j.value->>'state' IN ('pending','review_required'))
           AND (j.key IS NOT NULL OR r.receipt->>'metadataState' IN ('draft_ready','no_change')
                OR r.receipt->>'reason'='insufficient_title_context')
-        ORDER BY (j.key IS NOT NULL) DESC, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX,window?.[0]||null,window?.[1]||null]);
+        ORDER BY CASE WHEN j.value->>'state' IN ('pending','review_required') THEN 0 WHEN a.key IS NOT NULL THEN 1 ELSE 2 END, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX,window?.[0]||null,window?.[1]||null]);
       return result.rows;
     },
     async skip(id,reason,fingerprint) {
@@ -112,14 +132,14 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
     },
     async finish(id,expected,state) {
       const result=await pool.query(`UPDATE amaana_state SET value=$2::jsonb,updated_at=NOW()
-        WHERE key=$1 AND value->>'state'='pending' AND value->>'expected'=$3`,
+        WHERE key=$1 AND value->>'state' IN ('pending','review_required') AND value->>'expected'=$3`,
         [PREFIX+id,JSON.stringify({state,expected}),expected]);
       if (result.rowCount!==1) throw Error('Private SEO receipt conflict');
     }
   };
 }
 
-async function runPrivateSeo({store,youtube,enabled,admit,book}) {
+async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}) {
   const result={state:'disabled',attempted:0,verified:0,publication:false,requests:0};
   const done=state=>({...result,state});
   if (!enabled) return result;
@@ -127,7 +147,7 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
   try {
     book=book||journal(store.pool);
     const list=(await book.list()).filter(row=>validId(row.id) && row.source?.channelId===TARGET &&
-      row.source.privacyStatus==='private' && (row.prior?.state==='pending'||(!row.prior && plan(row.source))));
+      row.source.privacyStatus==='private' && (['pending','review_required'].includes(row.prior?.state)||(!row.prior && plan(row.source))));
     result.candidates=list.length;
     if (!list.length) return done('no_supported_changes');
     if (!admit()) return done('deferred');
@@ -137,23 +157,51 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
     // Bound the lookahead. A stale candidate must not consume an entire cycle.
     // Normal runs stop at one write. For the historical owner cohort only,
     // continue sequentially after a verified readback within this eight-row cap.
-    const approvedBatch=list[0].englishApproved===true;
+    const approvedBatch=list.find(r=>!r.prior)?.englishApproved===true;
+    result.reconciled=0;
     result.englishDefaultsVerified=0;
     result.tagUpdatesVerified=0;
     result.descriptionsFilled=0;
     for (const row of list.slice(0,8)) {
-      if (approvedBatch && !row.englishApproved) break;
+      if (approvedBatch && !row.englishApproved && !row.prior) break;
+      if (row.prior?.state==='pending' && row.claimAgeSeconds<300) return done('await_readback');
       if (!admit()) return done('deferred');
       const {id,source,prior}=row;
       const before=await call(()=>youtube.getVideo(id));
-      const verify=async (after,expected,defaulted=false)=>{
-        const ok=privateVideo(after,id) && digest(after.snippet)===expected;
+      const verify=async (after,expected,defaulted=false,fields=null)=>{
+        let differences=compareReceipt(after,id,expected,fields);
+        if (differences.length && !prior && privateVideo(after,id) && admit()) {
+          // Propagation can lag a successful conditional write. Retry GET only.
+          await delay(2500);
+          after=await call(()=>youtube.getVideo(id));
+          differences=compareReceipt(after,id,expected,fields);
+        }
+        const ok=differences.length===0;
+        if (!ok) {
+          result.differences=differences;
+          if (privateVideo(after,id)) {
+            result.languageObserved=after.snippet.defaultAudioLanguage==='en-US'?'en-US':
+              after.snippet.defaultAudioLanguage?'other':'unset';
+            if (fields) {
+              result.tagsMatch=same(after.snippet.tags||[],fields.tags||[]);
+              result.copyMatches=after.snippet.title===fields.title && after.snippet.description===fields.description;
+            }
+          }
+          result.privateConfirmed=after?.id===id && after?.snippet?.channelId===TARGET &&
+            after?.status?.privacyStatus==='private';
+        }
         await book.finish(id,expected,ok?'verified':'review_required');
         result.verified+=Number(ok);
         if (ok && defaulted) result.englishDefaultsVerified++;
         return done(ok?'verified':'review_required');
       };
-      if (prior) return await verify(before,prior.expected);
+      if (prior) {
+        const fields=reconstruct(source,before?.snippet,prior.expected);
+        const outcome=await verify(before,prior.expected,false,fields);
+        if (outcome.state!=='verified') return outcome;
+        result.reconciled++;
+        continue;
+      }
       const s=before?.snippet;
       let reason;
       if (!privateVideo(before,id)) reason='identity_visibility_or_availability';
@@ -178,7 +226,7 @@ async function runPrivateSeo({store,youtube,enabled,admit,book}) {
       // Existing quota-instrumented client sends snippet only with If-Match.
       // Never send status, localizations, publication or scheduling fields.
       await call(()=>youtube.updateVideoSeo(id,writeSource,edit));
-      const outcome=await verify(await call(()=>youtube.getVideo(id)),expected,defaulted);
+      const outcome=await verify(await call(()=>youtube.getVideo(id)),expected,defaulted,{...writeSource.snippet,...edit});
       if (outcome.state!=='verified') return outcome;
       if (!same(s.tags||[],edit.tags)) result.tagUpdatesVerified++;
       if (s.description!==edit.description) result.descriptionsFilled++;
