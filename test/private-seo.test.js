@@ -188,3 +188,30 @@ test('only the eight unchanged historical rows with the original seven approvals
   assert.equal(seen.length,changed?0:8);assert.equal(f.writes.length,0);
  }
 });
+test('verify delayed tag additions by GET only, never count unchanged tags or edit twice',async()=>{
+ for(const eventual of ['match','absent','extra','unlisted']){
+  const f=fake(),save=f.input.youtube.updateVideoSeo;
+  let wanted;
+  f.input.book.list=async()=>[{id,source,englishApproved:true,prior:f.rows.get(id)}];
+  f.input.youtube.updateVideoSeo=async(...args)=>{
+   await save(...args);wanted=f.video.snippet.tags;f.video.snippet.tags=[...source.tags];
+  };
+  f.input.delay=async ms=>{
+   if(ms<30000)return;
+   if(eventual==='match')f.video.snippet.tags=[...wanted].reverse();
+   if(eventual==='extra')f.video.snippet.tags=[...wanted,'unexpected'];
+   if(eventual==='unlisted')f.video.status.privacyStatus='unlisted';
+  };
+  const r=await runPrivateSeo(f.input);
+  assert.equal(r.verified,Number(eventual==='match'));
+  assert.equal(r.awaitingTags,Number(eventual!=='match'));
+  await runPrivateSeo(f.input);assert.equal(f.writes.length,1);
+ }
+});
+test('original tag loss blocks every further edit even in an approved group',async()=>{
+ const f=fake(),save=f.input.youtube.updateVideoSeo;
+ f.input.book.list=async()=>[id,'otherAAAAAA'].map(id=>({id,source,englishApproved:true}));
+ f.input.youtube.updateVideoSeo=async(...a)=>{await save(...a);f.video.snippet.tags=[];};
+ const r=await runPrivateSeo(f.input);
+ assert.equal(r.state,'review_required');assert.equal(r.attempted,1);assert.equal(r.verified,0);
+});
