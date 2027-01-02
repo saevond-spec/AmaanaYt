@@ -65,11 +65,18 @@ function compareReceipt(video,id,expected,fields) {
 }
 function reconstruct(source,live,expected) {
   if (!live || !source) return null;
-  const edit=plan(source);
-  if (!edit) return null;
-  for (const lang of ['en-US',source.defaultAudioLanguage,live.defaultAudioLanguage]) {
-    const candidate={...live,...edit,defaultAudioLanguage:lang};
-    if (digest(candidate)===expected) return candidate;
+  // A catalog refresh may already contain the new tags, in provider order.
+  // Only use a reconstructed proposal if the stored pre-write digest matches.
+  const additions=plan({...source,tags:[]})?.tags||[];
+  const proposals=[source.tags,source.tags.filter(t=>!additions.includes(t))];
+  for (const tag of additions) proposals.push(source.tags.filter(t=>t!==tag));
+  for (const tags of proposals) {
+    const edit=plan({...source,tags,defaultLanguage:live.defaultLanguage});
+    if (!edit) continue;
+    for (const lang of ['en-US',source.defaultAudioLanguage,live.defaultAudioLanguage]) {
+      const candidate={...live,...edit,defaultAudioLanguage:lang};
+      if (digest(candidate)===expected) return candidate;
+    }
   }
   return null;
 }
@@ -98,7 +105,11 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
         )
         SELECT p.video_id AS "id", p.source, r.fingerprint,
           extract(epoch FROM (now()-j.updated_at))::int AS "claimAgeSeconds",
-          (a.key IS NOT NULL) AS "englishApproved",
+          (a.key IS NOT NULL OR (j.key IS NULL AND r.reviewed_at < $3::timestamptz AND EXISTS (
+             SELECT 1 FROM amaana_state m WHERE m.key=$2::text || 'approved-rest'
+             AND m.value->>'windowStart'=$5::text AND m.value->'items'->>p.video_id=r.fingerprint
+          ))) AS "englishApproved",
+          (j.key IS NULL AND r.reviewed_at < $3::timestamptz) AS "historical",
           CASE WHEN j.value->>'state' IN ('pending','review_required') THEN j.value END AS prior
         FROM amaana_seo_packages p
         JOIN amaana_private_review r ON r.video_id=p.video_id AND r.channel_id=$1
@@ -111,8 +122,16 @@ function journal(pool,window=approvalWindow(process.env.AMAANA_PRIVATE_SEO_EN_US
                OR j.value->>'state' IN ('pending','review_required'))
           AND (j.key IS NOT NULL OR r.receipt->>'metadataState' IN ('draft_ready','no_change')
                OR r.receipt->>'reason'='insufficient_title_context')
-        ORDER BY CASE WHEN j.value->>'state' IN ('pending','review_required') THEN 0 WHEN a.key IS NOT NULL THEN 1 ELSE 2 END, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX,window?.[0]||null,window?.[1]||null]);
+        ORDER BY CASE WHEN j.value->>'state' IN ('pending','review_required') THEN 0 WHEN a.key IS NOT NULL THEN 1 ELSE 2 END, r.reviewed_at DESC, p.video_id`,[TARGET,PREFIX,window?.[0]||null,window?.[1]||null,window?.[0]||null]);
       return result.rows;
+    },
+    async remember(rows) {
+      if (!window || rows.length!==8 || !rows.every(r=>r.historical && validId(r.id) && r.fingerprint)) {
+        throw Error('Historical cohort unavailable');
+      }
+      const items=Object.fromEntries(rows.map(r=>[r.id,r.fingerprint]));
+      await pool.query(`INSERT INTO amaana_state(key,value) VALUES ($1,$2::jsonb)
+        ON CONFLICT(key) DO NOTHING`,[PREFIX+'approved-rest',JSON.stringify({windowStart:window[0],items})]);
     },
     async skip(id,reason,fingerprint) {
       // Only pre-write skips can be reconsidered on a fresh catalog review.
@@ -162,6 +181,17 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
     result.englishDefaultsVerified=0;
     result.tagUpdatesVerified=0;
     result.descriptionsFilled=0;
+    // Recognize the second half of the original review only while its first
+    // half is still identifiable. No new or re-reviewed candidate can join.
+    const historical=list.filter(row=>row.historical===true && !row.prior && !row.englishApproved);
+    const initialBatch=list.length===16 && historical.length===8 &&
+      list.filter(row=>row.englishApproved).length===7 &&
+      list.filter(row=>row.prior?.state==='review_required').length===1;
+    if (initialBatch) {
+      // Freeze exact fingerprints once. Future passes can only use that list.
+      await book.remember(historical);
+      result.historicalRecorded=historical.length;
+    }
     for (const row of list.slice(0,8)) {
       if (approvedBatch && !row.englishApproved && !row.prior) break;
       if (row.prior?.state==='pending' && row.claimAgeSeconds<300) return done('await_readback');
@@ -175,6 +205,26 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
           await delay(2500);
           after=await call(()=>youtube.getVideo(id));
           differences=compareReceipt(after,id,expected,fields);
+        }
+        // Order alone has no impact on the set of keywords. Preserve multiplicity,
+        // spelling and case. Hold any real difference for separate inspection.
+        if (same(differences,['tags']) && fields && digest(fields)===expected) {
+          const actual=after.snippet.tags||[], wanted=fields.tags||[];
+          const remaining=actual.slice();
+          let missing=0;
+          for (const tag of wanted) {
+            const i=remaining.indexOf(tag);
+            if (i<0) missing++;
+            else remaining.splice(i,1);
+          }
+          if (!missing && !remaining.length) {
+            differences=[];
+            result.reordered=(result.reordered||0)+1;
+          } else {
+            result.tagDifference={missing,extra:remaining.length,
+              originalIntact:source.tags.every(tag=>actual.includes(tag)),
+              requestedPresent:wanted.filter(tag=>!source.tags.includes(tag)).every(tag=>actual.includes(tag))};
+          }
         }
         const ok=differences.length===0;
         if (!ok) {
@@ -198,7 +248,18 @@ async function runPrivateSeo({store,youtube,enabled,admit,book,delay=ms=>new Pro
       if (prior) {
         const fields=reconstruct(source,before?.snippet,prior.expected);
         const outcome=await verify(before,prior.expected,false,fields);
-        if (outcome.state!=='verified') return outcome;
+        if (outcome.state!=='verified') {
+          if (privateVideo(before,id)) {
+            const live=before.snippet;
+            const additions=plan({...source,tags:[]})?.tags||[];
+            outcome.catalogMatches=live.title===source.title && live.description===source.description &&
+              same(live.tags||[],source.tags);
+            outcome.gameTagsPresent=additions.length>0 && additions.every(t=>live.tags?.includes(t));
+            outcome.liveTagCount=(live.tags||[]).length;
+            outcome.catalogTagCount=source.tags.length;
+          }
+          return outcome;
+        }
         result.reconciled++;
         continue;
       }
