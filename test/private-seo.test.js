@@ -11,7 +11,7 @@ function fake(){
   snippet:{channelId:TARGET,categoryId:'20',defaultAudioLanguage:'ja',defaultLanguage:'en',
    title:source.title,description:'',tags:['existing'],liveBroadcastContent:'none'}};
  const writes=[];
- const input={enabled:true,admit:()=>true,store:{getSeoSyncState:async()=>({channelId:TARGET})},
+ const input={enabled:true,delay:async()=>{},admit:()=>true,store:{getSeoSyncState:async()=>({channelId:TARGET})},
   book:{list:async()=>[{id,source,prior:rows.get(id)}],
    skip:async(k,reason)=>rows.set(k,{state:'skipped',reason}),
    claim:async(k,expected)=>{if(rows.has(k))return false;rows.set(k,{state:'pending',expected});return true;},
@@ -130,5 +130,24 @@ test('approved cohort only fills missing audio, verifies each save and stops bef
 test('a readback mismatch stops an approved batch immediately',async()=>{
  const f=fake();delete f.video.snippet.defaultAudioLanguage;
  f.input.book.list=async()=>[id,'otherAAAAAA'].map(id=>({id,source,englishApproved:true}));
- const r=await runPrivateSeo(f.input);assert.equal(r.verified,0);assert.equal(r.state,'review_required');assert.equal(r.requests,4);
+ const r=await runPrivateSeo(f.input);assert.equal(r.verified,0);assert.equal(r.state,'review_required');assert.equal(r.requests,5);assert.deepEqual(r.differences,['defaultAudioLanguage']);
+});
+test('delayed provider visibility retries a read only',async()=>{
+ const f=fake(),original=structuredClone(f.video),read=f.input.youtube.getVideo;
+ let reads=0;
+ f.input.youtube.getVideo=async()=>++reads===2?original:read();
+ const r=await runPrivateSeo(f.input);
+ assert.equal(r.verified,1);assert.equal(reads,3);assert.equal(f.writes.length,1);
+});
+test('recheck prior mismatch without repeating the write or leaking metadata',async()=>{
+ const f=fake(),save=f.input.youtube.updateVideoSeo;
+ f.input.youtube.updateVideoSeo=async(...args)=>{await save(...args);f.video.snippet.tags=[];};
+ const a=await runPrivateSeo(f.input);
+ assert.equal(a.privateConfirmed,true);assert.deepEqual(a.differences,['tags']);
+ const b=await runPrivateSeo(f.input);
+ assert.equal(b.verified,0);assert.deepEqual(b.differences,['tags']);assert.equal(b.attempted,0);
+ assert.equal(JSON.stringify(b).includes(source.title),false);
+ f.video.snippet.tags=plan(source).tags;
+ const c=await runPrivateSeo(f.input);
+ assert.equal(c.reconciled,1);assert.equal(c.verified,1);assert.equal(f.writes.length,1);
 });
